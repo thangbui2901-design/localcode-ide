@@ -1,5 +1,6 @@
 import React from 'react';
 import { Home, Code2, FolderTree, Terminal, Settings } from 'lucide-react';
+import { useI18n } from '../utils/i18n';
 
 export type MobileTab = 'editor' | 'files' | 'terminal' | 'settings';
 
@@ -16,13 +17,14 @@ export const MobileNav: React.FC<MobileNavProps> = React.memo(({
   onGoHome,
   problemCount
 }) => {
+  const { pick } = useI18n();
   const tabs: Array<{ id: 'home' | MobileTab; label: string }> = onGoHome
     ? [
-        { id: 'home', label: 'Trang chủ' },
+        { id: 'home', label: pick('Trang chủ', 'Home') },
         { id: 'editor', label: 'Code' },
-        { id: 'files', label: 'Dự án' },
-        { id: 'terminal', label: 'Chạy' },
-        { id: 'settings', label: 'Thêm' }
+        { id: 'files', label: pick('Dự án', 'Files') },
+        { id: 'terminal', label: pick('Chạy', 'Run') },
+        { id: 'settings', label: pick('Cài đặt', 'Settings') }
       ]
     : [
         { id: 'editor', label: 'Editor' },

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ListTree, Box, Braces, Hash, Code2, Search } from 'lucide-react';
 import { SupportedLanguage, WorkspaceFile } from '../../types/ide';
+import { useI18n } from '../../utils/i18n';
 
 export interface OutlineSymbol {
   name: string;
@@ -166,6 +167,7 @@ export function extractOutlineSymbols(content: string, lang?: SupportedLanguage)
 }
 
 export const OutlinePanel: React.FC<OutlinePanelProps> = ({ file, currentLine, onJumpToLine }) => {
+  const { pick } = useI18n();
   const [query, setQuery] = useState('');
 
   const symbols = useMemo(
@@ -208,30 +210,33 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ file, currentLine, o
       <div className="px-2.5 pb-2 shrink-0">
         <div
           style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-          className="h-8 px-2.5 rounded-xl flex items-center gap-2"
+          className="h-8 px-3 rounded-full flex items-center gap-2"
         >
-          <Search size={12} style={{ color: 'var(--text-secondary)' }} className="shrink-0" />
+          <Search size={12} style={{ color: 'var(--text-secondary)' }} className="shrink-0 opacity-70" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Lọc hàm, lớp, cấu trúc..."
+            placeholder={pick('Lọc hàm, lớp, cấu trúc...', 'Filter functions, classes...')}
             style={{ color: 'var(--text-primary)' }}
-            className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-60"
+            className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-55"
           />
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3 space-y-0.5">
+      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-2 pb-3 space-y-0.5">
         {!file ? (
-          <div className="py-10 px-3 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
-            Mở một tệp mã nguồn để xem mục lục cấu trúc.
+          <div className="py-10 px-3 text-center text-xs opacity-70" style={{ color: 'var(--text-secondary)' }}>
+            {pick('Mở một tệp mã nguồn để xem mục lục cấu trúc.', 'Open a source file to view its outline.')}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="py-10 px-3 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
+          <div className="py-10 px-3 text-center text-xs opacity-70" style={{ color: 'var(--text-secondary)' }}>
             {symbols.length === 0
-              ? `Chưa phát hiện hàm hoặc lớp nào trong ${file.name}.`
-              : `Không tìm thấy "${query}".`}
+              ? pick(
+                  `Chưa phát hiện hàm hoặc lớp nào trong ${file.name}.`,
+                  `No symbols found in ${file.name}.`
+                )
+              : pick(`Không tìm thấy "${query}".`, `No match for "${query}".`)}
           </div>
         ) : (
           filtered.map((sym, idx) => {
@@ -242,10 +247,12 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ file, currentLine, o
                 type="button"
                 onClick={() => onJumpToLine(sym.line)}
                 style={{
-                  backgroundColor: isCurrent ? 'var(--bg-active)' : 'transparent',
+                  backgroundColor: isCurrent
+                    ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
+                    : 'transparent',
                   color: isCurrent ? 'var(--accent-primary)' : 'var(--text-primary)'
                 }}
-                className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-elevated)] transition-colors"
+                className="w-full px-2.5 py-2 rounded-[11px] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-panel-alt)] transition-colors"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   {renderIcon(sym.kind)}

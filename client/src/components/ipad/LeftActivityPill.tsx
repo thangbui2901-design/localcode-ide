@@ -15,6 +15,7 @@ import {
   Command
 } from 'lucide-react';
 import { IpadRightTool } from './IpadFloatingDock';
+import { useI18n } from '../../utils/i18n';
 
 interface LeftActivityPillProps {
   sidebarView: 'explorer' | 'search' | 'outline' | null;
@@ -57,6 +58,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
   onToggleHardwareKeyboardMode,
   onOpenShortcutsHud
 }) => {
+  const { pick } = useI18n();
   const pillContainerStyle: React.CSSProperties = {
     backgroundColor: 'var(--bg-panel)',
     boxShadow: 'var(--shadow-card)'
@@ -101,7 +103,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
 
   return (
     <nav
-      aria-label="Thanh công cụ bên trái"
+      aria-label={pick('Thanh công cụ bên trái', 'Left Activity Bar')}
       className="shrink-0 flex flex-col items-center justify-between gap-2 overflow-y-auto no-scrollbar select-none z-20"
     >
       <div className="flex flex-col items-center gap-2">
@@ -120,7 +122,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
             <button
               type="button"
               onClick={() => onSelectSidebar('explorer')}
-              title="Explorer — Quản lý tệp (⌘B)"
+              title={pick('Explorer — Quản lý tệp (⌘B)', 'Explorer — Workspace Files (⌘B)')}
               style={{
                 color: sidebarView === 'explorer' ? 'var(--text-primary)' : 'var(--text-secondary)'
               }}
@@ -132,7 +134,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
             <button
               type="button"
               onClick={() => onSelectSidebar('search')}
-              title="Tìm kiếm trong Workspace (⌘⇧F)"
+              title={pick('Tìm kiếm trong Workspace (⌘⇧F)', 'Search in Workspace (⌘⇧F)')}
               style={{
                 color: sidebarView === 'search' ? 'var(--text-primary)' : 'var(--text-secondary)'
               }}
@@ -144,7 +146,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
             <button
               type="button"
               onClick={onToggleDiff}
-              title="So sánh 2 phiên bản code / Diff View (⌘⇧D)"
+              title={pick('Lịch sử mốc & So sánh Diff (⌘⇧D)', 'Local Snapshots & Diff View (⌘⇧D)')}
               style={{
                 color: diffOpen ? 'var(--text-primary)' : 'var(--text-secondary)'
               }}
@@ -156,7 +158,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
             <button
               type="button"
               onClick={() => onSelectSidebar('outline')}
-              title="Outline — Cấu trúc hàm & lớp (⌘⇧O)"
+              title={pick('Outline — Cấu trúc hàm & lớp (⌘⇧O)', 'Outline — Symbols & Structure (⌘⇧O)')}
               style={{
                 color: sidebarView === 'outline' ? 'var(--text-primary)' : 'var(--text-secondary)'
               }}
@@ -182,7 +184,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
             <button
               type="button"
               onClick={() => onToggleRightTool('scratchpad')}
-              title="Bảng nháp Apple Pencil (⌘⇧A)"
+              title={pick('Bảng nháp Apple Pencil (⌘⇧A)', 'Apple Pencil Scratchpad (⌘⇧A)')}
               style={{
                 color: rightTool === 'scratchpad' ? 'var(--text-primary)' : 'var(--text-secondary)'
               }}
@@ -194,7 +196,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
             <button
               type="button"
               onClick={() => onToggleRightTool('notes')}
-              title="Đề bài & Ghi chú song song (⌘⇧N)"
+              title={pick('Đề bài & Ghi chú song song (⌘⇧N)', 'Problem Statement & Notes (⌘⇧N)')}
               style={{
                 color: rightTool === 'notes' ? 'var(--text-primary)' : 'var(--text-secondary)'
               }}
@@ -207,7 +209,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => onToggleRightTool('ai')}
-                title="Trợ lý AI Gemini 4 (⌘⇧I)"
+                title={pick('Trợ lý AI Gemini 4 (⌘⇧I)', 'Gemini 4 AI Assistant (⌘⇧I)')}
                 style={{
                   color: rightTool === 'ai' ? 'var(--accent-primary)' : 'var(--text-secondary)'
                 }}
@@ -222,8 +224,8 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
               onClick={onToggleConsoleDock}
               title={
                 consoleDock === 'right'
-                  ? 'Chuyển Console xuống Dưới đáy (⌘⌥J)'
-                  : 'Gắn Console sang Bên phải (⌘⌥J)'
+                  ? pick('Chuyển Console xuống Dưới đáy (⌘⌥J)', 'Dock Console to Bottom (⌘⌥J)')
+                  : pick('Gắn Console sang Bên phải (⌘⌥J)', 'Dock Console to Right (⌘⌥J)')
               }
               style={{
                 color: rightConsoleActive ? 'var(--text-primary)' : 'var(--text-secondary)'
@@ -236,7 +238,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
             <button
               type="button"
               onClick={onToggleTrackpad}
-              title="Bàn rê con trỏ ảo (Virtual Trackpad)"
+              title={pick('Bàn rê con trỏ ảo (Virtual Trackpad)', 'Virtual Cursor Trackpad')}
               style={{
                 color: trackpadOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
                 backgroundColor:
@@ -269,8 +271,8 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
             onClick={onToggleHardwareKeyboardMode}
             title={
               hardwareKeyboardMode
-                ? 'Chế độ Bàn phím rời: ĐANG BẬT (Ẩn bàn phím ảo iPad)'
-                : 'Chế độ Bàn phím rời: Tắt (Bấm để ẩn phím ảo khi chạm code)'
+                ? pick('Chế độ Bàn phím rời: ĐANG BẬT (Ẩn bàn phím ảo iPad)', 'Hardware Keyboard Mode: ON (Virtual keyboard hidden)')
+                : pick('Chế độ Bàn phím rời: Tắt (Bấm để ẩn phím ảo khi chạm code)', 'Hardware Keyboard Mode: OFF (Tap to hide virtual keyboard)')
             }
             style={{
               color: hardwareKeyboardMode ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -292,7 +294,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
           <button
             type="button"
             onClick={onOpenShortcutsHud}
-            title="Phím tắt Magic Keyboard (Giữ ⌘)"
+            title={pick('Phím tắt Magic Keyboard (Giữ ⌘)', 'Keyboard Shortcuts HUD (Hold ⌘)')}
             style={{
               color: shortcutsHudOpen ? 'var(--text-primary)' : 'var(--text-secondary)'
             }}

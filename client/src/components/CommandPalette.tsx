@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { SupportedLanguage, WorkspaceFile } from '../types/ide';
 import { FileTypeIcon } from './FileTypeIcon';
+import { useI18n } from '../utils/i18n';
 
 export interface PaletteCommand {
   id: string;
@@ -69,21 +70,21 @@ function formatBytes(bytes: number): string {
   return `${(kb / 1024).toFixed(2)} MB`;
 }
 
-function formatRelativeTimeVi(timestamp?: number): string {
-  if (!timestamp) return 'Gần đây';
+function formatRelativeTime(timestamp: number | undefined, isEn: boolean): string {
+  if (!timestamp) return isEn ? 'Recently' : 'Gần đây';
   const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
-  if (diffSec < 60) return 'Vừa xong';
+  if (diffSec < 60) return isEn ? 'Just now' : 'Vừa xong';
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin} phút trước`;
+  if (diffMin < 60) return isEn ? `${diffMin}m ago` : `${diffMin} phút trước`;
   const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return `${diffHour} giờ trước`;
+  if (diffHour < 24) return isEn ? `${diffHour}h ago` : `${diffHour} giờ trước`;
   const diffDay = Math.floor(diffHour / 24);
-  if (diffDay === 1) return 'Hôm qua';
-  if (diffDay < 7) return `${diffDay} ngày trước`;
-  return new Date(timestamp).toLocaleDateString('vi-VN');
+  if (diffDay === 1) return isEn ? 'Yesterday' : 'Hôm qua';
+  if (diffDay < 7) return isEn ? `${diffDay}d ago` : `${diffDay} ngày trước`;
+  return new Date(timestamp).toLocaleDateString(isEn ? 'en-US' : 'vi-VN');
 }
 
-function getLangLabel(lang?: SupportedLanguage): string {
+function getLangLabel(lang: SupportedLanguage | undefined, isEn: boolean): string {
   switch (lang) {
     case 'cpp':
       return 'C++';
@@ -102,7 +103,7 @@ function getLangLabel(lang?: SupportedLanguage): string {
     case 'markdown':
       return 'Markdown';
     default:
-      return 'Văn bản';
+      return isEn ? 'Text' : 'Văn bản';
   }
 }
 
@@ -249,6 +250,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onSelectFile,
   commands
 }) => {
+  const { isEn, pick } = useI18n();
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<SpotlightScope>('all');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -321,9 +323,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 id: `file:${file.path}`,
                 title: file.name,
                 dirPath,
-                langLabel: getLangLabel(file.language),
+                langLabel: getLangLabel(file.language, isEn),
                 sizeLabel: formatBytes(bytes),
-                timeLabel: formatRelativeTimeVi(file.updatedAt),
+                timeLabel: formatRelativeTime(file.updatedAt, isEn),
                 lineCount,
                 file
               };
@@ -355,7 +357,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       needle: cleanNeedle,
       effectiveScope: activeScope
     };
-  }, [query, scope, files, commands]);
+  }, [query, scope, files, commands, isEn]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -578,10 +580,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             }}
             placeholder={
               effectiveScope === 'commands'
-                ? 'Tìm lệnh nhanh...'
+                ? pick('Tìm lệnh nhanh...', 'Search commands...')
                 : effectiveScope === 'files'
-                  ? 'Tìm tệp trong dự án...'
-                  : 'Tìm kiếm Spotlight — tệp hoặc gõ > chạy lệnh'
+                  ? pick('Tìm tệp trong dự án...', 'Search project files...')
+                  : pick('Tìm kiếm Spotlight — tệp hoặc gõ > chạy lệnh', 'Spotlight Search — files or type > for commands')
             }
             style={{ color: 'var(--text-primary)' }}
             className="flex-1 min-w-0 bg-transparent text-[16px] sm:text-[18px] font-normal tracking-[-0.015em] outline-none placeholder:opacity-45"
@@ -599,7 +601,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 color: 'var(--text-secondary)'
               }}
               className="w-5 h-5 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] transition-colors shrink-0"
-              title="Xóa từ khóa"
+              title={pick('Xóa từ khóa', 'Clear query')}
             >
               <X size={11.5} strokeWidth={2.5} />
             </button>
@@ -609,9 +611,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <div className="ios-segment-track hidden sm:flex items-center p-0.5 rounded-full shrink-0">
             {(
               [
-                { id: 'all', label: 'Tất cả' },
-                { id: 'files', label: 'Tệp' },
-                { id: 'commands', label: 'Lệnh' }
+                { id: 'all', label: pick('Tất cả', 'All') },
+                { id: 'files', label: pick('Tệp', 'Files') },
+                { id: 'commands', label: pick('Lệnh', 'Commands') }
               ] as Array<{ id: SpotlightScope; label: string }>
             ).map((tab) => {
               const active = effectiveScope === tab.id;
@@ -645,10 +647,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             {allItems.length === 0 ? (
               <div className="py-12 px-4 text-center space-y-1.5">
                 <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                  Không có kết quả cho &ldquo;{query}&rdquo;
+                  {pick('Không có kết quả cho', 'No results for')} &ldquo;{query}&rdquo;
                 </div>
                 <div className="text-[11.5px] opacity-60" style={{ color: 'var(--text-secondary)' }}>
-                  Thử tên tệp khác hoặc gõ <code className="font-mono">&gt;</code> để xem toàn bộ lệnh
+                  {pick('Thử tên tệp khác hoặc gõ', 'Try another name or type')}{' '}
+                  <code className="font-mono">&gt;</code>{' '}
+                  {pick('để xem toàn bộ lệnh', 'to browse all commands')}
                 </div>
               </div>
             ) : (
@@ -659,7 +663,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.07em] opacity-50"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      Tệp trong dự án
+                      {pick('Tệp trong dự án', 'Project Files')}
                     </div>
                     {fileItems.map((item, idx) => renderRow(item, idx))}
                   </div>
@@ -671,7 +675,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       className="px-2.5 pt-0.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.07em] opacity-50"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      Lệnh nhanh
+                      {pick('Lệnh nhanh', 'Commands')}
                     </div>
                     {commandItems.map((item, idx) => renderRow(item, fileItems.length + idx))}
                   </div>
@@ -693,7 +697,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <Search size={24} strokeWidth={1.5} />
-                <span className="text-[12px]">Chọn một mục để xem nhanh</span>
+                <span className="text-[12px]">
+                  {pick('Chọn một mục để xem nhanh', 'Select an item to preview')}
+                </span>
               </div>
             ) : activeItem.kind === 'file' ? (
               <div
@@ -749,7 +755,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       className="h-full flex items-center justify-center text-[11px] opacity-55"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      Tệp trống
+                      {pick('Tệp trống', 'Empty file')}
                     </div>
                   )}
 
@@ -766,7 +772,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 {/* Compact File Metadata Footer */}
                 <div className="flex items-center justify-between text-[11px] shrink-0">
                   <span style={{ color: 'var(--text-secondary)' }} className="opacity-70 truncate">
-                    {activeItem.lineCount} dòng · {activeItem.timeLabel}
+                    {activeItem.lineCount} {pick('dòng', 'lines')} · {activeItem.timeLabel}
                   </span>
                   <button
                     type="button"
@@ -774,7 +780,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     style={{ color: 'var(--accent-primary)' }}
                     className="font-semibold inline-flex items-center gap-1 hover:underline shrink-0"
                   >
-                    <span>Mở tệp</span>
+                    <span>{pick('Mở tệp', 'Open File')}</span>
                     <CornerDownLeft size={11.5} />
                   </button>
                 </div>
@@ -835,7 +841,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   }}
                   className="mt-2 h-8 px-4 rounded-full text-white text-[12px] font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all"
                 >
-                  <span>Chạy lệnh</span>
+                  <span>{pick('Chạy lệnh', 'Run Command')}</span>
                   <CornerDownLeft size={12.5} />
                 </button>
               </div>
@@ -865,7 +871,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               >
                 <ArrowDown size={9.5} />
               </kbd>
-              <span>Chọn</span>
+              <span>{pick('Chọn', 'Select')}</span>
             </span>
 
             <span className="inline-flex items-center gap-1">
@@ -875,7 +881,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               >
                 ↵
               </kbd>
-              <span>Mở</span>
+              <span>{pick('Mở', 'Open')}</span>
             </span>
 
             <span className="hidden sm:inline-flex items-center gap-1">
@@ -885,12 +891,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               >
                 Tab
               </kbd>
-              <span>Đổi mục</span>
+              <span>{pick('Đổi mục', 'Scope')}</span>
             </span>
           </div>
 
           <div className="flex items-center gap-2 opacity-60">
-            <span className="hidden sm:inline">{allItems.length} kết quả</span>
+            <span className="hidden sm:inline">
+              {allItems.length} {pick('kết quả', 'results')}
+            </span>
             <kbd
               style={{ backgroundColor: 'var(--bg-panel-alt)' }}
               className="px-1.5 h-4 rounded-[5px] font-mono inline-flex items-center justify-center text-[9.5px]"

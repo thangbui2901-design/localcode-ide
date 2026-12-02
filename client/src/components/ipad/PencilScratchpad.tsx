@@ -13,6 +13,7 @@ import {
   Hand,
   Sparkles
 } from 'lucide-react';
+import { useI18n } from '../../utils/i18n';
 
 interface StrokePoint {
   x: number;
@@ -57,6 +58,7 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
   onExportToast,
   onAskAiWithSketch
 }) => {
+  const { pick } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -335,7 +337,7 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
     a.href = exportCanvas.toDataURL('image/png');
     a.download = `scratchpad-${(projectKey || 'algo').replace(/[^a-z0-9_-]/gi, '_')}.png`;
     a.click();
-    onExportToast?.('Đã xuất ảnh bảng nháp thuật toán');
+    onExportToast?.(pick('Đã xuất ảnh bảng nháp thuật toán', 'Exported scratchpad PNG'));
   };
 
   const handleSendToAi = () => {
@@ -403,7 +405,9 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
       >
         <div className="flex items-center gap-2 min-w-0">
           <PenTool size={14} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
-          <span className="text-[12.5px] font-bold tracking-tight truncate">Bảng nháp</span>
+          <span className="text-[12.5px] font-bold tracking-tight truncate">
+            {pick('Bảng nháp', 'Scratchpad')}
+          </span>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -416,26 +420,28 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
                 backgroundColor: strokes.length > 0 ? 'var(--bg-active)' : 'var(--bg-panel-alt)',
                 color: strokes.length > 0 ? 'var(--accent-primary)' : 'var(--text-secondary)'
               }}
-              className="h-7 px-2.5 rounded-lg text-[10.5px] font-bold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all disabled:opacity-40"
-              title="Gửi trực tiếp hình vẽ trên bảng nháp sang Trợ lý AI Gemini 4 phân tích"
+              className="h-7 px-2.5 rounded-full text-[10.5px] font-bold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all disabled:opacity-40"
+              title={pick('Gửi trực tiếp hình vẽ trên bảng nháp sang Trợ lý AI Gemini 4 phân tích', 'Send sketch directly to Gemini 4 AI')}
             >
               <Sparkles size={11.5} />
-              <span>Hỏi AI</span>
+              <span>{pick('Hỏi AI', 'Ask AI')}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => setPencilOnly((v) => !v)}
-            className={`h-7 px-2 rounded-lg text-[10.5px] font-semibold flex items-center gap-1 transition-colors ${
+            className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold flex items-center gap-1 transition-colors ${
               pencilOnly
                 ? 'bg-[var(--bg-active)] text-[var(--accent-primary)]'
                 : 'bg-[var(--bg-panel-alt)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
-            title="Bật chống chạm lòng bàn tay (chỉ nhận Apple Pencil)"
+            title={pick('Bật chống chạm lòng bàn tay (chỉ nhận Apple Pencil)', 'Palm rejection (Apple Pencil only)')}
           >
             <Hand size={11} />
-            <span className="hidden sm:inline">{pencilOnly ? 'Chỉ Pencil' : 'Bút & Tay'}</span>
+            <span className="hidden sm:inline">
+              {pencilOnly ? pick('Chỉ Pencil', 'Pencil Only') : pick('Bút & Tay', 'Pen & Touch')}
+            </span>
           </button>
 
           <button
@@ -443,8 +449,14 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
             onClick={() =>
               setPaper((p) => (p === 'dots' ? 'grid' : p === 'grid' ? 'blank' : 'dots'))
             }
-            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-panel-alt)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-            title={`Nền giấy: ${paper === 'dots' ? 'Chấm bi' : paper === 'grid' ? 'Ô vuông' : 'Trống'}`}
+            className="w-7 h-7 rounded-full hover:bg-[var(--bg-panel-alt)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            title={`${pick('Nền giấy', 'Paper')}: ${
+              paper === 'dots'
+                ? pick('Chấm bi', 'Dots')
+                : paper === 'grid'
+                  ? pick('Ô vuông', 'Grid')
+                  : pick('Trống', 'Blank')
+            }`}
           >
             <Grid size={13} />
           </button>
@@ -452,8 +464,8 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
           <button
             type="button"
             onClick={handleExportPng}
-            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-panel-alt)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-            title="Xuất ảnh PNG"
+            className="w-7 h-7 rounded-full hover:bg-[var(--bg-panel-alt)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            title={pick('Xuất ảnh PNG', 'Export PNG')}
           >
             <Download size={13} />
           </button>
@@ -461,8 +473,8 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-panel-alt)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-            title="Đóng bảng nháp"
+            className="w-7 h-7 rounded-full hover:bg-[var(--bg-panel-alt)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            title={pick('Đóng bảng nháp', 'Close scratchpad')}
           >
             <X size={14} />
           </button>
@@ -474,12 +486,12 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
         style={{ backgroundColor: 'var(--bg-panel)' }}
         className="px-2.5 pb-2 flex items-center justify-between gap-2 flex-wrap shrink-0"
       >
-        <div className="flex items-center gap-1 bg-[var(--bg-panel-alt)] p-0.5 rounded-xl">
+        <div className="flex items-center gap-1 bg-[var(--bg-panel-alt)] p-0.5 rounded-full">
           {[
-            { id: 'pen' as const, icon: PenTool, label: 'Bút vẽ' },
-            { id: 'arrow' as const, icon: ArrowUpRight, label: 'Mũi tên / Cây / Đồ thị' },
-            { id: 'highlighter' as const, icon: Highlighter, label: 'Đánh dấu' },
-            { id: 'eraser' as const, icon: Eraser, label: 'Tẩy' }
+            { id: 'pen' as const, icon: PenTool, label: pick('Bút vẽ', 'Pen') },
+            { id: 'arrow' as const, icon: ArrowUpRight, label: pick('Mũi tên / Cây / Đồ thị', 'Arrow / Tree / Graph') },
+            { id: 'highlighter' as const, icon: Highlighter, label: pick('Đánh dấu', 'Highlighter') },
+            { id: 'eraser' as const, icon: Eraser, label: pick('Tẩy', 'Eraser') }
           ].map((item) => {
             const Icon = item.icon;
             const active = tool === item.id;
@@ -488,7 +500,7 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTool(item.id)}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
                   active
                     ? 'bg-[var(--accent-primary)] text-white shadow-sm'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -531,10 +543,10 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
               key={s}
               type="button"
               onClick={() => setSize(s)}
-              className={`w-6 h-6 rounded-lg flex items-center justify-center ${
+              className={`w-6 h-6 rounded-full flex items-center justify-center ${
                 size === s ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-elevated)]'
               }`}
-              title={`Cỡ nét ${s}px`}
+              title={`${pick('Cỡ nét', 'Stroke')} ${s}px`}
             >
               <span
                 style={{
@@ -547,14 +559,14 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
             </button>
           ))}
 
-          <span className="w-px h-4 mx-0.5" style={{ backgroundColor: 'var(--border-subtle)' }} />
+          <span className="w-px h-4 mx-0.5 opacity-25" style={{ backgroundColor: 'var(--text-secondary)' }} />
 
           <button
             type="button"
             onClick={handleUndo}
             disabled={strokes.length === 0}
-            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] disabled:opacity-30 flex items-center justify-center"
-            title="Hoàn tác"
+            className="w-7 h-7 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] disabled:opacity-30 flex items-center justify-center"
+            title={pick('Hoàn tác', 'Undo')}
           >
             <Undo2 size={13} />
           </button>
@@ -562,8 +574,8 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
             type="button"
             onClick={handleRedo}
             disabled={redoStack.length === 0}
-            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] disabled:opacity-30 flex items-center justify-center"
-            title="Làm lại"
+            className="w-7 h-7 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] disabled:opacity-30 flex items-center justify-center"
+            title={pick('Làm lại', 'Redo')}
           >
             <Redo2 size={13} />
           </button>
@@ -576,8 +588,8 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
               }
             }}
             disabled={strokes.length === 0}
-            className="w-7 h-7 rounded-lg hover:bg-rose-500/15 text-rose-400 disabled:opacity-30 flex items-center justify-center"
-            title="Xóa toàn bộ bảng nháp"
+            className="w-7 h-7 rounded-full hover:bg-rose-500/15 text-rose-400 disabled:opacity-30 flex items-center justify-center"
+            title={pick('Xóa toàn bộ bảng nháp', 'Clear scratchpad')}
           >
             <Trash2 size={13} />
           </button>
@@ -602,9 +614,11 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
         {strokes.length === 0 && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6 opacity-50">
             <PenTool size={22} className="mb-2" style={{ color: 'var(--accent-primary)' }} />
-            <p className="text-xs font-semibold">Vẽ cây, đồ thị, trace mảng bằng Apple Pencil</p>
+            <p className="text-xs font-semibold">
+              {pick('Vẽ cây, đồ thị, trace mảng bằng Apple Pencil', 'Sketch trees, graphs, or trace arrays with Apple Pencil')}
+            </p>
             <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-              Tự động lưu theo dự án · Hỗ trợ nét lực nhấn & mũi tên
+              {pick('Tự động lưu theo dự án · Hỗ trợ nét lực nhấn & mũi tên', 'Auto-saved per project · Pressure sensitivity & arrows')}
             </p>
           </div>
         )}

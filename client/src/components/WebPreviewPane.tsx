@@ -712,19 +712,19 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
       className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
     >
       <div
-        style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-        className="h-9 px-2.5 flex items-center justify-between gap-1.5 shrink-0"
+        style={{ backgroundColor: 'var(--bg-panel)' }}
+        className="h-10 px-2.5 flex items-center justify-between gap-2 shrink-0"
       >
         <div
-          style={{ backgroundColor: 'var(--bg-elevated)' }}
-          className="flex-1 min-w-0 h-7 px-2.5 rounded-xl flex items-center gap-1.5 text-[11px]"
+          style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+          className="flex-1 min-w-0 h-7 px-3 rounded-full flex items-center gap-1.5 text-[11px]"
         >
           <span className="flex items-center gap-1 text-emerald-500 font-bold shrink-0">
-            <Radio size={12} className="animate-pulse" />
+            <Radio size={11.5} className="animate-pulse" />
             <span>LIVE</span>
           </span>
-          <span style={{ color: 'var(--text-secondary)' }} className="hidden lg:inline truncate font-mono">
-            http://127.0.0.1:5500/
+          <span style={{ color: 'var(--text-secondary)' }} className="hidden lg:inline truncate font-mono opacity-65">
+            127.0.0.1:5500/
           </span>
 
           {htmlFiles.length > 1 ? (
@@ -747,7 +747,7 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
           )}
 
           {cssHotFlashed && (
-            <span className="ml-auto px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400 text-[10px] font-semibold flex items-center gap-0.5 shrink-0">
+            <span className="ml-auto px-2 py-0.5 rounded-full bg-emerald-500/18 text-emerald-400 text-[10px] font-semibold flex items-center gap-0.5 shrink-0">
               <Zap size={10} />
               <span>CSS Hot</span>
             </span>
@@ -757,8 +757,8 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
         <button
           type="button"
           onClick={() => assetInputRef.current?.click()}
-          style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-          className="h-7 px-2 rounded-xl text-[11px] font-medium flex items-center gap-1 btn-lift shrink-0"
+          style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+          className="h-7 px-2.5 rounded-full text-[11px] font-medium flex items-center gap-1 hover:bg-[var(--bg-elevated)] active:scale-95 transition-all shrink-0"
           title="Tải ảnh (.png, .jpg, .svg), font hoặc .json vào Workspace"
         >
           <ImagePlus size={12} className="text-emerald-500" />
@@ -778,55 +778,49 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
           }}
         />
 
-        <div
-          style={{ backgroundColor: 'var(--bg-elevated)' }}
-          className="hidden sm:flex items-center p-0.5 rounded-xl gap-0.5 shrink-0"
-        >
+        <div className="ios-segment-track hidden sm:flex items-center p-0.5 rounded-full gap-0.5 shrink-0">
           <button
             type="button"
             onClick={() => setViewport('desktop')}
-            className={`p-1 rounded-lg transition-colors ${
-              viewport === 'desktop'
-                ? 'accent-pill-active'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            style={viewport === 'desktop' ? undefined : { color: 'var(--text-secondary)' }}
+            className={`w-6 h-6 rounded-full flex items-center justify-center transition-all ${
+              viewport === 'desktop' ? 'ios-segment-active' : 'hover:text-[var(--text-primary)]'
             }`}
-            title="Khung nhìn Desktop (100%)"
+            title="Desktop (100%)"
           >
             <Monitor size={12} />
           </button>
           <button
             type="button"
             onClick={() => setViewport('tablet')}
-            className={`p-1 rounded-lg transition-colors ${
-              viewport === 'tablet'
-                ? 'accent-pill-active'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            style={viewport === 'tablet' ? undefined : { color: 'var(--text-secondary)' }}
+            className={`w-6 h-6 rounded-full flex items-center justify-center transition-all ${
+              viewport === 'tablet' ? 'ios-segment-active' : 'hover:text-[var(--text-primary)]'
             }`}
-            title="Khung nhìn iPad / Tablet (768px)"
+            title="iPad / Tablet (768px)"
           >
             <Tablet size={12} />
           </button>
           <button
             type="button"
             onClick={() => setViewport('mobile')}
-            className={`p-1 rounded-lg transition-colors ${
-              viewport === 'mobile'
-                ? 'accent-pill-active'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            style={viewport === 'mobile' ? undefined : { color: 'var(--text-secondary)' }}
+            className={`w-6 h-6 rounded-full flex items-center justify-center transition-all ${
+              viewport === 'mobile' ? 'ios-segment-active' : 'hover:text-[var(--text-primary)]'
             }`}
-            title="Khung nhìn iPhone / Mobile (375px)"
+            title="iPhone / Mobile (375px)"
           >
             <Smartphone size={12} />
           </button>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
             onClick={() => setManualReloadKey((k) => k + 1)}
-            style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
-            className="w-7 h-7 rounded-xl flex items-center justify-center hover:text-[var(--text-primary)] btn-lift"
-            title="Tải lại toàn bộ trang (Hard Reload)"
+            style={{ color: 'var(--text-secondary)' }}
+            className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
+            title="Reload"
           >
             <RefreshCw size={12} />
           </button>
@@ -834,9 +828,9 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
           <button
             type="button"
             onClick={handleExportStandaloneHtml}
-            style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
-            className="w-7 h-7 rounded-xl flex items-center justify-center hover:text-emerald-500 btn-lift"
-            title="Xuất 1 tệp HTML độc lập (đã nhúng sẵn CSS, JS & ảnh)"
+            style={{ color: 'var(--text-secondary)' }}
+            className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-panel-alt)] hover:text-emerald-500 active:scale-95 transition-all"
+            title="Export Standalone HTML"
           >
             <Download size={12} />
           </button>
@@ -844,9 +838,9 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
           <button
             type="button"
             onClick={handleOpenInNewTab}
-            style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
-            className="w-7 h-7 rounded-xl flex items-center justify-center hover:text-[var(--text-primary)] btn-lift"
-            title="Mở trong tab trình duyệt mới"
+            style={{ color: 'var(--text-secondary)' }}
+            className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
+            title="Open in New Tab"
           >
             <ExternalLink size={12} />
           </button>
@@ -854,9 +848,9 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
           <button
             type="button"
             onClick={onClose}
-            style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
-            className="w-7 h-7 rounded-xl flex items-center justify-center hover:text-rose-500 btn-lift"
-            title="Tắt Live Server"
+            style={{ color: 'var(--text-secondary)' }}
+            className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-rose-500/15 hover:text-rose-400 active:scale-95 transition-all"
+            title="Close Live Preview"
           >
             <X size={13} />
           </button>

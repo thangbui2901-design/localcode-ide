@@ -106,17 +106,16 @@ export const FloatingToast: React.FC<FloatingToastProps> = ({
         <div
           key={toast ? `toast-${toast.id}` : 'live-running'}
           style={{
-            background: 'rgba(8, 12, 24, 0.92)',
-            border:
-              activeBurstId > 0
-                ? '1px solid rgba(52, 211, 153, 0.45)'
-                : '1px solid rgba(255, 255, 255, 0.14)',
+            background: 'color-mix(in srgb, var(--bg-panel) 84%, transparent)',
+            backdropFilter: 'blur(36px) saturate(195%)',
+            WebkitBackdropFilter: 'blur(36px) saturate(195%)',
             boxShadow:
               activeBurstId > 0
-                ? '0 14px 36px -6px rgba(16, 185, 129, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.2)'
-                : '0 14px 36px -8px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+                ? '0 16px 40px -8px rgba(16, 185, 129, 0.42), 0 4px 12px -4px rgba(0, 0, 0, 0.25)'
+                : '0 16px 40px -10px rgba(0, 0, 0, 0.48), 0 4px 12px -4px rgba(0, 0, 0, 0.2)',
+            color: 'var(--text-primary)'
           }}
-          className="ios-island-enter relative px-4 py-2 rounded-full backdrop-blur-xl flex items-center gap-2.5 text-xs font-semibold text-white max-w-full"
+          className="ios-island-enter relative px-4 py-2 rounded-full flex items-center gap-2.5 text-xs font-semibold max-w-full"
         >
           {isLiveRunning ? (
             <>
@@ -134,7 +133,7 @@ export const FloatingToast: React.FC<FloatingToastProps> = ({
                   style={{ animationDelay: '340ms' }}
                 />
               </span>
-              <span className="truncate tracking-tight text-slate-100">{runningLabel}</span>
+              <span className="truncate tracking-tight">{runningLabel}</span>
             </>
           ) : (
             toast && (
@@ -148,7 +147,7 @@ export const FloatingToast: React.FC<FloatingToastProps> = ({
                 >
                   <Icon size={13} strokeWidth={2.5} />
                 </span>
-                <span className="truncate tracking-tight text-slate-100">{toast.message}</span>
+                <span className="truncate tracking-tight">{toast.message}</span>
               </>
             )
           )}

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Timer, Play, Pause, RotateCcw, Bell, ChevronDown } from 'lucide-react';
+import { Timer, Play, Pause, RotateCcw, Bell } from 'lucide-react';
+import { useI18n } from '../utils/i18n';
 
 type TimerMode = 'countdown' | 'stopwatch';
 
@@ -47,6 +48,7 @@ interface HeaderTimerProps {
 }
 
 export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'right' }) => {
+  const { pick } = useI18n();
   const [mode, setMode] = useState<TimerMode>(() => {
     const saved = localStorage.getItem('codeide_timer_mode');
     return saved === 'stopwatch' ? 'stopwatch' : 'countdown';
@@ -86,8 +88,15 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
         setPopoverOpen(false);
       }
     };
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPopoverOpen(false);
+    };
     window.addEventListener('mousedown', onClickOutside);
-    return () => window.removeEventListener('mousedown', onClickOutside);
+    window.addEventListener('keydown', onEscape);
+    return () => {
+      window.removeEventListener('mousedown', onClickOutside);
+      window.removeEventListener('keydown', onEscape);
+    };
   }, [popoverOpen]);
 
   useEffect(() => {
@@ -150,112 +159,163 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
       ? Math.min(100, Math.max(0, ((totalTargetSec - seconds) / totalTargetSec) * 100))
       : 0;
 
+  // Vòng tiến độ thu nhỏ quanh biểu tượng khi đang chạy đếm ngược
+  const ringRadius = 6;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - progressPct / 100);
+
   return (
     <div className="relative shrink-0" ref={containerRef}>
-      {/* NÚT PILL TRÊN HEADER */}
+      {/* VIÊN THUỐC ĐỒNG HỒ PHONG CÁCH APPLE SEQUOIA (KHÔNG Ô ĐEN LỒNG NHAU) */}
       <div
         onClick={() => setPopoverOpen((v) => !v)}
         style={{
-          backgroundColor: finished
-            ? 'var(--bg-active)'
-            : running
-              ? 'var(--bg-active)'
-              : 'var(--bg-elevated)',
+          backgroundColor:
+            running || finished
+              ? 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel))'
+              : 'var(--bg-panel)',
+          boxShadow: 'var(--shadow-card)',
           color: 'var(--text-primary)'
         }}
-        className="h-8 px-2 rounded-xl flex items-center gap-1.5 text-xs font-medium cursor-pointer btn-lift"
-        title="Đồng hồ bấm giờ luyện tập (Bấm để chỉnh giờ)"
+        className="h-8 pl-2.5 pr-1 rounded-full flex items-center gap-2 text-xs cursor-pointer hover:bg-[var(--bg-panel-alt)] transition-all"
+        title={pick('Đồng hồ bấm giờ luyện tập (Bấm để chỉnh giờ)', 'Practice Timer (Click to configure)')}
       >
-        {finished ? (
-          <Bell size={14} style={{ color: 'var(--accent-primary)' }} className="animate-bounce" />
-        ) : (
-          <Timer
-            size={14}
-            style={{ color: running ? 'var(--accent-primary)' : 'var(--text-secondary)' }}
-          />
-        )}
+        {/* Trạng thái: Chuông / Vòng tiến độ sống / Biểu tượng mảnh */}
+        <span className="w-4 h-4 flex items-center justify-center shrink-0">
+          {finished ? (
+            <Bell size={13.5} style={{ color: 'var(--accent-primary)' }} className="animate-bounce" />
+          ) : running && mode === 'countdown' ? (
+            <svg viewBox="0 0 16 16" className="w-4 h-4 -rotate-90">
+              <circle
+                cx="8"
+                cy="8"
+                r={ringRadius}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                className="opacity-20"
+                style={{ color: 'var(--accent-primary)' }}
+              />
+              <circle
+                cx="8"
+                cy="8"
+                r={ringRadius}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+                style={{
+                  color: 'var(--accent-primary)',
+                  transition: 'stroke-dashoffset 0.5s ease'
+                }}
+              />
+            </svg>
+          ) : running ? (
+            <span
+              className="w-2 h-2 rounded-full animate-pulse"
+              style={{
+                backgroundColor: 'var(--accent-primary)',
+                boxShadow: '0 0 8px var(--accent-primary)'
+              }}
+            />
+          ) : (
+            <Timer size={13.5} style={{ color: 'var(--text-secondary)' }} className="opacity-80" />
+          )}
+        </span>
 
+        {/* Số giờ gọn, mảnh, không bị thô */}
         <span
-          style={{ color: running || finished ? 'var(--accent-primary)' : 'var(--text-primary)' }}
-          className="font-mono font-bold tabular-nums tracking-tight"
+          style={{
+            color: running || finished ? 'var(--accent-primary)' : 'var(--text-primary)'
+          }}
+          className="font-mono text-[12px] font-semibold tabular-nums tracking-[-0.02em] leading-none"
         >
           {formatDuration(seconds)}
         </span>
 
+        {/* Nút Play / Pause tròn mềm tích hợp liền mạch */}
         <button
           type="button"
           onClick={handleToggleRun}
           style={{
-            backgroundColor: running ? 'var(--accent-primary)' : 'var(--bg-panel)',
+            backgroundColor: running
+              ? 'var(--accent-primary)'
+              : 'color-mix(in srgb, var(--text-primary) 8%, transparent)',
             color: running ? '#FFFFFF' : 'var(--text-primary)'
           }}
-          className="w-6 h-6 rounded-lg flex items-center justify-center transition-colors"
-          title={running ? 'Tạm dừng' : 'Bắt đầu đếm'}
+          className="w-6 h-6 rounded-full flex items-center justify-center hover:brightness-110 active:scale-90 transition-all shrink-0"
+          title={running ? pick('Tạm dừng', 'Pause') : pick('Bắt đầu đếm', 'Start timer')}
         >
-          {running ? <Pause size={11} fill="currentColor" /> : <Play size={11} fill="currentColor" />}
+          {running ? (
+            <Pause size={10} fill="currentColor" />
+          ) : (
+            <Play size={10} fill="currentColor" className="translate-x-[0.5px]" />
+          )}
         </button>
-
-        <ChevronDown size={13} style={{ color: 'var(--text-secondary)' }} className="hidden sm:block" />
       </div>
 
-      {/* POPOVER CHỈNH GIỜ ĐỒNG BỘ THEME */}
+      {/* POPOVER CHỈNH GIỜ APPLE LIQUID GLASS KHÔNG VIỀN */}
       {popoverOpen && (
         <div
           onClick={(e) => e.stopPropagation()}
           style={{
-            backgroundColor: 'var(--bg-panel)',
+            backgroundColor: 'color-mix(in srgb, var(--bg-panel) 88%, transparent)',
+            backdropFilter: 'blur(36px) saturate(190%)',
+            WebkitBackdropFilter: 'blur(36px) saturate(190%)',
             color: 'var(--text-primary)',
-            boxShadow: 'var(--shadow-card)'
+            boxShadow:
+              '0 24px 60px -16px rgba(0, 0, 0, 0.52), 0 6px 18px -6px rgba(0, 0, 0, 0.24), inset 0 1px 0.5px rgba(255, 255, 255, 0.14)'
           }}
           className={`absolute ${
             align === 'left' ? 'left-0 origin-top-left' : 'right-0 origin-top-right'
-          } mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl p-3.5 z-50 ios-popover-enter space-y-3 border border-[var(--border-subtle)]`}
+          } mt-2.5 w-[276px] max-w-[calc(100vw-2rem)] rounded-[22px] p-3.5 z-50 ios-popover-enter space-y-3`}
         >
-          {/* Chọn chế độ Đếm ngược / Bấm giờ tăng */}
-          <div
-            style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-            className="p-1 rounded-xl grid grid-cols-2 gap-1"
-          >
+          {/* Segmented Control đồng bộ Dark/Light */}
+          <div className="ios-segment-track p-0.5 rounded-full grid grid-cols-2 gap-0.5">
             <button
               type="button"
               onClick={() => handleSelectMode('countdown')}
-              className={`py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              style={mode === 'countdown' ? undefined : { color: 'var(--text-secondary)' }}
+              className={`h-7 rounded-full text-[11.5px] transition-all ${
                 mode === 'countdown'
-                  ? 'accent-pill-active'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  ? 'ios-segment-active font-semibold'
+                  : 'font-medium hover:text-[var(--text-primary)]'
               }`}
             >
-              Đếm ngược
+              {pick('Đếm ngược', 'Countdown')}
             </button>
             <button
               type="button"
               onClick={() => handleSelectMode('stopwatch')}
-              className={`py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              style={mode === 'stopwatch' ? undefined : { color: 'var(--text-secondary)' }}
+              className={`h-7 rounded-full text-[11.5px] transition-all ${
                 mode === 'stopwatch'
-                  ? 'accent-pill-active'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  ? 'ios-segment-active font-semibold'
+                  : 'font-medium hover:text-[var(--text-primary)]'
               }`}
             >
-              Bấm giờ tăng
+              {pick('Bấm giờ tăng', 'Stopwatch')}
             </button>
           </div>
 
-          {/* Màn hình hiển thị số lớn */}
+          {/* Màn hình hiển thị số lớn thanh thoát */}
           <div
             style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-            className="p-3 rounded-2xl flex flex-col items-center justify-center gap-2"
+            className="p-3.5 rounded-[16px] flex flex-col items-center justify-center gap-2.5"
           >
             <div
-              style={{ color: finished ? 'var(--accent-primary)' : 'var(--text-primary)' }}
-              className="text-3xl font-mono font-extrabold tabular-nums tracking-wider"
+              style={{ color: finished || running ? 'var(--accent-primary)' : 'var(--text-primary)' }}
+              className="text-[32px] font-mono font-bold tabular-nums tracking-tight leading-none"
             >
               {formatDuration(seconds)}
             </div>
 
             {mode === 'countdown' && (
               <div
-                style={{ backgroundColor: 'var(--bg-elevated)' }}
-                className="w-full h-1.5 rounded-full overflow-hidden"
+                style={{ backgroundColor: 'var(--bg-canvas)' }}
+                className="w-full h-1.5 rounded-full overflow-hidden opacity-85"
               >
                 <div
                   style={{
@@ -267,37 +327,50 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
               </div>
             )}
 
-            <div className="flex items-center gap-2 pt-1 w-full">
+            <div className="flex items-center gap-2 pt-0.5 w-full">
               <button
                 type="button"
                 onClick={() => handleToggleRun()}
-                className="flex-1 h-8 rounded-xl accent-btn text-xs font-semibold flex items-center justify-center gap-1.5 btn-lift"
+                style={{
+                  backgroundColor: 'var(--accent-primary)',
+                  boxShadow: '0 6px 16px -6px var(--accent-glow)'
+                }}
+                className="flex-1 h-8 rounded-full text-white text-[12px] font-semibold flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 transition-all"
               >
-                {running ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
-                <span>{running ? 'Tạm dừng' : finished ? 'Chạy lại' : 'Bắt đầu'}</span>
+                {running ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
+                <span>
+                  {running
+                    ? pick('Tạm dừng', 'Pause')
+                    : finished
+                      ? pick('Chạy lại', 'Restart')
+                      : pick('Bắt đầu', 'Start')}
+                </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => handleReset()}
-                style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-                className="h-8 px-3 rounded-xl text-xs font-medium flex items-center justify-center gap-1 btn-lift"
-                title="Đặt lại về ban đầu"
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--text-primary) 7%, transparent)',
+                  color: 'var(--text-secondary)'
+                }}
+                className="h-8 px-3 rounded-full text-[12px] font-medium flex items-center justify-center gap-1 hover:text-[var(--text-primary)] active:scale-95 transition-all"
+                title={pick('Đặt lại về ban đầu', 'Reset timer')}
               >
-                <RotateCcw size={13} />
-                <span>Reset</span>
+                <RotateCcw size={12} />
+                <span>{pick('Đặt lại', 'Reset')}</span>
               </button>
             </div>
           </div>
 
-          {/* Cài đặt mốc phút (khi ở chế độ Đếm ngược) */}
+          {/* Cài đặt mốc phút nhanh */}
           {mode === 'countdown' && (
             <div className="space-y-2">
               <span
-                className="block text-[11px] font-bold uppercase tracking-wider"
+                className="block px-0.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] opacity-65"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                Chọn nhanh thời gian (phút)
+                {pick('Mốc nhanh (phút)', 'Quick presets (min)')}
               </span>
 
               <div className="grid grid-cols-4 gap-1.5">
@@ -308,13 +381,17 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
                       key={m}
                       type="button"
                       onClick={() => handleApplyMinutes(m)}
-                      className={`py-1.5 rounded-xl text-xs font-semibold transition-all btn-lift ${
-                        active
-                          ? 'accent-pill-active'
-                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      style={{
+                        backgroundColor: active
+                          ? 'color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel-alt))'
+                          : 'var(--bg-panel-alt)',
+                        color: active ? 'var(--accent-primary)' : 'var(--text-secondary)'
+                      }}
+                      className={`h-8 rounded-full text-[12px] font-mono transition-all active:scale-95 ${
+                        active ? 'font-semibold' : 'font-medium hover:text-[var(--text-primary)]'
                       }`}
                     >
-                      {m}p
+                      {m}{pick('p', 'm')}
                     </button>
                   );
                 })}
@@ -328,7 +405,7 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
                     handleApplyMinutes(val);
                   }
                 }}
-                className="flex items-center gap-1.5 pt-1"
+                className="flex items-center gap-1.5 pt-0.5"
               >
                 <input
                   type="number"
@@ -336,16 +413,19 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
                   max={240}
                   value={customMinInput}
                   onChange={(e) => setCustomMinInput(e.target.value)}
-                  placeholder="Số phút..."
-                  style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-                  className="flex-1 h-8 px-2.5 rounded-xl text-xs font-semibold outline-none"
+                  placeholder={pick('Số phút...', 'Minutes...')}
+                  style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+                  className="flex-1 h-8 px-3 rounded-full text-[12px] font-mono font-medium outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/40"
                 />
                 <button
                   type="submit"
-                  style={{ backgroundColor: 'var(--bg-active)', color: 'var(--accent-primary)' }}
-                  className="h-8 px-3 rounded-xl text-xs font-bold btn-lift"
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+                    color: 'var(--accent-primary)'
+                  }}
+                  className="h-8 px-3.5 rounded-full text-[11.5px] font-semibold hover:brightness-110 active:scale-95 transition-all"
                 >
-                  Đặt giờ
+                  {pick('Đặt giờ', 'Set')}
                 </button>
               </form>
             </div>

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Undo2, Redo2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SupportedLanguage } from '../types/ide';
+import { useI18n } from '../utils/i18n';
 
 interface MobileCodingToolbarProps {
   language: SupportedLanguage;
@@ -22,6 +23,7 @@ export const MobileCodingToolbar: React.FC<MobileCodingToolbarProps> = ({
   onRedo,
   onMoveCursor
 }) => {
+  const { pick } = useI18n();
   const isWeb =
     language === 'html' || language === 'css' || language === 'javascript' || language === 'json';
   const langTokens =
@@ -36,17 +38,22 @@ export const MobileCodingToolbar: React.FC<MobileCodingToolbarProps> = ({
   return (
     <div
       style={{
-        backgroundColor: 'var(--bg-panel-alt)',
-        borderTop: '1px solid var(--bg-elevated)'
+        backgroundColor: 'color-mix(in srgb, var(--bg-panel) 88%, transparent)',
+        backdropFilter: 'blur(28px) saturate(180%)',
+        WebkitBackdropFilter: 'blur(28px) saturate(180%)',
+        boxShadow: '0 -8px 24px -14px rgba(0, 0, 0, 0.28)'
       }}
       className="h-12 flex items-center gap-1.5 px-2.5 overflow-x-auto no-scrollbar shrink-0 select-none ios-sheet-enter"
     >
       <button
         type="button"
         onPointerDown={(e) => handleAction(e, () => onInsertToken('    '))}
-        style={{ backgroundColor: 'var(--bg-active)', color: 'var(--accent-primary)' }}
-        className="h-9 px-3 rounded-xl font-mono text-xs font-bold shrink-0 btn-lift"
-        title="Chèn Tab"
+        style={{
+          backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+          color: 'var(--accent-primary)'
+        }}
+        className="h-8 px-3 rounded-full font-mono text-xs font-semibold shrink-0 active:scale-95 transition-transform"
+        title={pick('Chèn Tab', 'Insert Tab')}
       >
         ⇥ Tab
       </button>
@@ -55,9 +62,9 @@ export const MobileCodingToolbar: React.FC<MobileCodingToolbarProps> = ({
         <button
           type="button"
           onPointerDown={(e) => handleAction(e, onUndo)}
-          style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-          className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 btn-lift"
-          title="Hoàn tác (Undo)"
+          style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+          className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+          title={pick('Hoàn tác (Undo)', 'Undo')}
         >
           <Undo2 size={14} />
         </button>
@@ -67,9 +74,9 @@ export const MobileCodingToolbar: React.FC<MobileCodingToolbarProps> = ({
         <button
           type="button"
           onPointerDown={(e) => handleAction(e, onRedo)}
-          style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-          className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 btn-lift"
-          title="Làm lại (Redo)"
+          style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+          className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+          title={pick('Làm lại (Redo)', 'Redo')}
         >
           <Redo2 size={14} />
         </button>
@@ -80,36 +87,31 @@ export const MobileCodingToolbar: React.FC<MobileCodingToolbarProps> = ({
           <button
             type="button"
             onPointerDown={(e) => handleAction(e, () => onMoveCursor(-1))}
-            style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 btn-lift"
-            title="Con trỏ sang trái"
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+            title={pick('Con trỏ sang trái', 'Move cursor left')}
           >
             <ChevronLeft size={15} />
           </button>
           <button
             type="button"
             onPointerDown={(e) => handleAction(e, () => onMoveCursor(1))}
-            style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 btn-lift"
-            title="Con trỏ sang phải"
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+            title={pick('Con trỏ sang phải', 'Move cursor right')}
           >
             <ChevronRight size={15} />
           </button>
         </>
       )}
 
-      <div
-        style={{ backgroundColor: 'var(--bg-hover)' }}
-        className="w-px h-5 shrink-0 mx-0.5 opacity-60"
-      />
-
       {allTokens.map((tok) => (
         <button
           key={tok}
           type="button"
           onPointerDown={(e) => handleAction(e, () => onInsertToken(tok))}
-          style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-          className="min-w-[40px] h-9 px-2.5 rounded-xl font-mono text-xs font-semibold shrink-0 btn-lift"
+          style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+          className="min-w-[38px] h-8 px-2.5 rounded-full font-mono text-xs font-medium shrink-0 active:scale-95 transition-transform"
         >
           {tok}
         </button>

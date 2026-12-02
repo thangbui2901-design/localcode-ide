@@ -36,7 +36,8 @@ import {
   Home,
   Command,
   ListTree,
-  ChevronRight
+  ChevronRight,
+  History
 } from 'lucide-react';
 import {
   CompilerSettings,
@@ -51,6 +52,9 @@ import {
 } from './types/ide';
 import { useViewport } from './hooks/useViewport';
 import { useLspClient } from './hooks/useLspClient';
+import { useLocalSnapshots } from './hooks/useLocalSnapshots';
+import type { FileSnapshot } from './services/localSnapshots';
+import { useI18n } from './utils/i18n';
 import {
   createIdbFolder,
   deleteIdbEntry,
@@ -105,6 +109,7 @@ import { AiSettings, loadAiSettings, saveAiSettings } from './services/geminiAi'
 const DiffViewerModal = lazy(() =>
   import('./components/ipad/DiffViewerModal').then((m) => ({ default: m.DiffViewerModal }))
 );
+import type { AiDiffProposal, DiffModalMode } from './components/ipad/DiffViewerModal';
 const VirtualTrackpad = lazy(() =>
   import('./components/ipad/VirtualTrackpad').then((m) => ({ default: m.VirtualTrackpad }))
 );
@@ -280,6 +285,7 @@ function useMountOnce(active: boolean): boolean {
 }
 
 export default function App() {
+  const { pick } = useI18n();
   const { breakpoint, width, height, isKeyboardOpen } = useViewport();
   const primaryEditorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const secondaryEditorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -664,7 +670,14 @@ export default function App() {
     }
   }, [ipadRightTool, bottomOpen, consoleDock]);
   const [diffOpen, setDiffOpen] = useState(false);
-  const [fileSnapshots, setFileSnapshots] = useState<Record<string, string>>({});
+  const [diffModalMode, setDiffModalMode] = useState<DiffModalMode>('snapshots');
+  const [aiDiffProposal, setAiDiffProposal] = useState<AiDiffProposal | null>(null);
+  const {
+    snapshotsStore,
+    saveSnapshot,
+    deleteSnapshot,
+    reloadSnapshots
+  } = useLocalSnapshots();
   const [trackpadOpen, setTrackpadOpen] = useState(false);
   const [shortcutsHudOpen, setShortcutsHudOpen] = useState(false);
   const [shortcutsHudHoldMode, setShortcutsHudHoldMode] = useState(false);
@@ -1981,21 +1994,42 @@ export default function App() {
     a.download = `code-ide-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Đã xuất bản sao lưu Workspace (.json)', 'success');
+    showToast(
+      pick(
+        'Đã xuất bản sao lưu Workspace, Snippets & Snapshots (.json)',
+        'Exported Workspace, Snippets & Snapshots backup (.json)'
+      ),
+      'success'
+    );
   };
 
   const handleImportBackup = async (file: File) => {
     try {
       const text = await file.text();
-      await importIdbWorkspaceJson(text);
+      const summary = await importIdbWorkspaceJson(text);
+      reloadSnapshots();
       const loaded = await loadWorkspaceForMode('standalone');
       if (loaded.length > 0) {
         setOpenTabPaths(loaded.slice(0, 4).map((f) => f.path));
         setPrimaryPath(loaded[0].path);
       }
-      showToast(`Đã khôi phục ${loaded.length} tệp từ bản sao lưu`, 'success');
+      const extras: string[] = [];
+      if (summary.snippetCount > 0) {
+        extras.push(`${summary.snippetCount} snippets`);
+      }
+      if (summary.snapshotCount > 0) {
+        extras.push(`${summary.snapshotCount} snapshots`);
+      }
+      const extraSuffix = extras.length > 0 ? ` · ${extras.join(' · ')}` : '';
+      showToast(
+        pick(
+          `Đã khôi phục ${loaded.length} tệp${extraSuffix}`,
+          `Restored ${loaded.length} files${extraSuffix}`
+        ),
+        'success'
+      );
     } catch {
-      showToast('Tệp sao lưu không hợp lệ', 'error');
+      showToast(pick('Tệp sao lưu không hợp lệ', 'Invalid backup file'), 'error');
     }
   };
 
@@ -2380,22 +2414,82 @@ export default function App() {
     }
   };
 
-  // Tự động lưu mốc gốc (snapshot) lần đầu mở từng tệp để Diff View luôn sẵn sàng
+  // Tự động lưu mốc gốc (Local Snapshot) lần đầu mở từng tệp để Time Machine luôn sẵn sàng
   useEffect(() => {
     if (!activeFile || activeFile.language === 'asset') return;
-    setFileSnapshots((prev) => {
-      if (prev[activeFile.path] !== undefined) return prev;
-      return { ...prev, [activeFile.path]: activeFile.content };
-    });
+    if ((snapshotsStore[activeFile.path]?.length ?? 0) > 0) return;
+    saveSnapshot(
+      activeFile.path,
+      activeFile.content,
+      pick('Mốc ban đầu', 'Initial snapshot'),
+      'auto'
+    );
   }, [activeFile?.path]);
 
   const handleSaveDiffSnapshot = useCallback(
-    (file: WorkspaceFile) => {
+    (file: WorkspaceFile, label?: string) => {
       const current = liveContentMapRef.current[file.path] ?? file.content;
-      setFileSnapshots((prev) => ({ ...prev, [file.path]: current }));
-      showToast(`Đã chụp mốc so sánh cho ${file.name}`, 'success');
+      saveSnapshot(
+        file.path,
+        current,
+        label?.trim() || pick('Mốc thủ công', 'Manual snapshot'),
+        'manual'
+      );
+      hapticSuccess();
+      showToast(
+        pick(`Đã lưu mốc cho ${file.name}`, `Saved snapshot for ${file.name}`),
+        'success'
+      );
     },
-    [showToast]
+    [pick, saveSnapshot, showToast]
+  );
+
+  const handleRestoreSnapshot = useCallback(
+    (filePath: string, snapshot: FileSnapshot) => {
+      const target = files.find((f) => f.path === filePath);
+      if (!target || target.language === 'asset') return;
+      const current = liveContentMapRef.current[target.path] ?? target.content;
+      if (current !== snapshot.content) {
+        saveSnapshot(
+          target.path,
+          current,
+          pick('Trước khi khôi phục', 'Before restore'),
+          'auto'
+        );
+      }
+      handleCodeChange(target, snapshot.content);
+      if (activeFile?.path === target.path) {
+        const ed = activeEditorRef.current;
+        if (ed && ed.getValue() !== snapshot.content) {
+          const model = ed.getModel();
+          if (model) {
+            ed.executeEdits('snapshot-restore', [
+              {
+                range: model.getFullModelRange(),
+                text: snapshot.content,
+                forceMoveMarkers: true
+              }
+            ]);
+          } else {
+            ed.setValue(snapshot.content);
+          }
+        }
+      }
+      hapticSuccess();
+      showToast(
+        pick(`Đã khôi phục mốc "${snapshot.label}"`, `Restored snapshot "${snapshot.label}"`),
+        'success'
+      );
+    },
+    [activeFile?.path, activeEditorRef, files, handleCodeChange, pick, saveSnapshot, showToast]
+  );
+
+  const handleDeleteSnapshot = useCallback(
+    (filePath: string, snapshotId: string) => {
+      deleteSnapshot(filePath, snapshotId);
+      showToast(pick('Đã xóa mốc lịch sử', 'Deleted snapshot'), 'info');
+    },
+    [deleteSnapshot, pick, showToast]
   );
 
   const handleToggleConsoleDock = useCallback(() => {
@@ -2404,10 +2498,15 @@ export default function App() {
     setBottomOpen(true);
     setConsoleDock((prev) => {
       const next = prev === 'bottom' ? 'right' : 'bottom';
-      showToast(next === 'right' ? 'Console gắn sang Bên phải' : 'Console gắn xuống Dưới đáy', 'info');
+      showToast(
+        next === 'right'
+          ? pick('Console gắn sang Bên phải', 'Console docked to Right')
+          : pick('Console gắn xuống Dưới đáy', 'Console docked to Bottom'),
+        'info'
+      );
       return next;
     });
-  }, [showToast]);
+  }, [pick, showToast]);
 
   const handleToggleRightTool = useCallback((tool: Exclude<IpadRightTool, null>) => {
     hapticSelection();
@@ -2415,11 +2514,35 @@ export default function App() {
     setIpadRightTool((prev) => (prev === tool ? null : tool));
   }, []);
 
+  const handlePreviewAiDiff = useCallback(
+    (proposedCode: string) => {
+      if (!activeFile || activeFile.language === 'asset') return;
+      const current = liveContentMapRef.current[activeFile.path] ?? activeFile.content;
+      setAiDiffProposal({
+        filePath: activeFile.path,
+        fileName: activeFile.name,
+        originalContent: current,
+        proposedContent: proposedCode,
+        language: activeFile.language
+      });
+      setDiffModalMode('ai-proposal');
+      setMobileAiOpen(false);
+      setDiffOpen(true);
+      hapticSelection();
+    },
+    [activeFile]
+  );
+
   const handleApplyAiCode = useCallback(
     (nextCode: string, openDiffAfter = false) => {
       if (!activeFile || activeFile.language === 'asset') return;
       const prevContent = liveContentMapRef.current[activeFile.path] ?? activeFile.content;
-      setFileSnapshots((prev) => ({ ...prev, [activeFile.path]: prevContent }));
+      saveSnapshot(
+        activeFile.path,
+        prevContent,
+        pick('Trước khi AI sửa', 'Before AI apply'),
+        'pre-ai'
+      );
       handleCodeChange(activeFile, nextCode);
       const ed = activeEditorRef.current;
       if (ed && ed.getValue() !== nextCode) {
@@ -2436,12 +2559,63 @@ export default function App() {
           ed.setValue(nextCode);
         }
       }
-      showToast(`Đã lưu bản gốc & áp dụng vào ${activeFile.name}`, 'success');
+      hapticSuccess();
+      showToast(
+        pick(
+          `Đã lưu bản gốc & áp dụng vào ${activeFile.name}`,
+          `Snapshot saved & applied to ${activeFile.name}`
+        ),
+        'success'
+      );
       if (openDiffAfter) {
+        setDiffModalMode('snapshots');
         setDiffOpen(true);
       }
     },
-    [activeFile, activeEditorRef, handleCodeChange, showToast]
+    [activeFile, activeEditorRef, handleCodeChange, pick, saveSnapshot, showToast]
+  );
+
+  const handleAcceptAiProposal = useCallback(
+    (proposal: AiDiffProposal) => {
+      const target = files.find((f) => f.path === proposal.filePath) || activeFile;
+      if (!target || target.language === 'asset') return;
+      const prevContent = liveContentMapRef.current[target.path] ?? target.content;
+      saveSnapshot(
+        target.path,
+        prevContent,
+        pick('Trước khi AI sửa', 'Before AI apply'),
+        'pre-ai'
+      );
+      handleCodeChange(target, proposal.proposedContent);
+      if (activeFile?.path === target.path) {
+        const ed = activeEditorRef.current;
+        if (ed && ed.getValue() !== proposal.proposedContent) {
+          const model = ed.getModel();
+          if (model) {
+            ed.executeEdits('ai-proposal-apply', [
+              {
+                range: model.getFullModelRange(),
+                text: proposal.proposedContent,
+                forceMoveMarkers: true
+              }
+            ]);
+          } else {
+            ed.setValue(proposal.proposedContent);
+          }
+        }
+      }
+      setAiDiffProposal(null);
+      setDiffOpen(false);
+      hapticSuccess();
+      showToast(
+        pick(
+          `Đã duyệt & áp dụng thay đổi AI vào ${target.name}`,
+          `Accepted & applied AI changes to ${target.name}`
+        ),
+        'success'
+      );
+    },
+    [activeFile, activeEditorRef, files, handleCodeChange, pick, saveSnapshot, showToast]
   );
 
   const handleInsertAiCode = useCallback(
@@ -2455,15 +2629,21 @@ export default function App() {
             { range: sel, text: snippet, forceMoveMarkers: true }
           ]);
           ed.focus();
-          showToast('Đã chèn đoạn mã vào vị trí con trỏ', 'success');
+          showToast(
+            pick('Đã chèn đoạn mã vào vị trí con trỏ', 'Inserted snippet at cursor'),
+            'success'
+          );
           return;
         }
       }
       const prevContent = liveContentMapRef.current[activeFile.path] ?? activeFile.content;
       handleCodeChange(activeFile, `${prevContent}\n${snippet}`);
-      showToast(`Đã chèn đoạn mã vào cuối ${activeFile.name}`, 'success');
+      showToast(
+        pick(`Đã chèn đoạn mã vào cuối ${activeFile.name}`, `Appended snippet to ${activeFile.name}`),
+        'success'
+      );
     },
-    [activeFile, activeEditorRef, handleCodeChange, showToast]
+    [activeFile, activeEditorRef, handleCodeChange, pick, showToast]
   );
 
   const handleAskAiAboutError = useCallback(() => {
@@ -2476,12 +2656,14 @@ export default function App() {
     }
     setAiAutoPrompt({
       id: Date.now(),
-      prompt:
+      prompt: pick(
         'Hãy giải thích chi tiết lỗi biên dịch / runtime vừa xuất hiện trong Console, chỉ rõ dòng bị sai và hướng dẫn cách sửa gọn nhất.',
+        'Please explain the compiler / runtime error that just appeared in the Console, pinpoint the faulty line, and show the cleanest fix.'
+      ),
       includeCode: true,
       includeConsole: true
     });
-  }, [breakpoint]);
+  }, [breakpoint, pick]);
 
   const handleSendScratchpadToAi = useCallback(
     (imageDataUrl: string, thumbUrl: string) => {
@@ -2496,7 +2678,10 @@ export default function App() {
       }
       setAiAutoPrompt({
         id: Date.now(),
-        prompt: 'Hãy đọc và giải thích ngắn gọn nội dung / hình vẽ tay trên bảng nháp này.',
+        prompt: pick(
+          'Hãy đọc và giải thích ngắn gọn nội dung / hình vẽ tay trên bảng nháp này.',
+          'Please read and concisely explain the notes / hand-drawn diagram on this scratchpad.'
+        ),
         includeCode: false,
         includeConsole: false,
         attachedImage: {
@@ -2507,9 +2692,12 @@ export default function App() {
           resolution: 'low'
         }
       });
-      showToast('Đã gửi hình vẽ bảng nháp sang Trợ lý AI', 'info');
+      showToast(
+        pick('Đã gửi hình vẽ bảng nháp sang Trợ lý AI', 'Sent scratchpad sketch to AI Assistant'),
+        'info'
+      );
     },
-    [breakpoint, showToast]
+    [breakpoint, pick, showToast]
   );
 
   const handleSendSampleToTests = useCallback(
@@ -2793,9 +2981,10 @@ export default function App() {
         e.preventDefault();
         setShowHomeScreen(false);
         setSidebarView('outline');
-      } else if (key === 'd' && e.shiftKey) {
+              } else if (key === 'd' && e.shiftKey) {
         e.preventDefault();
         setShowHomeScreen(false);
+        setDiffModalMode('snapshots');
         setDiffOpen((v) => !v);
       } else if (key === 'a' && e.shiftKey) {
         e.preventDefault();
@@ -2942,15 +3131,17 @@ export default function App() {
   const paletteCommands: PaletteCommand[] = [
     {
       id: 'go-home',
-      title: 'Về Trang chủ (Home)',
-      subtitle: 'Mở màn hình chào mừng & danh sách dự án',
+      title: pick('Về Trang chủ (Home)', 'Go to Home'),
+      subtitle: pick('Mở màn hình chào mừng & danh sách dự án', 'Open welcome screen & project library'),
       icon: <PaletteIcons.Home size={15} className="text-sky-400" />,
       action: () => setShowHomeScreen(true)
     },
     {
       id: 'run-code',
-      title: isWebLanguage(activeFile?.language) ? 'Bật Live Server Preview' : 'Chạy mã nguồn (Run)',
-      subtitle: 'Biên dịch & thực thi tệp hiện tại',
+      title: isWebLanguage(activeFile?.language)
+        ? pick('Bật Live Server Preview', 'Open Live Server Preview')
+        : pick('Chạy mã nguồn (Run)', 'Run Code'),
+      subtitle: pick('Biên dịch & thực thi tệp hiện tại', 'Compile & execute active file'),
       shortcut: '⌘Enter',
       icon: <PaletteIcons.Play size={15} className="text-emerald-400" />,
       action: () => {
@@ -2960,8 +3151,8 @@ export default function App() {
     },
     {
       id: 'new-file',
-      title: 'Tạo tệp mới nhanh',
-      subtitle: 'Thêm tệp mới vào Workspace',
+      title: pick('Tạo tệp mới nhanh', 'New File'),
+      subtitle: pick('Thêm tệp mới vào Workspace', 'Add a new file to workspace'),
       icon: <PaletteIcons.FilePlus size={15} className="text-violet-400" />,
       action: () => {
         setShowHomeScreen(false);
@@ -2970,8 +3161,8 @@ export default function App() {
     },
     {
       id: 'toggle-ai-assistant',
-      title: 'Mở / Đóng Trợ lý AI Gemini 4',
-      subtitle: 'Giải thích lỗi, gợi ý thuật toán & review code',
+      title: pick('Mở / Đóng Trợ lý AI Gemini 4', 'Toggle Gemini 4 AI Assistant'),
+      subtitle: pick('Giải thích lỗi, gợi ý thuật toán & review code', 'Explain errors, suggest algorithms & review code'),
       shortcut: '⌘⇧I',
       icon: <Sparkles size={15} className="text-purple-400" />,
       action: () => {
@@ -2984,9 +3175,32 @@ export default function App() {
       }
     },
     {
+      id: 'open-snapshots',
+      title: pick('Lịch sử mốc & So sánh (Local Snapshots)', 'Local Snapshots & Diff Studio'),
+      subtitle: pick('Xem mốc lịch sử từng tệp, so sánh Diff & khôi phục 1 chạm', 'Browse per-file history, compare diffs & restore'),
+      shortcut: '⌘⇧D',
+      icon: <History size={15} className="text-sky-400" />,
+      action: () => {
+        setShowHomeScreen(false);
+        setDiffModalMode('snapshots');
+        setDiffOpen(true);
+      }
+    },
+    {
+      id: 'save-snapshot-now',
+      title: pick('Lưu mốc ngay cho tệp đang mở', 'Save Snapshot for Current File'),
+      subtitle: pick('Chụp một mốc Time Machine mới vào bộ nhớ máy', 'Capture a new Time Machine restore point'),
+      icon: <History size={15} className="text-emerald-400" />,
+      action: () => {
+        if (activeFile && activeFile.language !== 'asset') {
+          handleSaveDiffSnapshot(activeFile);
+        }
+      }
+    },
+    {
       id: 'format-code',
-      title: 'Định dạng mã nguồn (Format)',
-      subtitle: 'Căn chỉnh code gọn đẹp',
+      title: pick('Định dạng mã nguồn (Format)', 'Format Document'),
+      subtitle: pick('Căn chỉnh code gọn đẹp', 'Auto-format indentation & spacing'),
       icon: <PaletteIcons.Wand2 size={15} className="text-amber-400" />,
       action: () => {
         setShowHomeScreen(false);
@@ -2995,8 +3209,10 @@ export default function App() {
     },
     {
       id: 'toggle-split',
-      title: splitOpen ? 'Tắt chế độ Split View' : 'Bật chế độ Split View (2 khung)',
-      subtitle: 'Chia đôi màn hình so sánh 2 tệp',
+      title: splitOpen
+        ? pick('Tắt chế độ Split View', 'Close Split View')
+        : pick('Bật chế độ Split View (2 khung)', 'Open Split View'),
+      subtitle: pick('Chia đôi màn hình so sánh 2 tệp', 'Edit two files side-by-side'),
       shortcut: '⌘\\',
       icon: <PaletteIcons.Columns size={15} className="text-sky-400" />,
       action: () => {
@@ -3006,7 +3222,7 @@ export default function App() {
     },
     {
       id: 'toggle-sidebar',
-      title: 'Ẩn / Hiện thanh thư mục (Explorer)',
+      title: pick('Ẩn / Hiện thanh thư mục (Explorer)', 'Toggle File Explorer'),
       shortcut: '⌘B',
       icon: <PaletteIcons.PanelLeft size={15} className="text-sky-400" />,
       action: () => {
@@ -3016,7 +3232,7 @@ export default function App() {
     },
     {
       id: 'search-workspace',
-      title: 'Tìm kiếm toàn dự án (Search)',
+      title: pick('Tìm kiếm toàn dự án (Search)', 'Search Across Project'),
       shortcut: '⌘⇧F',
       icon: <PaletteIcons.Search size={15} className="text-emerald-400" />,
       action: () => {
@@ -3026,7 +3242,7 @@ export default function App() {
     },
     {
       id: 'toggle-terminal',
-      title: 'Ẩn / Hiện Terminal & Test Cases',
+      title: pick('Ẩn / Hiện Terminal & Test Cases', 'Toggle Console & Test Cases'),
       shortcut: '⌘J',
       icon: <PaletteIcons.PanelBottom size={15} className="text-emerald-400" />,
       action: () => {
@@ -3036,7 +3252,9 @@ export default function App() {
     },
     {
       id: 'zen-mode',
-      title: isFocusMode ? 'Thoát chế độ Tập trung (Zen Mode)' : 'Bật chế độ Tập trung (Zen Mode)',
+      title: isFocusMode
+        ? pick('Thoát chế độ Tập trung (Zen Mode)', 'Exit Zen Mode')
+        : pick('Bật chế độ Tập trung (Zen Mode)', 'Enter Zen Mode'),
       icon: <PaletteIcons.Maximize2 size={15} className="text-violet-400" />,
       action: () => {
         setShowHomeScreen(false);
@@ -3045,26 +3263,26 @@ export default function App() {
     },
     {
       id: 'cycle-theme',
-      title: 'Đổi chủ đề màu sắc (Theme)',
-      subtitle: `Đang dùng: ${currentThemeObj.name}`,
+      title: pick('Đổi chủ đề màu sắc (Theme)', 'Cycle Color Theme'),
+      subtitle: `${pick('Đang dùng', 'Current')}: ${currentThemeObj.name}`,
       icon: <PaletteIcons.Palette size={15} className="text-pink-400" />,
       action: cycleNextTheme
     },
     {
       id: 'clear-console',
-      title: 'Xóa lịch sử Console',
+      title: pick('Xóa lịch sử Console', 'Clear Console'),
       shortcut: '⌘K',
       icon: <PaletteIcons.Trash2 size={15} className="text-rose-400" />,
       action: () => {
         setLogs([]);
         setLastElapsedMs(null);
-        showToast('Đã xóa Console', 'info');
+        showToast(pick('Đã xóa Console', 'Console cleared'), 'info');
       }
     },
     {
       id: 'sync-device-files',
-      title: 'Đồng bộ 2 chiều với app Tệp (Files)',
-      subtitle: 'Kéo & đẩy tệp với Trên iPad/iPhone của tôi → Code With You',
+      title: pick('Đồng bộ 2 chiều với app Tệp (Files)', 'Two-Way Sync with Files App'),
+      subtitle: pick('Kéo & đẩy tệp với Trên iPad/iPhone của tôi → Code With You', 'Sync workspace with On My iPad/iPhone → Code With You'),
       icon: <PaletteIcons.PanelLeft size={15} className="text-sky-400" />,
       action: () => {
         void handleSyncDeviceFiles();
@@ -3074,24 +3292,24 @@ export default function App() {
       id: 'toggle-offline-cpp',
       title:
         compilerSettings.cppEngine === 'offline-wasm'
-          ? 'Chuyển C/C++ về chế độ Tự động (Cloud + Offline)'
-          : 'Bật biên dịch C/C++ 100% Offline (LLVM Clang WASM)',
-      subtitle: 'Biên dịch C/C++ ngay trên máy không cần Wi-Fi',
+          ? pick('Chuyển C/C++ về chế độ Tự động (Cloud + Offline)', 'Switch C/C++ to Auto (Cloud + Offline)')
+          : pick('Bật biên dịch C/C++ 100% Offline (LLVM Clang WASM)', 'Enable 100% Offline C/C++ (LLVM Clang WASM)'),
+      subtitle: pick('Biên dịch C/C++ ngay trên máy không cần Wi-Fi', 'Compile C/C++ locally without internet'),
       icon: <PaletteIcons.Play size={15} className="text-emerald-400" />,
       action: () => {
         const next = compilerSettings.cppEngine === 'offline-wasm' ? 'auto' : 'offline-wasm';
         void handleUpdateCompiler({ ...compilerSettings, cppEngine: next });
         showToast(
           next === 'offline-wasm'
-            ? 'Đã bật C/C++ 100% Offline (LLVM Clang WASM)'
-            : 'Đã chuyển C/C++ sang chế độ Tự động (Cloud + Offline)',
+            ? pick('Đã bật C/C++ 100% Offline (LLVM Clang WASM)', 'Switched C/C++ to 100% Offline (LLVM Clang WASM)')
+            : pick('Đã chuyển C/C++ sang chế độ Tự động (Cloud + Offline)', 'Switched C/C++ to Auto (Cloud + Offline)'),
           'info'
         );
       }
     },
     {
       id: 'open-settings',
-      title: 'Mở Cài đặt Code With You',
+      title: pick('Mở Cài đặt Code With You', 'Open Settings'),
       icon: <PaletteIcons.Settings size={15} className="text-zinc-400" />,
       action: () => {
         if (breakpoint === 'mobile' && !showHomeScreen) {
@@ -3102,6 +3320,29 @@ export default function App() {
       }
     }
   ];
+
+  const renderDiffModal = diffMounted ? (
+    <Suspense fallback={null}>
+      <DiffViewerModal
+        open={diffOpen}
+        initialMode={diffModalMode}
+        files={liveFiles}
+        activeFile={activeFile}
+        snapshotsStore={snapshotsStore}
+        aiProposal={aiDiffProposal}
+        monacoTheme={currentThemeObj.monacoTheme}
+        fontSize={editorSettings.fontSize}
+        onSaveSnapshot={handleSaveDiffSnapshot}
+        onRestoreSnapshot={handleRestoreSnapshot}
+        onDeleteSnapshot={handleDeleteSnapshot}
+        onAcceptAiProposal={handleAcceptAiProposal}
+        onClose={() => {
+          setDiffOpen(false);
+          setAiDiffProposal(null);
+        }}
+      />
+    </Suspense>
+  ) : null;
 
   const renderCommandPalette = (
     <CommandPalette
@@ -3563,9 +3804,11 @@ export default function App() {
                   settings={aiSettings}
                   onUpdateSettings={handleUpdateAiSettings}
                   onApplyCodeToFile={handleApplyAiCode}
+                  onPreviewAiDiff={handlePreviewAiDiff}
                   onInsertCodeAtCursor={handleInsertAiCode}
                   onOpenDiffViewer={() => {
                     setMobileAiOpen(false);
+                    setDiffModalMode('snapshots');
                     setDiffOpen(true);
                   }}
                   onClose={() => setMobileAiOpen(false)}
@@ -3610,9 +3853,12 @@ export default function App() {
               onUpdateVisualPrefs={handleUpdateVisualPrefs}
               aiSettings={aiSettings}
               onUpdateAiSettings={handleUpdateAiSettings}
+              onInsertSnippet={activeFile && activeFile.language !== 'asset' ? handleInsertAiCode : undefined}
             />
           </Suspense>
         )}
+
+        {renderDiffModal}
 
         {renderCommandPalette}
 
@@ -3715,10 +3961,10 @@ export default function App() {
               border: '1px solid var(--border-subtle)'
             }}
             className="h-8 px-3 rounded-full backdrop-blur-xl text-xs font-semibold flex items-center gap-1.5 shadow-lg btn-lift"
-            title="Thoát Zen Mode (Esc)"
+            title={pick('Thoát Zen Mode (Esc)', 'Exit Zen Mode (Esc)')}
           >
             <Minimize2 size={13} style={{ color: 'var(--accent-primary)' }} />
-            <span>Thoát Zen</span>
+            <span>{pick('Thoát Zen', 'Exit Zen')}</span>
           </button>
         </div>
       )}
@@ -3731,7 +3977,7 @@ export default function App() {
           <button
             onClick={() => setShowHomeScreen(true)}
             className="w-11 h-9 rounded-full hover:bg-[var(--bg-panel)] flex items-center justify-center transition-colors btn-lift"
-            title="Về Trang chủ (Home)"
+            title={pick('Về Trang chủ (Home)', 'Go to Home')}
           >
             <img src="/app-logo.png" alt="Home" className="w-6 h-6 rounded-md object-contain" />
           </button>
@@ -3751,7 +3997,7 @@ export default function App() {
                 ? ''
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel)]'
             }`}
-            title="Bật / Tắt chia đôi màn hình Split View (⌘\)"
+            title={pick('Bật / Tắt chia đôi màn hình Split View (⌘\\)', 'Toggle Split View (⌘\\)')}
           >
             <Columns size={15} />
           </button>
@@ -3767,12 +4013,12 @@ export default function App() {
             color: 'var(--text-secondary)'
           }}
           className="hidden sm:flex flex-1 max-w-md h-9 px-3.5 rounded-full items-center justify-between gap-2 text-xs hover:bg-[var(--bg-panel-alt)] transition-colors min-w-0"
-          title="Mở Command Palette & tìm tệp nhanh (⌘P)"
+          title={pick('Mở Command Palette & tìm tệp nhanh (⌘P)', 'Open Command Palette & Quick Open (⌘P)')}
         >
           <div className="flex items-center gap-2 min-w-0">
             <Search size={13} className="shrink-0 opacity-70" />
             <span className="truncate font-normal opacity-85" style={{ color: 'var(--text-primary)' }}>
-              {activeFile?.path || 'Search files or commands...'}
+              {activeFile?.path || pick('Tìm tệp hoặc lệnh nhanh...', 'Search files or commands...')}
             </span>
           </div>
           <kbd
@@ -3783,161 +4029,218 @@ export default function App() {
           </kbd>
         </button>
 
-        {/* Right Controls — Quiet Minimal macOS / iPadOS Toolbar */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Right Controls — Harmonized 3-Capsule Apple Sequoia Toolbar */}
+        <div className="flex items-center gap-2 shrink-0">
           <HeaderTimer />
 
-          <div className="relative" ref={themeMenuRef}>
-            <button
-              onClick={() => setThemePickerOpen((v) => !v)}
-              style={{ color: 'var(--text-secondary)' }}
-              className="h-8 px-2 rounded-lg hover:bg-[var(--bg-elevated)]/80 hover:text-[var(--text-primary)] flex items-center gap-1.5 text-xs font-medium transition-colors"
-              title={`Theme: ${currentThemeObj.name}`}
-            >
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{ backgroundColor: currentThemeObj.accentSwatch }}
-              />
-              <Palette size={14} />
-            </button>
-
-            {themePickerOpen && (
-              <div
+          {/* Unified Borderless Utility Capsule: Theme · Zen · Console · Settings */}
+          <div
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              boxShadow: 'var(--shadow-card)'
+            }}
+            className="h-8 p-0.5 rounded-full flex items-center gap-0.5 shrink-0"
+          >
+            <div className="relative" ref={themeMenuRef}>
+              <button
+                type="button"
+                onClick={() => setThemePickerOpen((v) => !v)}
                 style={{
-                  backgroundColor: 'var(--bg-panel)',
-                  boxShadow:
-                    '0 20px 50px -12px rgba(0, 0, 0, 0.42), 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)',
-                  color: 'var(--text-primary)'
+                  backgroundColor: themePickerOpen ? 'var(--bg-panel-alt)' : 'transparent',
+                  color: themePickerOpen ? 'var(--text-primary)' : 'var(--text-secondary)'
                 }}
-                className="absolute right-0 mt-2 w-80 max-w-[90vw] max-h-[75vh] overflow-y-auto rounded-2xl p-3.5 z-50 ios-popover-enter"
+                className="h-7 px-2.5 rounded-full hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] flex items-center gap-1.5 text-xs font-medium transition-colors"
+                title={`Theme: ${currentThemeObj.name}`}
               >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
-                    Chủ đề màu sắc ({UI_THEMES.length})
-                  </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] uppercase" style={{ color: 'var(--text-secondary)' }}>
-                    {currentThemeObj.mode}
-                  </span>
-                </div>
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: currentThemeObj.accentSwatch }}
+                />
+                <Palette size={13.5} />
+              </button>
 
-                <div className="grid grid-cols-2 gap-1.5 mb-3.5">
-                  {UI_THEMES.map((t) => {
-                    const selected = t.id === uiTheme;
-                    return (
-                      <button
-                        key={t.id}
-                        onClick={() => {
-                          handleChangeUiTheme(t.id);
-                          showToast(`Theme: ${t.name}`, 'info');
-                        }}
-                        style={{ color: 'var(--text-primary)' }}
-                        className={`w-full px-2.5 py-2 rounded-xl text-left text-[11px] font-medium flex items-center justify-between gap-1.5 transition-all btn-lift ${
-                          selected
-                            ? 'bg-[var(--bg-active)] ring-1 ring-[var(--accent-primary)]/40'
-                            : 'bg-[var(--bg-panel-alt)] hover:bg-[var(--bg-hover)]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="w-5 h-5 rounded-lg flex items-center justify-center shadow-xs shrink-0 border border-black/10"
-                            style={{ backgroundColor: t.bgSwatch }}
-                          >
-                            <span
-                              className="w-2.5 h-2.5 rounded-full"
-                              style={{ backgroundColor: t.accentSwatch }}
-                            />
-                          </span>
-                          <span className="truncate">{t.shortName}</span>
-                        </div>
-                        {selected && <Check size={12} className="shrink-0" style={{ color: t.accentSwatch }} />}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="pt-2">
-                  <span className="block text-xs font-bold uppercase tracking-wider mb-2" style={{ color: 'var(--text-secondary)' }}>
-                    Kiểu bố cục (Layout)
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5 mb-2">
-                    <button
-                      onClick={() => setUiDensity('bento')}
-                      className={`py-2 px-2.5 rounded-xl text-xs font-medium btn-lift ${
-                        uiDensity === 'bento'
-                          ? 'accent-pill-active'
-                          : 'bg-[var(--bg-panel-alt)] text-[var(--text-secondary)]'
-                      }`}
+              {themePickerOpen && (
+                <div
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--bg-panel) 88%, transparent)',
+                    backdropFilter: 'blur(36px) saturate(190%)',
+                    WebkitBackdropFilter: 'blur(36px) saturate(190%)',
+                    boxShadow:
+                      '0 24px 60px -16px rgba(0, 0, 0, 0.52), 0 6px 18px -6px rgba(0, 0, 0, 0.24), inset 0 1px 0.5px rgba(255, 255, 255, 0.14)',
+                    color: 'var(--text-primary)'
+                  }}
+                  className="absolute right-0 mt-2.5 w-80 max-w-[90vw] max-h-[75vh] overflow-y-auto no-scrollbar rounded-[22px] p-3.5 z-50 ios-popover-enter"
+                >
+                  <div className="flex items-center justify-between mb-2.5 px-0.5">
+                    <span
+                      className="text-[10.5px] font-semibold uppercase tracking-[0.06em] opacity-70"
+                      style={{ color: 'var(--text-secondary)' }}
                     >
-                      Bento Bo Góc
-                    </button>
-                    <button
-                      onClick={() => setUiDensity('compact')}
-                      className={`py-2 px-2.5 rounded-xl text-xs font-medium btn-lift ${
-                        uiDensity === 'compact'
-                          ? 'accent-pill-active'
-                          : 'bg-[var(--bg-panel-alt)] text-[var(--text-secondary)]'
-                      }`}
+                      {pick('Chủ đề màu sắc', 'Color Themes')} ({UI_THEMES.length})
+                    </span>
+                    <span
+                      className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-panel-alt)] uppercase font-semibold"
+                      style={{ color: 'var(--text-secondary)' }}
                     >
-                      Compact Gọn
-                    </button>
+                      {currentThemeObj.mode}
+                    </span>
                   </div>
 
-                  <button
-                    onClick={() => {
-                      toggleFocusMode();
-                      setThemePickerOpen(false);
-                    }}
-                    style={{ color: 'var(--text-primary)' }}
-                    className="w-full py-2 px-3 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs font-medium flex items-center justify-center gap-1.5 btn-lift"
-                  >
-                    {isFocusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-                    <span>{isFocusMode ? 'Thoát chế độ Tập trung' : 'Chế độ Tập trung (Zen Mode)'}</span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-1.5 mb-3.5">
+                    {UI_THEMES.map((t) => {
+                      const selected = t.id === uiTheme;
+                      return (
+                        <button
+                          key={t.id}
+                          onClick={() => {
+                            handleChangeUiTheme(t.id);
+                            showToast(`Theme: ${t.name}`, 'info');
+                          }}
+                          style={{
+                            backgroundColor: selected
+                              ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
+                              : 'var(--bg-panel-alt)',
+                            color: 'var(--text-primary)'
+                          }}
+                          className="w-full px-2.5 py-2 rounded-[13px] text-left text-[11.5px] font-medium flex items-center justify-between gap-1.5 hover:brightness-105 active:scale-[0.98] transition-all"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-5 h-5 rounded-[7px] flex items-center justify-center shrink-0"
+                              style={{ backgroundColor: t.bgSwatch }}
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full"
+                                style={{ backgroundColor: t.accentSwatch }}
+                              />
+                            </span>
+                            <span className="truncate">{t.shortName}</span>
+                          </div>
+                          {selected && <Check size={12} className="shrink-0" style={{ color: t.accentSwatch }} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="pt-1 space-y-2">
+                    <span
+                      className="block px-0.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] opacity-70"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {pick('Kiểu bố cục', 'Layout Density')}
+                    </span>
+                    <div className="ios-segment-track p-0.5 rounded-full grid grid-cols-2 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setUiDensity('bento')}
+                        style={uiDensity === 'bento' ? undefined : { color: 'var(--text-secondary)' }}
+                        className={`h-7 rounded-full text-[11.5px] transition-all ${
+                          uiDensity === 'bento'
+                            ? 'ios-segment-active font-semibold'
+                            : 'font-medium hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {pick('Bento Bo Góc', 'Bento Rounded')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setUiDensity('compact')}
+                        style={uiDensity === 'compact' ? undefined : { color: 'var(--text-secondary)' }}
+                        className={`h-7 rounded-full text-[11.5px] transition-all ${
+                          uiDensity === 'compact'
+                            ? 'ios-segment-active font-semibold'
+                            : 'font-medium hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {pick('Compact Gọn', 'Compact')}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleFocusMode();
+                        setThemePickerOpen(false);
+                      }}
+                      style={{
+                        backgroundColor: 'var(--bg-panel-alt)',
+                        color: 'var(--text-primary)'
+                      }}
+                      className="w-full h-8 px-3 rounded-full hover:bg-[var(--bg-elevated)] text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      {isFocusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                      <span>
+                        {isFocusMode
+                          ? pick('Thoát chế độ Tập trung', 'Exit Zen Mode')
+                          : pick('Chế độ Tập trung (Zen Mode)', 'Focus Mode (Zen Mode)')}
+                      </span>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={toggleFocusMode}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] active:scale-95 transition-all"
+              title={pick('Chế độ Tập trung (Zen Mode)', 'Focus Mode (Zen Mode)')}
+            >
+              <Maximize2 size={13.5} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBottomOpen((v) => !v)}
+              style={
+                bottomOpen
+                  ? {
+                      backgroundColor:
+                        'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+                      color: 'var(--accent-primary)'
+                    }
+                  : undefined
+              }
+              className={`w-7 h-7 rounded-full flex items-center justify-center active:scale-95 transition-all ${
+                bottomOpen
+                  ? ''
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)]'
+              }`}
+              title={pick('Ẩn / Hiện bảng Console & Tests (⌘J)', 'Toggle Console & Tests (⌘J)')}
+            >
+              <PanelBottom size={14} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] active:scale-95 transition-all"
+              title={pick('Cài đặt chi tiết', 'Settings')}
+            >
+              <Settings size={14} />
+            </button>
           </div>
-
-          <button
-            onClick={toggleFocusMode}
-            className="h-8 w-8 rounded-lg text-xs transition-colors flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/75"
-            title="Chế độ Tập trung (Zen Mode)"
-          >
-            <Maximize2 size={14} />
-          </button>
-
-          <button
-            onClick={() => setBottomOpen((v) => !v)}
-            className={`h-8 w-8 rounded-lg text-xs transition-colors flex items-center justify-center ${
-              bottomOpen
-                ? 'bg-[var(--bg-active)] text-[var(--accent-primary)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/75'
-            }`}
-            title="Ẩn / Hiện bảng Console & Tests (⌘J)"
-          >
-            <PanelBottom size={15} />
-          </button>
-
-          <button
-            onClick={() => setSettingsOpen(true)}
-            className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel)] transition-colors"
-            title="Cài đặt chi tiết"
-          >
-            <Settings size={15} />
-          </button>
 
           {isRunning ? (
             <button
+              type="button"
               onClick={handleKill}
-              className="h-8 px-3.5 rounded-full bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs flex items-center gap-1.5 ml-0.5 btn-lift"
+              style={{
+                boxShadow: '0 6px 18px -6px rgba(244, 63, 94, 0.55)'
+              }}
+              className="h-8 px-3.5 rounded-full bg-rose-500 hover:bg-rose-600 text-white font-semibold text-[12.5px] tracking-[-0.01em] flex items-center gap-1.5 active:scale-95 transition-all"
             >
-              <Square size={11} fill="currentColor" />
+              <Square size={10.5} fill="currentColor" />
               <span>Stop</span>
             </button>
           ) : (
             <button
+              type="button"
               onClick={handleRun}
-              className="h-8 px-3.5 rounded-full run-btn font-bold text-xs flex items-center gap-1.5 ml-0.5 btn-lift"
+              style={{
+                boxShadow: '0 6px 18px -6px rgba(16, 185, 129, 0.48)'
+              }}
+              className="h-8 px-3.5 rounded-full run-btn font-semibold text-[12.5px] tracking-[-0.01em] flex items-center gap-1.5 active:scale-95 transition-all"
             >
               <Play size={11.5} fill="currentColor" />
               <span>{isWebLanguage(activeFile?.language) ? 'Go Live' : 'Run'}</span>
@@ -3966,7 +4269,10 @@ export default function App() {
             hardwareKeyboardMode={Boolean(editorSettings.hardwareKeyboardMode)}
             shortcutsHudOpen={shortcutsHudOpen}
             onSelectSidebar={(view) => setSidebarView((prev) => (prev === view ? null : view))}
-            onToggleDiff={() => setDiffOpen((v) => !v)}
+            onToggleDiff={() => {
+              setDiffModalMode('snapshots');
+              setDiffOpen((v) => !v);
+            }}
             onToggleRightTool={handleToggleRightTool}
             onToggleConsoleDock={handleToggleConsoleDock}
             onToggleTrackpad={() => setTrackpadOpen((v) => !v)}
@@ -4532,8 +4838,12 @@ export default function App() {
                         settings={aiSettings}
                         onUpdateSettings={handleUpdateAiSettings}
                         onApplyCodeToFile={handleApplyAiCode}
+                        onPreviewAiDiff={handlePreviewAiDiff}
                         onInsertCodeAtCursor={handleInsertAiCode}
-                        onOpenDiffViewer={() => setDiffOpen(true)}
+                        onOpenDiffViewer={() => {
+                          setDiffModalMode('snapshots');
+                          setDiffOpen(true);
+                        }}
                         onClose={() => setIpadRightTool(null)}
                         autoPrompt={aiAutoPrompt}
                         onConsumeAutoPrompt={(id) =>
@@ -4806,21 +5116,8 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* SIDE-BY-SIDE DIFF VIEWER MODAL */}
-      {diffMounted && (
-        <Suspense fallback={null}>
-          <DiffViewerModal
-            open={diffOpen}
-            files={liveFiles}
-            activeFile={activeFile}
-            snapshots={fileSnapshots}
-            monacoTheme={currentThemeObj.monacoTheme}
-            fontSize={editorSettings.fontSize}
-            onSaveSnapshot={handleSaveDiffSnapshot}
-            onClose={() => setDiffOpen(false)}
-          />
-        </Suspense>
-      )}
+      {/* SIDE-BY-SIDE DIFF & LOCAL SNAPSHOTS MODAL */}
+      {renderDiffModal}
 
       {/* MAGIC KEYBOARD HOLD-⌘ SHORTCUTS HUD */}
       {shortcutsHudMounted && (
@@ -4869,6 +5166,7 @@ export default function App() {
             onUpdateVisualPrefs={handleUpdateVisualPrefs}
             aiSettings={aiSettings}
             onUpdateAiSettings={handleUpdateAiSettings}
+            onInsertSnippet={activeFile && activeFile.language !== 'asset' ? handleInsertAiCode : undefined}
           />
         </Suspense>
       )}

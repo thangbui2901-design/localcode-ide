@@ -29,6 +29,7 @@ import {
 import { DeviceBreakpoint, FileNode, SupportedLanguage, WorkspaceFile } from '../types/ide';
 import { FileTypeIcon } from './FileTypeIcon';
 import { isNativeMotionAvailable } from '../utils/nativeMotion';
+import { useI18n } from '../utils/i18n';
 
 export type QuickStartKind =
   | 'python'
@@ -188,11 +189,11 @@ const BlueFolderIcon: React.FC<{ size?: string }> = ({ size = 'w-6 h-5' }) => (
 
 /* ==================== HELPERS & MINI SYNTAX TINTING ==================== */
 
-function getGreetingVi(): string {
+function getGreeting(isEn: boolean): string {
   const h = new Date().getHours();
-  if (h < 12) return 'Chào buổi sáng';
-  if (h < 18) return 'Chào buổi chiều';
-  return 'Chào buổi tối';
+  if (h < 12) return isEn ? 'Good morning' : 'Chào buổi sáng';
+  if (h < 18) return isEn ? 'Good afternoon' : 'Chào buổi chiều';
+  return isEn ? 'Good evening' : 'Chào buổi tối';
 }
 
 function formatBytes(bytes: number): string {
@@ -202,20 +203,20 @@ function formatBytes(bytes: number): string {
   return `${(kb / 1024).toFixed(2)} MB`;
 }
 
-function formatRelativeTimeVi(timestamp?: number): string {
-  if (!timestamp) return 'Gần đây';
+function formatRelativeTime(timestamp: number | undefined, isEn: boolean): string {
+  if (!timestamp) return isEn ? 'Recently' : 'Gần đây';
   const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
-  if (diffSec < 60) return 'Vừa xong';
+  if (diffSec < 60) return isEn ? 'Just now' : 'Vừa xong';
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin} phút trước`;
+  if (diffMin < 60) return isEn ? `${diffMin}m ago` : `${diffMin} phút trước`;
   const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return `${diffHour} giờ trước`;
+  if (diffHour < 24) return isEn ? `${diffHour}h ago` : `${diffHour} giờ trước`;
   const diffDay = Math.floor(diffHour / 24);
-  if (diffDay === 1) return 'Hôm qua';
-  if (diffDay < 7) return `${diffDay} ngày trước`;
+  if (diffDay === 1) return isEn ? 'Yesterday' : 'Hôm qua';
+  if (diffDay < 7) return isEn ? `${diffDay}d ago` : `${diffDay} ngày trước`;
   const diffWeek = Math.floor(diffDay / 7);
-  if (diffWeek < 5) return `${diffWeek} tuần trước`;
-  return new Date(timestamp).toLocaleDateString('vi-VN');
+  if (diffWeek < 5) return isEn ? `${diffWeek}w ago` : `${diffWeek} tuần trước`;
+  return new Date(timestamp).toLocaleDateString(isEn ? 'en-US' : 'vi-VN');
 }
 
 function getLangCategory(lang?: SupportedLanguage): 'cpp' | 'python' | 'web' | 'other' {
@@ -412,6 +413,7 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
   onOpen,
   onOpenActionSheet
 }) => {
+  const { pick } = useI18n();
   const isSplashReveal = splashPhase !== 'done';
   const revealDelay = isSplashReveal ? `${155 + Math.min(index, 7) * 55}ms` : undefined;
   return (
@@ -466,7 +468,7 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
               className="text-[9.5px] font-semibold uppercase tracking-[0.06em] opacity-55"
               style={{ color: 'var(--text-secondary)' }}
             >
-              {item.isFolder ? `${item.fileCount} tệp` : item.langBadge}
+              {item.isFolder ? `${item.fileCount} ${pick('tệp', 'files')}` : item.langBadge}
             </span>
           </div>
         </div>
@@ -496,7 +498,7 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
                 className="flex-1 flex items-center justify-center text-[10.5px] opacity-45"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                Thư mục trống
+                {pick('Thư mục trống', 'Empty folder')}
               </div>
             )}
           </div>
@@ -523,7 +525,7 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
           <div className="flex-1 flex flex-col items-center justify-center gap-1.5 opacity-40">
             <FileTypeIcon fileName={item.name} size={24} />
             <span className="text-[10px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-              Tệp trống
+              {pick('Tệp trống', 'Empty file')}
             </span>
           </div>
         )}
@@ -846,6 +848,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onReplaySplash,
   splashPhase = 'done'
 }) => {
+  const { isEn, pick } = useI18n();
   const [filter, setFilter] = useState<ProjectFilter>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [searchQuery, setSearchQuery] = useState('');
@@ -906,9 +909,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           updatedAt: latestTs,
           fileCount: innerFiles.length,
           sizeLabel: formatBytes(totalBytes),
-          timeLabel: formatRelativeTimeVi(latestTs),
+          timeLabel: formatRelativeTime(latestTs, isEn),
           langCategory: getLangCategory(preferred?.language),
-          langBadge: preferred ? getLangBadgeLabel(preferred.language) : 'Thư mục',
+          langBadge: preferred ? getLangBadgeLabel(preferred.language) : pick('Thư mục', 'Folder'),
           langTint: getLangAccentTint(preferred?.language, true),
           previewLines: extractDocumentWindowLines(preferred, 6),
           previewSummary: extractCompactSummaryLine(preferred),
@@ -927,7 +930,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           updatedAt: ts,
           fileCount: 1,
           sizeLabel: formatBytes(bytes),
-          timeLabel: formatRelativeTimeVi(ts),
+          timeLabel: formatRelativeTime(ts, isEn),
           langCategory: getLangCategory(node.file.language),
           langBadge: getLangBadgeLabel(node.file.language),
           langTint: getLangAccentTint(node.file.language, false),
@@ -945,7 +948,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       return Number(b.isFolder) - Number(a.isFolder);
     });
     return items;
-  }, [tree, pinnedSet]);
+  }, [tree, pinnedSet, isEn, pick]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1035,13 +1038,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const filterOptions: Array<{ id: ProjectFilter; label: string }> = useMemo(
     () => [
-      { id: 'all', label: 'Tất cả' },
-      ...(hasFolders ? [{ id: 'folders' as const, label: 'Thư mục' }] : []),
+      { id: 'all', label: pick('Tất cả', 'All') },
+      ...(hasFolders ? [{ id: 'folders' as const, label: pick('Thư mục', 'Folders') }] : []),
       { id: 'cpp', label: 'C / C++' },
       { id: 'python', label: 'Python' },
       { id: 'web', label: 'Web' }
     ],
-    [hasFolders]
+    [hasFolders, pick]
   );
 
   const surfaceShadow =
@@ -1103,7 +1106,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             type="button"
             onClick={onReplaySplash}
             className="flex items-center gap-2.5 min-w-0 group shrink-0"
-            title="Xem lại hoạt họa mở đầu"
+            title={pick('Xem lại hoạt họa mở đầu', 'Replay intro animation')}
           >
             <img
               data-home-logo="true"
@@ -1126,7 +1129,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               onClick={onOpenCommandPalette}
               style={{ color: 'var(--text-secondary)' }}
               className="w-8 h-8 rounded-full hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-              title="Mở bảng lệnh & tìm nhanh"
+              title={pick('Mở bảng lệnh & tìm nhanh', 'Open Command Palette & Spotlight')}
             >
               <Search size={16} />
             </button>
@@ -1136,7 +1139,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               onClick={onCycleTheme}
               style={{ color: 'var(--text-secondary)' }}
               className="h-8 px-2.5 rounded-full hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] flex items-center gap-1.5 transition-colors"
-              title="Đổi nhanh chủ đề màu"
+              title={pick('Đổi nhanh chủ đề màu', 'Cycle color theme')}
             >
               <span
                 className="w-2.5 h-2.5 rounded-full"
@@ -1150,7 +1153,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               onClick={onOpenSettings}
               style={{ color: 'var(--text-secondary)' }}
               className="w-8 h-8 rounded-full hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-              title="Cài đặt"
+              title={pick('Cài đặt', 'Settings')}
             >
               <Settings size={15.5} />
             </button>
@@ -1178,17 +1181,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 className="text-[28px] sm:text-[34px] font-bold tracking-[-0.03em] leading-[1.12] truncate"
                 style={{ color: 'var(--text-primary)' }}
               >
-                {getGreetingVi()}
+                {getGreeting(isEn)}
               </h1>
               <p
                 className="text-[12.5px] mt-1.5 flex items-center gap-1.5 truncate"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                <span>{files.length} tệp</span>
+                <span>{files.length} {pick('tệp', 'files')}</span>
                 <span className="opacity-40">·</span>
                 <span>{formatBytes(totalSizeBytes)}</span>
                 <span className="opacity-40">·</span>
-                <span className="opacity-80">Lưu cục bộ</span>
+                <span className="opacity-80">{pick('Lưu cục bộ', 'Stored locally')}</span>
               </p>
             </div>
 
@@ -1204,7 +1207,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   className="flex-1 sm:flex-none h-10 px-4 rounded-full text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 transition-all max-w-[230px]"
                 >
                   <span className="truncate">
-                    Tiếp tục{latestItem ? ` · ${latestItem.name}` : ''}
+                    {pick('Tiếp tục', 'Continue')}{latestItem ? ` · ${latestItem.name}` : ''}
                   </span>
                   <ArrowUpRight size={15} className="shrink-0 opacity-90" />
                 </button>
@@ -1223,7 +1226,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   className="w-full sm:w-auto h-10 px-4 rounded-full text-[13px] font-semibold flex items-center justify-center gap-1.5 hover:bg-[var(--bg-panel-alt)] active:scale-95 transition-all"
                 >
                   <Plus size={15} style={{ color: 'var(--accent-primary)' }} />
-                  <span>Tạo mới</span>
+                  <span>{pick('Tạo mới', 'New')}</span>
                   <ChevronDown
                     size={14}
                     style={{ color: 'var(--text-secondary)' }}
@@ -1263,12 +1266,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         <FolderPlus size={15.5} />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-[13px] font-semibold">Dự án mới...</div>
+                        <div className="text-[13px] font-semibold">
+                          {pick('Dự án mới...', 'New Project...')}
+                        </div>
                         <div
                           className="text-[11px] truncate"
                           style={{ color: 'var(--text-secondary)' }}
                         >
-                          Thư mục nhiều tệp có mẫu sẵn
+                          {pick('Thư mục nhiều tệp có mẫu sẵn', 'Multi-file folder with starter template')}
                         </div>
                       </div>
                     </button>
@@ -1284,7 +1289,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       className="px-2.5 pt-1 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] opacity-60"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      Tạo nhanh tệp đơn
+                      {pick('Tạo nhanh tệp đơn', 'Quick Single File')}
                     </div>
 
                     <div className="grid grid-cols-2 gap-1 px-0.5">
@@ -1331,7 +1336,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       style={{ color: 'var(--text-secondary)' }}
                     >
                       <FileUp size={14.5} />
-                      <span style={{ color: 'var(--text-primary)' }}>Nhập tệp từ máy...</span>
+                      <span style={{ color: 'var(--text-primary)' }}>
+                        {pick('Nhập tệp từ máy...', 'Import files from device...')}
+                      </span>
                     </button>
                   </div>
                 )}
@@ -1387,7 +1394,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Lọc tệp..."
+                    placeholder={pick('Lọc tệp...', 'Filter files...')}
                     style={{ color: 'var(--text-primary)' }}
                     className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-55"
                   />
@@ -1420,7 +1427,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       color: viewMode === 'grid' ? 'var(--text-primary)' : 'var(--text-secondary)'
                     }}
                     className="w-7 h-7 rounded-full flex items-center justify-center transition-colors"
-                    title="Thư viện thẻ (Gallery)"
+                    title={pick('Thư viện thẻ (Gallery)', 'Card Gallery')}
                   >
                     <LayoutGrid size={13.5} />
                   </button>
@@ -1432,7 +1439,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       color: viewMode === 'list' ? 'var(--text-primary)' : 'var(--text-secondary)'
                     }}
                     className="w-7 h-7 rounded-full flex items-center justify-center transition-colors"
-                    title="Danh sách gọn (List)"
+                    title={pick('Danh sách gọn (List)', 'Compact List')}
                   >
                     <List size={13.5} />
                   </button>
@@ -1515,8 +1522,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 >
                   <p className="text-[13px] font-medium" style={{ color: 'var(--text-secondary)' }}>
                     {searchQuery
-                      ? `Không tìm thấy tệp nào khớp "${searchQuery}"`
-                      : 'Chưa có tệp nào trong nhóm này.'}
+                      ? pick(`Không tìm thấy tệp nào khớp "${searchQuery}"`, `No files matching "${searchQuery}"`)
+                      : pick('Chưa có tệp nào trong nhóm này.', 'No files in this category yet.')}
                   </p>
                   <button
                     type="button"
@@ -1530,7 +1537,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     }}
                     className="h-8 px-4 rounded-full text-[12px] font-semibold hover:bg-[var(--bg-elevated)] transition-colors"
                   >
-                    Hiển thị tất cả
+                    {pick('Hiển thị tất cả', 'Show all')}
                   </button>
                 </div>
               )
@@ -1597,7 +1604,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 className="inline-flex items-center gap-1.5 opacity-75 hover:opacity-100 hover:text-[var(--text-primary)] transition-all"
               >
                 <FileUp size={12.5} />
-                <span>Nhập tệp từ máy</span>
+                <span>{pick('Nhập tệp từ máy', 'Import files')}</span>
               </button>
 
               <div className="flex items-center gap-4">
@@ -1607,11 +1614,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   className="inline-flex items-center gap-1.5 opacity-75 hover:opacity-100 hover:text-[var(--text-primary)] transition-all"
                 >
                   <Download size={12.5} />
-                  <span>Sao lưu</span>
+                  <span>{pick('Sao lưu', 'Backup')}</span>
                 </button>
                 <label className="inline-flex items-center gap-1.5 opacity-75 hover:opacity-100 hover:text-[var(--text-primary)] transition-all cursor-pointer">
                   <Upload size={12.5} />
-                  <span>Khôi phục</span>
+                  <span>{pick('Khôi phục', 'Restore')}</span>
                   <input
                     type="file"
                     accept=".json"
@@ -1630,7 +1637,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
       {/* SLEEK ICON-ONLY FLOATING DOCK BAR */}
       <nav
-        aria-label="Điều hướng nhanh"
+        aria-label={pick('Điều hướng nhanh', 'Quick Navigation')}
         style={{
           paddingBottom: 'max(14px, calc(env(safe-area-inset-bottom) - 6px))',
           paddingLeft: 'max(16px, env(safe-area-inset-left))',
@@ -1659,8 +1666,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <div className="relative z-10 flex items-center gap-1">
             <button
               type="button"
-              aria-label="Trang chủ"
-              title="Trang chủ"
+              aria-label={pick('Trang chủ', 'Home')}
+              title={pick('Trang chủ', 'Home')}
               style={{ color: 'var(--accent-primary)' }}
               className="apple-liquid-dock-active relative z-10 w-11 h-9 rounded-full flex items-center justify-center active:scale-95 transition-all"
             >
@@ -1669,8 +1676,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             <button
               type="button"
-              aria-label="Dự án"
-              title="Dự án"
+              aria-label={pick('Dự án', 'Projects')}
+              title={pick('Dự án', 'Projects')}
               onClick={onOpenProjects}
               style={{ color: 'var(--text-secondary)' }}
               className="relative z-10 w-11 h-9 rounded-full flex items-center justify-center hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
@@ -1680,8 +1687,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             <button
               type="button"
-              aria-label="Chạy mã nguồn"
-              title="Chạy mã nguồn"
+              aria-label={pick('Chạy mã nguồn', 'Run Code')}
+              title={pick('Chạy mã nguồn', 'Run Code')}
               onClick={onRunActive}
               style={{ color: 'var(--text-secondary)' }}
               className="relative z-10 w-11 h-9 rounded-full flex items-center justify-center hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
@@ -1691,8 +1698,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             <button
               type="button"
-              aria-label="Cài đặt & Thêm"
-              title="Cài đặt & Thêm"
+              aria-label={pick('Cài đặt & Thêm', 'Settings & More')}
+              title={pick('Cài đặt & Thêm', 'Settings & More')}
               onClick={onOpenSettings}
               style={{ color: 'var(--text-secondary)' }}
               className="relative z-10 w-11 h-9 rounded-full flex items-center justify-center hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
@@ -1777,7 +1784,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 className="w-full px-3.5 py-2.5 rounded-[14px] text-[13.5px] font-medium flex items-center gap-3 hover:bg-[var(--bg-panel-alt)] transition-colors"
               >
                 <ExternalLink size={15.5} style={{ color: 'var(--accent-primary)' }} />
-                <span>Mở trong trình soạn thảo</span>
+                <span>{pick('Mở trong trình soạn thảo', 'Open in Editor')}</span>
               </button>
 
               <button
@@ -1794,7 +1801,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 ) : (
                   <Pin size={15.5} className="text-amber-400" />
                 )}
-                <span>{actionTarget.isPinned ? 'Bỏ ghim' : 'Ghim lên đầu danh sách'}</span>
+                <span>
+                  {actionTarget.isPinned
+                    ? pick('Bỏ ghim', 'Unpin')
+                    : pick('Ghim lên đầu danh sách', 'Pin to top')}
+                </span>
               </button>
 
               <button
@@ -1808,7 +1819,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 className="w-full px-3.5 py-2.5 rounded-[14px] text-[13.5px] font-medium flex items-center gap-3 hover:bg-[var(--bg-panel-alt)] transition-colors"
               >
                 <Pencil size={15.5} className="text-violet-400" />
-                <span>Đổi tên</span>
+                <span>{pick('Đổi tên', 'Rename')}</span>
               </button>
 
               <button
@@ -1821,7 +1832,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 className="w-full px-3.5 py-2.5 rounded-[14px] text-[13.5px] font-medium flex items-center gap-3 hover:bg-[var(--bg-panel-alt)] transition-colors"
               >
                 <FileArchive size={15.5} className="text-emerald-400" />
-                <span>Xuất tệp .ZIP</span>
+                <span>{pick('Xuất tệp .ZIP', 'Export .ZIP')}</span>
               </button>
 
               <div
@@ -1840,7 +1851,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   className="w-full px-3.5 py-2.5 rounded-[14px] text-[13.5px] font-semibold flex items-center gap-3 text-rose-400 hover:bg-rose-500/12 transition-colors"
                 >
                   <Trash2 size={15.5} />
-                  <span>Xóa {actionTarget.isFolder ? 'dự án' : 'tệp'}</span>
+                  <span>
+                    {actionTarget.isFolder
+                      ? pick('Xóa dự án', 'Delete project')
+                      : pick('Xóa tệp', 'Delete file')}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1874,9 +1889,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-[16px] font-bold tracking-tight">Tạo dự án mới</h3>
+                <h3 className="text-[16px] font-bold tracking-tight">
+                  {pick('Tạo dự án mới', 'Create New Project')}
+                </h3>
                 <p className="text-[11.5px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                  Khởi tạo thư mục và mã nguồn mẫu sẵn sàng chạy
+                  {pick('Khởi tạo thư mục và mã nguồn mẫu sẵn sàng chạy', 'Create a folder with runnable starter code')}
                 </p>
               </div>
               <button
@@ -1894,14 +1911,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 className="text-[11.5px] font-semibold block"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                Tên dự án
+                {pick('Tên dự án', 'Project Name')}
               </label>
               <input
                 type="text"
                 autoFocus
                 value={newProjectName}
                 onChange={(e) => setNewProjectName(e.target.value)}
-                placeholder="VD: WebPortfolio, BaiTapDSA..."
+                placeholder={pick('VD: WebPortfolio, BaiTapDSA...', 'e.g. WebPortfolio, Algorithms...')}
                 style={{
                   backgroundColor: 'var(--bg-panel-alt)',
                   color: 'var(--text-primary)'
@@ -1915,7 +1932,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 className="text-[11.5px] font-semibold block"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                Mẫu khởi tạo
+                {pick('Mẫu khởi tạo', 'Starter Template')}
               </label>
               <div className="grid grid-cols-2 gap-2">
                 {(
@@ -1928,14 +1945,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     },
                     {
                       id: 'cpp',
-                      title: 'C++ Thuật toán',
+                      title: pick('C++ Thuật toán', 'C++ Algorithms'),
                       desc: 'GCC 14.2 + STL',
                       icon: <CppBadge size="w-4 h-4" />
                     },
                     {
                       id: 'cpp-oop',
                       title: 'C++ OOP',
-                      desc: 'Nhiều tệp + Header',
+                      desc: pick('Nhiều tệp + Header', 'Multi-file + Header'),
                       icon: <CppBadge size="w-4 h-4" />
                     },
                     {
@@ -2003,7 +2020,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               }}
               className="w-full h-10 rounded-[14px] text-white text-[13.5px] font-semibold hover:brightness-110 active:scale-[0.98] transition-all disabled:opacity-60"
             >
-              {creating ? 'Đang khởi tạo...' : 'Tạo & Mở ngay'}
+              {creating ? pick('Đang khởi tạo...', 'Creating...') : pick('Tạo & Mở ngay', 'Create & Open')}
             </button>
           </form>
         </div>
@@ -2028,7 +2045,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           >
             <div className="flex items-center justify-between">
               <h3 className="text-[15.5px] font-bold tracking-tight">
-                Đổi tên {renameTarget.isFolder ? 'dự án' : 'tệp'}
+                {renameTarget.isFolder ? pick('Đổi tên dự án', 'Rename project') : pick('Đổi tên tệp', 'Rename file')}
               </h3>
               <button
                 type="button"
@@ -2059,14 +2076,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
                 className="flex-1 h-10 rounded-[14px] text-[13px] font-semibold hover:text-[var(--text-primary)] transition-colors"
               >
-                Hủy
+                {pick('Hủy', 'Cancel')}
               </button>
               <button
                 type="submit"
                 style={{ backgroundColor: 'var(--accent-primary)' }}
                 className="flex-1 h-10 rounded-[14px] text-white text-[13px] font-semibold hover:brightness-110 active:scale-[0.98] transition-all"
               >
-                Lưu tên mới
+                {pick('Lưu tên mới', 'Save Name')}
               </button>
             </div>
           </form>

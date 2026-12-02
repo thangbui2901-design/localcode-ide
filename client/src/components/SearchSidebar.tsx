@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Search as SearchIcon, X } from 'lucide-react';
 import { WorkspaceFile } from '../types/ide';
 import { FileTypeIcon } from './FileTypeIcon';
+import { useI18n } from '../utils/i18n';
 
 interface SearchSidebarProps {
   files: WorkspaceFile[];
@@ -15,6 +16,7 @@ export const SearchSidebar: React.FC<SearchSidebarProps> = ({
   onJump,
   onCloseMobile
 }) => {
+  const { pick } = useI18n();
   const [query, setQuery] = useState('');
 
   const matches = useMemo(() => {
@@ -47,14 +49,14 @@ export const SearchSidebar: React.FC<SearchSidebarProps> = ({
       <div className="px-3 pb-2.5 shrink-0">
         <div
           style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-          className="h-9 px-2.5 rounded-[10px] flex items-center gap-2 transition-all focus-within:ring-1 focus-within:ring-[var(--accent-primary)]/45"
+          className="h-9 px-3 rounded-full flex items-center gap-2 transition-all focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/30"
         >
           <SearchIcon size={13} className="shrink-0 opacity-65" style={{ color: 'var(--text-secondary)' }} />
           <input
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm từ khóa trong các tệp..."
+            placeholder={pick('Tìm từ khóa trong các tệp...', 'Search across workspace files...')}
             style={{
               backgroundColor: 'transparent',
               color: 'var(--text-primary)'
@@ -66,8 +68,8 @@ export const SearchSidebar: React.FC<SearchSidebarProps> = ({
               type="button"
               onClick={() => setQuery('')}
               style={{ color: 'var(--text-secondary)' }}
-              className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-[var(--bg-hover)] shrink-0"
-              title="Xóa từ khóa"
+              className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] shrink-0"
+              title={pick('Xóa từ khóa', 'Clear search')}
             >
               <X size={12} />
             </button>
@@ -81,22 +83,31 @@ export const SearchSidebar: React.FC<SearchSidebarProps> = ({
           >
             <span>
               {matches.length > 0
-                ? `${matches.length} kết quả trong ${fileMatchCount} tệp`
-                : 'Không tìm thấy kết quả'}
+                ? pick(
+                    `${matches.length} kết quả trong ${fileMatchCount} tệp`,
+                    `${matches.length} matches in ${fileMatchCount} ${fileMatchCount === 1 ? 'file' : 'files'}`
+                  )
+                : pick('Không tìm thấy kết quả', 'No matches found')}
             </span>
           </div>
         )}
       </div>
 
       {/* Results List */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3 space-y-1 text-xs">
+      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-2 pb-3 space-y-1 text-xs">
         {!query.trim() ? (
           <div className="px-3 py-8 text-center text-[11px] opacity-65" style={{ color: 'var(--text-secondary)' }}>
-            Nhập tên hàm, biến hoặc đoạn code để tìm nhanh toàn dự án.
+            {pick(
+              'Nhập tên hàm, biến hoặc đoạn code để tìm nhanh toàn dự án.',
+              'Type a function, variable, or text to search across all files.'
+            )}
           </div>
         ) : matches.length === 0 ? (
           <div className="px-3 py-6 text-center text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-            Không tìm thấy kết quả phù hợp cho “{query.trim()}”.
+            {pick(
+              `Không tìm thấy kết quả phù hợp cho “${query.trim()}”.`,
+              `No results matching “${query.trim()}”.`
+            )}
           </div>
         ) : (
           matches.map((m, i) => (

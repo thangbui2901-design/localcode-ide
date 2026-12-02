@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { isNativeMotionAvailable, runNativeWelcomeMagicMove } from '../utils/nativeMotion';
+import { useI18n } from '../utils/i18n';
 
 interface SplashScreenProps {
   themeMode: 'dark' | 'light';
@@ -53,6 +54,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   onExitStart,
   onFinish
 }) => {
+  const { pick } = useI18n();
   const [stage, setStage] = useState<CartoonStage>('play');
   const [nativeHandoff, setNativeHandoff] = useState(false);
 
@@ -485,7 +487,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           style={{ color: 'var(--text-secondary)' }}
           className="cartoon-sub-bounce text-[12.5px] sm:text-[13.5px] mt-1.5 font-medium"
         >
-          Viết code mọi lúc, mọi nơi
+          {pick('Viết code mọi lúc, mọi nơi', 'Code anywhere, anytime')}
         </p>
       </div>
     </div>

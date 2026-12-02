@@ -14,6 +14,7 @@ import {
   FolderPlus
 } from 'lucide-react';
 import { EditorSettings, SupportedLanguage, WorkspaceFile } from '../types/ide';
+import { getAllSnippets } from '../services/snippetsStore';
 
 export interface EditorCodeSelection {
   filePath: string;
@@ -85,6 +86,45 @@ function ensureMonacoWebAndCppSupport() {
     }
   } catch {
     // Bỏ qua nếu worker chưa sẵn sàng
+  }
+
+  // Đăng ký nhà cung cấp Snippet IntelliSense động cho C/C++, Python, HTML, CSS, JS
+  try {
+    const snippetLangs = ['cpp', 'c', 'python', 'html', 'css', 'javascript'] as const;
+    for (const monacoLang of snippetLangs) {
+      monaco.languages.registerCompletionItemProvider(monacoLang, {
+        provideCompletionItems(model, position) {
+          const word = model.getWordUntilPosition(position);
+          const range: monaco.IRange = {
+            startLineNumber: position.lineNumber,
+            endLineNumber: position.lineNumber,
+            startColumn: word.startColumn,
+            endColumn: word.endColumn
+          };
+          const mappedLang = monacoLang === 'c' ? 'cpp' : monacoLang;
+          const matching = getAllSnippets().filter(
+            (s) => s.language === 'all' || s.language === mappedLang
+          );
+          return {
+            suggestions: matching.map((s) => ({
+              label: {
+                label: s.prefix,
+                description: s.title
+              },
+              kind: monaco.languages.CompletionItemKind.Snippet,
+              detail: s.builtIn ? `Snippet · ${s.title}` : `Custom · ${s.title}`,
+              documentation: s.description || s.body,
+              insertText: s.body,
+              insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+              range,
+              sortText: `0_snippet_${s.prefix}`
+            }))
+          };
+        }
+      });
+    }
+  } catch {
+    // Bỏ qua nếu đã đăng ký
   }
 }
 

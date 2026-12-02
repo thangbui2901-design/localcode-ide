@@ -5,6 +5,8 @@ import {
   mirrorFolderToIosDocuments,
   renameInIosDocuments
 } from '../utils/iosNative';
+import { loadCustomSnippets, replaceCustomSnippets } from './snippetsStore';
+import { loadSnapshotsStore, replaceSnapshotsStore } from './localSnapshots';
 
 const DB_NAME = 'LocalCodeIDE_Workspace_DB';
 const DB_VERSION = 1;
@@ -416,10 +418,29 @@ export async function exportIdbWorkspaceJson(): Promise<string> {
   const db = await openDatabase();
   const files = await getAllRecords<StoredFileRecord>(db, STORE_FILES);
   const folders = await getAllRecords<StoredFolderRecord>(db, STORE_FOLDERS);
-  return JSON.stringify({ exportedAt: new Date().toISOString(), files, folders }, null, 2);
+  const customSnippets = loadCustomSnippets();
+  const localSnapshots = loadSnapshotsStore();
+  return JSON.stringify(
+    {
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      files,
+      folders,
+      customSnippets,
+      localSnapshots
+    },
+    null,
+    2
+  );
 }
 
-export async function importIdbWorkspaceJson(jsonText: string): Promise<void> {
+export interface WorkspaceImportSummary {
+  fileCount: number;
+  snippetCount: number;
+  snapshotCount: number;
+}
+
+export async function importIdbWorkspaceJson(jsonText: string): Promise<WorkspaceImportSummary> {
   const parsed = JSON.parse(jsonText);
   if (!Array.isArray(parsed.files)) {
     throw new Error('Tệp sao lưu không hợp lệ');
@@ -435,6 +456,7 @@ export async function importIdbWorkspaceJson(jsonText: string): Promise<void> {
   for (const d of parsed.folders || []) {
     if (d.path) folderStore.put({ path: d.path });
   }
+  let fileCount = 0;
   for (const f of parsed.files) {
     if (f.path) {
       fileStore.put({
@@ -443,6 +465,7 @@ export async function importIdbWorkspaceJson(jsonText: string): Promise<void> {
         content: f.content ?? '',
         updatedAt: Date.now()
       });
+      fileCount++;
     }
   }
 
@@ -450,4 +473,17 @@ export async function importIdbWorkspaceJson(jsonText: string): Promise<void> {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+
+  let snippetCount = 0;
+  if (Array.isArray(parsed.customSnippets)) {
+    snippetCount = replaceCustomSnippets(parsed.customSnippets).length;
+  }
+
+  let snapshotCount = 0;
+  if (parsed.localSnapshots && typeof parsed.localSnapshots === 'object') {
+    const restoredMap = replaceSnapshotsStore(parsed.localSnapshots);
+    snapshotCount = Object.values(restoredMap).reduce((sum, list) => sum + list.length, 0);
+  }
+
+  return { fileCount, snippetCount, snapshotCount };
 }

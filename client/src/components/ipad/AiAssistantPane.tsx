@@ -42,6 +42,7 @@ import {
 import { IdeDiagnostic, WorkspaceFile } from '../../types/ide';
 import { TerminalChunk } from '../BottomPanel';
 import type { EditorCodeSelection } from '../CodeEditor';
+import { useI18n } from '../../utils/i18n';
 
 export interface AiAutoPromptRequest {
   id: number;
@@ -69,6 +70,7 @@ interface AiAssistantPaneProps {
   settings: AiSettings;
   onUpdateSettings: (patch: Partial<AiSettings>) => void;
   onApplyCodeToFile: (code: string, openDiffAfter?: boolean) => void;
+  onPreviewAiDiff?: (code: string) => void;
   onInsertCodeAtCursor: (code: string) => void;
   onOpenDiffViewer: () => void;
   onClose: () => void;
@@ -442,12 +444,14 @@ interface MarkdownBlockProps {
   content: string;
   hasActiveFile: boolean;
   onApplyCode: (code: string) => void;
+  onPreviewDiff?: (code: string) => void;
   onInsertCode: (code: string) => void;
   onOpenDiff: () => void;
 }
 
 const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
-  ({ content, hasActiveFile, onApplyCode, onInsertCode, onOpenDiff }) => {
+  ({ content, hasActiveFile, onApplyCode, onPreviewDiff, onInsertCode, onOpenDiff }) => {
+    const { pick } = useI18n();
     const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
     const [appliedIdx, setAppliedIdx] = useState<number | null>(null);
 
@@ -635,10 +639,10 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
                       color: isCopied ? '#10B981' : 'var(--text-secondary)'
                     }}
                     className="h-6 px-2 rounded-lg text-[10px] font-semibold flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors"
-                    title="Sao chép đoạn code"
+                    title={pick('Sao chép đoạn code', 'Copy code')}
                   >
                     {isCopied ? <Check size={11} /> : <Copy size={11} />}
-                    <span>{isCopied ? 'Đã chép' : 'Chép'}</span>
+                    <span>{isCopied ? pick('Đã chép', 'Copied') : pick('Chép', 'Copy')}</span>
                   </button>
 
                   {hasActiveFile && isRealCode && (
@@ -651,11 +655,27 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
                           color: 'var(--text-secondary)'
                         }}
                         className="h-6 px-2 rounded-lg text-[10px] font-semibold flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors"
-                        title="Chèn vào vị trí con trỏ hiện tại"
+                        title={pick('Chèn vào vị trí con trỏ hiện tại', 'Insert at cursor')}
                       >
                         <ArrowDownToLine size={11} />
-                        <span className="hidden sm:inline">Chèn</span>
+                        <span className="hidden sm:inline">{pick('Chèn', 'Insert')}</span>
                       </button>
+
+                      {onPreviewDiff && (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewDiff(block.code)}
+                          style={{
+                            backgroundColor: 'var(--bg-panel)',
+                            color: 'var(--accent-primary)'
+                          }}
+                          className="h-6 px-2 rounded-lg text-[10px] font-semibold flex items-center gap-1 hover:brightness-110 transition-all"
+                          title={pick('Xem trước Diff xanh/đỏ trước khi áp dụng (như Cursor)', 'Preview side-by-side Diff before applying')}
+                        >
+                          <GitCompare size={11} />
+                          <span>Diff</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -670,13 +690,13 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
                           color: isApplied ? '#10B981' : '#FFFFFF'
                         }}
                         className="h-6 px-2.5 rounded-lg text-[10px] font-bold flex items-center gap-1 hover:brightness-110 transition-all"
-                        title="Tự động lưu bản gốc Snapshot rồi áp dụng vào tệp hiện tại"
+                        title={pick('Tự động lưu bản gốc Snapshot rồi áp dụng vào tệp hiện tại', 'Auto-save Snapshot & apply to active file')}
                       >
                         {isApplied ? <Check size={11} /> : <Wand2 size={11} />}
-                        <span>{isApplied ? 'Đã áp dụng' : 'Áp dụng'}</span>
+                        <span>{isApplied ? pick('Đã áp dụng', 'Applied') : pick('Áp dụng', 'Apply')}</span>
                       </button>
 
-                      {isApplied && (
+                      {isApplied && !onPreviewDiff && (
                         <button
                           type="button"
                           onClick={onOpenDiff}
@@ -685,7 +705,7 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
                             color: 'var(--accent-primary)'
                           }}
                           className="h-6 px-2 rounded-lg text-[10px] font-semibold flex items-center gap-1"
-                          title="So sánh bản gốc với bản vừa áp dụng"
+                          title={pick('So sánh bản gốc với bản vừa áp dụng', 'Compare original vs applied')}
                         >
                           <GitCompare size={11} />
                           <span>Diff</span>
@@ -720,6 +740,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   settings,
   onUpdateSettings,
   onApplyCodeToFile,
+  onPreviewAiDiff,
   onInsertCodeAtCursor,
   onOpenDiffViewer,
   onClose,
@@ -727,6 +748,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   onConsumeAutoPrompt,
   isSheet = false
 }) => {
+  const { lang, pick } = useI18n();
   const [messages, setMessages] = useState<ChatMessage[]>(() => loadPersistedChat(projectKey).messages);
   const [sessionKey, setSessionKey] = useState(projectKey);
   const [input, setInput] = useState('');
@@ -959,7 +981,10 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
 
       const effectivePromptText =
         promptText ||
-        'Hãy đọc kỹ đề bài / nội dung trong ảnh này, giải thích rõ yêu cầu và gợi ý hướng cài đặt code.';
+        pick(
+          'Hãy đọc kỹ đề bài / nội dung trong ảnh này, giải thích rõ yêu cầu và gợi ý hướng cài đặt code.',
+          'Read the problem / content in this image carefully, explain the requirements clearly, and suggest how to implement the code.'
+        );
 
       const useCode = opts?.includeCode ?? attachFile;
       const useConsole = opts?.includeConsole ?? attachConsole;
@@ -1071,7 +1096,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
           input: fullPrompt,
           images: imageAttachments.length > 0 ? imageAttachments : undefined,
           fallbackHistoryText,
-          systemInstruction: buildIdeSystemInstruction(modeToUse),
+          systemInstruction: buildIdeSystemInstruction(modeToUse, lang),
           thinkingLevel: settings.thinkingLevel,
           previousInteractionId: canReuseInteraction ? interactionIdRef.current : null,
           signal: controller.signal,
@@ -1215,44 +1240,60 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       id: 'debug',
       icon: <Bug size={14} />,
       color: '#FB7185',
-      title: hasConsoleError ? 'Giải thích lỗi vừa chạy' : 'Tìm lỗi tiềm ẩn',
-      subtitle: hasConsoleError ? 'Đọc log đỏ từ Console' : 'Soi bug logic & biên mảng',
+      title: hasConsoleError
+        ? pick('Giải thích lỗi vừa chạy', 'Explain Last Error')
+        : pick('Tìm lỗi tiềm ẩn', 'Find Potential Bugs'),
+      subtitle: hasConsoleError
+        ? pick('Đọc log đỏ từ Console', 'Inspect red Console output')
+        : pick('Soi bug logic & biên mảng', 'Check logic & bounds issues'),
       highlight: hasConsoleError,
       prompt: hasConsoleError
-        ? 'Hãy giải thích chi tiết lỗi biên dịch / runtime trong Console, chỉ rõ dòng bị sai và hướng dẫn cách sửa.'
-        : 'Hãy rà soát mã nguồn đang mở xem có lỗi tiềm ẩn, tràn số, truy cập ngoài mảng hay trường hợp biên nào không.',
+        ? pick(
+            'Hãy giải thích chi tiết lỗi biên dịch / runtime trong Console, chỉ rõ dòng bị sai và hướng dẫn cách sửa.',
+            'Please explain the compiler / runtime error in the Console, pinpoint the faulty line, and show how to fix it.'
+          )
+        : pick(
+            'Hãy rà soát mã nguồn đang mở xem có lỗi tiềm ẩn, tràn số, truy cập ngoài mảng hay trường hợp biên nào không.',
+            'Review the open file for potential bugs, integer overflows, out-of-bounds access, or missing edge cases.'
+          ),
       includeConsole: true
     },
     {
       id: 'algo',
       icon: <Lightbulb size={14} />,
       color: '#38BDF8',
-      title: 'Gợi ý thuật toán',
-      subtitle: 'Tư duy & CTDL tối ưu',
+      title: pick('Gợi ý thuật toán', 'Algorithm Hints'),
+      subtitle: pick('Tư duy & CTDL tối ưu', 'Optimal approach & data structures'),
       highlight: false,
-      prompt:
+      prompt: pick(
         'Hãy phân tích hướng giải và gợi ý cấu trúc dữ liệu / thuật toán tối ưu cho bài này (kèm đánh giá Big-O).',
+        'Analyze the approach and suggest optimal data structures / algorithms for this problem along with Big-O complexity.'
+      ),
       includeNotes: true
     },
     {
       id: 'optimize',
       icon: <Gauge size={14} />,
       color: '#10B981',
-      title: 'Tối ưu & Big-O',
-      subtitle: 'Giảm TLE / MLE, sạch code',
+      title: pick('Tối ưu & Big-O', 'Optimize & Big-O'),
+      subtitle: pick('Giảm TLE / MLE, sạch code', 'Reduce TLE / MLE, cleaner code'),
       highlight: false,
-      prompt:
-        'Hãy đánh giá độ phức tạp thời gian/không gian (Big-O) của đoạn code hiện tại và gợi ý cách tối ưu sạch hơn.'
+      prompt: pick(
+        'Hãy đánh giá độ phức tạp thời gian/không gian (Big-O) của đoạn code hiện tại và gợi ý cách tối ưu sạch hơn.',
+        'Evaluate the time/space complexity (Big-O) of the current code and suggest cleaner optimizations.'
+      )
     },
     {
       id: 'tests',
       icon: <FlaskConical size={14} />,
       color: '#F59E0B',
-      title: 'Sinh test biên',
-      subtitle: 'Case hiểm (0, âm, max N)',
+      title: pick('Sinh test biên', 'Edge-Case Tests'),
+      subtitle: pick('Case hiểm (0, âm, max N)', 'Tricky cases (0, negative, max N)'),
       highlight: false,
-      prompt:
-        'Hãy tạo 4 bộ test case hiểm (trường hợp biên như n=0, n=1, số lớn, dữ liệu trùng/âm) kèm Input và Output mong đợi.'
+      prompt: pick(
+        'Hãy tạo 4 bộ test case hiểm (trường hợp biên như n=0, n=1, số lớn, dữ liệu trùng/âm) kèm Input và Output mong đợi.',
+        'Generate 4 tricky edge-case test inputs (e.g. n=0, n=1, large numbers, duplicates/negatives) with Input and Expected Output.'
+      )
     }
   ];
 
@@ -1489,7 +1530,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               type="button"
               onClick={handleResetChat}
               className="w-8 h-8 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
-              title="Cuộc trò chuyện mới"
+              title={pick('Cuộc trò chuyện mới', 'New conversation')}
             >
               <RotateCcw size={14} />
             </button>
@@ -1499,7 +1540,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             type="button"
             onClick={() => setKeyEditorOpen((v) => !v)}
             className="relative w-8 h-8 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
-            title={hasApiKey ? 'Quản lý Gemini API Key (đã lưu)' : 'Nhập Gemini API Key'}
+            title={hasApiKey ? pick('Quản lý Gemini API Key (đã lưu)', 'Manage Gemini API Key (saved)') : pick('Nhập Gemini API Key', 'Enter Gemini API Key')}
           >
             <KeyRound size={14} />
             <span
@@ -1513,7 +1554,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             type="button"
             onClick={onClose}
             className="w-8 h-8 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
-            title="Đóng Trợ lý AI"
+            title={pick('Đóng Trợ lý AI', 'Close AI Assistant')}
           >
             <X size={15} />
           </button>
@@ -1530,7 +1571,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11.5px] font-bold flex items-center gap-1.5">
               <KeyRound size={13} style={{ color: 'var(--accent-primary)' }} />
-              <span>Gemini API Key cá nhân</span>
+              <span>{pick('Gemini API Key cá nhân', 'Personal Gemini API Key')}</span>
             </span>
             <a
               href="https://aistudio.google.com/apikey"
@@ -1539,7 +1580,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               style={{ color: 'var(--accent-primary)' }}
               className="text-[11px] font-semibold hover:underline flex items-center gap-1"
             >
-              <span>Lấy miễn phí</span>
+              <span>{pick('Lấy miễn phí', 'Get Free Key')}</span>
               <ExternalLink size={10} />
             </a>
           </div>
@@ -1553,7 +1594,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                 type={showKeyText ? 'text' : 'password'}
                 value={draftApiKey}
                 onChange={(e) => setDraftApiKey(e.target.value)}
-                placeholder="Dán khóa AIzaSy..."
+                placeholder={pick('Dán khóa AIzaSy...', 'Paste AIzaSy key...')}
                 style={{ color: 'var(--text-primary)' }}
                 className="flex-1 min-w-0 bg-transparent font-mono text-xs outline-none select-text"
               />
@@ -1572,11 +1613,11 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
               className="h-9 px-3.5 rounded-xl text-xs font-bold shrink-0 hover:brightness-110 active:scale-95 transition-all"
             >
-              Lưu
+              {pick('Lưu', 'Save')}
             </button>
           </div>
           <p className="text-[10.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            Lưu cục bộ trên máy bạn. Gói miễn phí chạy mượt với{' '}
+            {pick('Lưu cục bộ trên máy bạn. Gói miễn phí chạy mượt với', 'Stored locally on your device. Free tier runs smoothly on')}{' '}
             <strong style={{ color: 'var(--text-primary)' }}>Gemini 4 Hydrogen</strong>.
           </p>
         </form>
@@ -1616,15 +1657,23 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                   className="text-[16px] font-extrabold tracking-tight"
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  {activeFile ? `Mình giúp gì cho ${activeFile.name}?` : `Trợ lý ${activeModelMeta.label}`}
+                  {activeFile
+                    ? pick(`Mình giúp gì cho ${activeFile.name}?`, `How can I help with ${activeFile.name}?`)
+                    : pick(`Trợ lý ${activeModelMeta.label}`, `${activeModelMeta.label} Assistant`)}
                 </h3>
                 <p
                   className="text-[12px] leading-relaxed max-w-[280px] mx-auto"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {settings.assistantMode === 'tutor'
-                    ? 'Chế độ Gia sư • Gợi ý tư duy & giải thích lỗi để bạn tự code.'
-                    : 'Chế độ Kỹ sư • Đề xuất mã sạch, tối ưu Big-O & áp dụng 1 chạm.'}
+                    ? pick(
+                        'Chế độ Gia sư • Gợi ý tư duy & giải thích lỗi để bạn tự code.',
+                        'Tutor Mode • Step-by-step hints & error explanations so you learn.'
+                      )
+                    : pick(
+                        'Chế độ Kỹ sư • Đề xuất mã sạch, tối ưu Big-O & áp dụng 1 chạm.',
+                        'Coder Mode • Clean code proposals, Big-O fixes & 1-tap Diff apply.'
+                      )}
                 </p>
               </div>
 
@@ -1637,10 +1686,10 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                   <div className="min-w-0">
                     <div className="text-[12px] font-bold flex items-center gap-1.5">
                       <KeyRound size={13} style={{ color: 'var(--accent-primary)' }} />
-                      <span className="truncate">Kết nối Gemini miễn phí</span>
+                      <span className="truncate">{pick('Kết nối Gemini miễn phí', 'Connect Gemini for Free')}</span>
                     </div>
                     <p className="text-[10.5px] mt-0.5 truncate" style={{ color: 'var(--text-secondary)' }}>
-                      Lấy khóa tại Google AI Studio
+                      {pick('Lấy khóa tại Google AI Studio', 'Get your key at Google AI Studio')}
                     </p>
                   </div>
                   <button
@@ -1653,7 +1702,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                     }}
                     className="h-8 px-3.5 rounded-xl text-[11.5px] font-bold shrink-0 hover:brightness-110 active:scale-95 transition-all"
                   >
-                    Nhập Key
+                    {pick('Nhập Key', 'Add Key')}
                   </button>
                 </div>
               )}
@@ -1892,6 +1941,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                         content={msg.text}
                         hasActiveFile={Boolean(activeFile && activeFile.language !== 'asset')}
                         onApplyCode={(code) => onApplyCodeToFile(code, false)}
+                        onPreviewDiff={onPreviewAiDiff}
                         onInsertCode={onInsertCodeAtCursor}
                         onOpenDiff={onOpenDiffViewer}
                       />
@@ -2019,12 +2069,12 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             }}
             placeholder={
               !hasApiKey
-                ? 'Nhập Gemini API Key để bắt đầu...'
+                ? pick('Nhập Gemini API Key để bắt đầu...', 'Enter Gemini API Key to start...')
                 : pendingImages.length > 0
-                  ? 'Hỏi về ảnh vừa đính kèm (hoặc bấm Gửi ngay)...'
+                  ? pick('Hỏi về ảnh vừa đính kèm (hoặc bấm Gửi ngay)...', 'Ask about the attached image (or press Send)...')
                   : activeSelection && attachSelection
-                    ? `Hỏi về đoạn L${activeSelection.startLine}–L${activeSelection.endLine}...`
-                    : `Hỏi ${activeModelMeta.shortLabel} hoặc dán ảnh (Ctrl+V)...`
+                    ? pick(`Hỏi về đoạn L${activeSelection.startLine}–L${activeSelection.endLine}...`, `Ask about lines L${activeSelection.startLine}–L${activeSelection.endLine}...`)
+                    : pick(`Hỏi ${activeModelMeta.shortLabel} hoặc dán ảnh (Ctrl+V)...`, `Ask ${activeModelMeta.shortLabel} or paste an image (Ctrl+V)...`)
             }
             style={{ color: 'var(--text-primary)' }}
             className="w-full bg-transparent px-1.5 pt-0.5 text-[13px] leading-snug outline-none resize-none max-h-[120px] select-text placeholder:opacity-55"
@@ -2092,12 +2142,12 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                 {settings.assistantMode === 'tutor' ? (
                   <>
                     <GraduationCap size={12} style={{ color: 'var(--accent-primary)' }} />
-                    <span>Gia sư</span>
+                    <span>{pick('Gia sư', 'Tutor')}</span>
                   </>
                 ) : (
                   <>
                     <Zap size={12} style={{ color: 'var(--accent-primary)' }} />
-                    <span>Kỹ sư</span>
+                    <span>{pick('Kỹ sư', 'Coder')}</span>
                   </>
                 )}
               </button>
@@ -2173,7 +2223,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                 title="Đính kèm Ghi chú & Đề bài"
               >
                 <FileText size={11.5} />
-                <span>Đề bài</span>
+                <span>{pick('Đề bài', 'Notes')}</span>
                 {hasNotesContent && !attachNotes && (
                   <span
                     className="w-1.5 h-1.5 rounded-full opacity-75"

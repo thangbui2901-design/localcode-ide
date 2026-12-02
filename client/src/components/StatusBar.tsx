@@ -2,6 +2,7 @@ import React from 'react';
 import { CheckCircle2, AlertTriangle, Cloud, HardDrive, Command, WifiOff, Cpu } from 'lucide-react';
 import { CompilerSettings, EditorSettings, ExecutionMode, WorkspaceFile } from '../types/ide';
 import { CustomSelect } from './CustomSelect';
+import { useI18n } from '../utils/i18n';
 
 interface StatusBarProps {
   mode: ExecutionMode;
@@ -28,6 +29,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   onChangeCompiler,
   onOpenShortcutsHud
 }) => {
+  const { pick } = useI18n();
   const lang = activeFile?.language || 'cpp';
   const currentLsp = lang === 'python' ? lspStatus.python : lspStatus.cpp;
 
@@ -42,7 +44,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
       <div className="flex items-center gap-2.5 min-w-0">
         <button
           onClick={onToggleMode}
-          title="Chuyển đổi chế độ thực thi"
+          title={pick('Chuyển đổi chế độ thực thi', 'Switch execution mode')}
           style={{
             backgroundColor: 'var(--bg-panel)',
             color: 'var(--text-primary)'
@@ -63,7 +65,11 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
           }`}
         >
           {errorCount > 0 ? <AlertTriangle size={12} /> : <CheckCircle2 size={12} />}
-          <span>{errorCount === 0 ? '0 lỗi' : `${errorCount} lỗi`}</span>
+          <span>
+            {errorCount === 0
+              ? pick('0 lỗi', '0 errors')
+              : pick(`${errorCount} lỗi`, `${errorCount} ${errorCount === 1 ? 'error' : 'errors'}`)}
+          </span>
         </span>
 
         <span className="hidden sm:inline opacity-75 truncate">{currentLsp}</span>
@@ -82,10 +88,10 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
             onClick={onOpenShortcutsHud}
             style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
             className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold hover:bg-[var(--bg-panel-alt)] transition-colors"
-            title="Xem bảng phím tắt Magic Keyboard (hoặc giữ phím ⌘)"
+            title={pick('Xem bảng phím tắt Magic Keyboard (hoặc giữ phím ⌘)', 'View keyboard shortcuts (or hold ⌘)')}
           >
             <Command size={10} style={{ color: 'var(--accent-primary)' }} />
-            <span>Phím tắt</span>
+            <span>{pick('Phím tắt', 'Shortcuts')}</span>
           </button>
         )}
 
@@ -110,7 +116,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
                   : 'var(--text-primary)'
             }}
             className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold hover:bg-[var(--bg-panel-alt)] transition-colors cursor-pointer"
-            title="Chuyển nhanh engine biên dịch C/C++ (Tự động / Offline Clang WASM / Cloud GCC)"
+            title={pick('Chuyển nhanh engine biên dịch C/C++ (Tự động / Offline Clang WASM / Cloud GCC)', 'Switch C/C++ engine (Auto / Offline Clang WASM / Cloud GCC)')}
           >
             {compilerSettings.cppEngine === 'offline-wasm' ? (
               <WifiOff size={10} />

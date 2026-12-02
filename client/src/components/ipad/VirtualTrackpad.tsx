@@ -8,6 +8,7 @@ import {
   TextSelect,
   Move
 } from 'lucide-react';
+import { useI18n } from '../../utils/i18n';
 
 interface VirtualTrackpadProps {
   open: boolean;
@@ -26,6 +27,7 @@ export const VirtualTrackpad: React.FC<VirtualTrackpadProps> = ({
   onJumpLineEdge,
   onClose
 }) => {
+  const { pick } = useI18n();
   const [pos, setPos] = useState({ x: 24, y: 84 });
   const [selectMode, setSelectMode] = useState(false);
   const [mounted, setMounted] = useState(open);
@@ -129,9 +131,10 @@ export const VirtualTrackpad: React.FC<VirtualTrackpadProps> = ({
       style={{
         right: `${pos.x}px`,
         bottom: `${pos.y}px`,
-        backgroundColor: 'color-mix(in srgb, var(--bg-panel) 92%, transparent)',
-        border: '1px solid var(--border-subtle)',
-        boxShadow: '0 20px 48px -12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+        backgroundColor: 'color-mix(in srgb, var(--bg-panel) 90%, transparent)',
+        backdropFilter: 'blur(32px) saturate(185%)',
+        WebkitBackdropFilter: 'blur(32px) saturate(185%)',
+        boxShadow: '0 22px 54px -12px rgba(0, 0, 0, 0.52), inset 0 1px 0.5px rgba(255, 255, 255, 0.14)',
         color: 'var(--text-primary)',
         opacity: visible ? 1 : 0,
         transform: visible
@@ -143,7 +146,7 @@ export const VirtualTrackpad: React.FC<VirtualTrackpadProps> = ({
           ? 'none'
           : 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease, filter 0.24s ease'
       }}
-      className={`fixed z-40 w-60 rounded-2xl backdrop-blur-lg overflow-hidden select-none ${
+      className={`fixed z-40 w-60 rounded-[22px] overflow-hidden select-none ${
         visible ? '' : 'pointer-events-none'
       }`}
     >
@@ -154,20 +157,19 @@ export const VirtualTrackpad: React.FC<VirtualTrackpadProps> = ({
         onPointerUp={endWindowDrag}
         onPointerCancel={endWindowDrag}
         style={{
-          backgroundColor: 'var(--bg-panel-alt)',
-          borderBottom: '1px solid var(--border-subtle)'
+          backgroundColor: 'var(--bg-panel-alt)'
         }}
-        className="px-2.5 py-1.5 flex items-center justify-between cursor-grab active:cursor-grabbing touch-none"
+        className="px-3 py-2 flex items-center justify-between cursor-grab active:cursor-grabbing touch-none"
       >
         <div className="flex items-center gap-1.5 text-[11px] font-bold">
           <GripHorizontal size={13} style={{ color: 'var(--text-secondary)' }} />
-          <span>Trackpad Con Trỏ</span>
+          <span>{pick('Trackpad Con Trỏ', 'Cursor Trackpad')}</span>
         </div>
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={onClose}
-          className="w-5 h-5 rounded-md hover:bg-[var(--bg-elevated)] flex items-center justify-center"
+          className="w-5 h-5 rounded-full hover:bg-[var(--bg-elevated)] flex items-center justify-center"
           style={{ color: 'var(--text-secondary)' }}
         >
           <X size={12} />
@@ -185,12 +187,14 @@ export const VirtualTrackpad: React.FC<VirtualTrackpadProps> = ({
           backgroundImage: 'radial-gradient(var(--border-subtle) 1px, transparent 1px)',
           backgroundSize: '14px 14px'
         }}
-        className="h-28 m-2 rounded-xl relative overflow-hidden touch-none cursor-move flex items-center justify-center"
+        className="h-28 m-2 rounded-2xl relative overflow-hidden touch-none cursor-move flex items-center justify-center"
       >
         {!reticle.active && (
           <div className="pointer-events-none flex flex-col items-center gap-1 opacity-55">
             <Move size={16} style={{ color: 'var(--accent-primary)' }} />
-            <span className="text-[10px] font-medium">Rê ngón tay để lướt con trỏ</span>
+            <span className="text-[10px] font-medium">
+              {pick('Rê ngón tay để lướt con trỏ', 'Glide finger to move cursor')}
+            </span>
           </div>
         )}
 
@@ -216,19 +220,19 @@ export const VirtualTrackpad: React.FC<VirtualTrackpadProps> = ({
             backgroundColor: selectMode ? 'var(--accent-primary)' : 'var(--bg-elevated)',
             color: selectMode ? '#FFFFFF' : 'var(--text-primary)'
           }}
-          className="h-7 rounded-lg text-[10px] font-bold flex items-center justify-center col-span-2 gap-1"
-          title="Giữ chế độ bôi đen khi rê Trackpad"
+          className="h-7 rounded-full text-[10px] font-bold flex items-center justify-center col-span-2 gap-1"
+          title={pick('Giữ chế độ bôi đen khi rê Trackpad', 'Toggle selection mode while gliding')}
         >
           <TextSelect size={12} />
-          <span>{selectMode ? 'Bôi đen' : 'Di chuyển'}</span>
+          <span>{selectMode ? pick('Bôi đen', 'Select') : pick('Di chuyển', 'Move')}</span>
         </button>
 
         <button
           type="button"
           onClick={() => onJumpLineEdge('start')}
           style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-          className="h-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-hover)]"
-          title="Về đầu dòng"
+          className="h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
+          title={pick('Về đầu dòng', 'Jump to line start')}
         >
           <ArrowLeftToLine size={12} />
         </button>
@@ -237,8 +241,8 @@ export const VirtualTrackpad: React.FC<VirtualTrackpadProps> = ({
           type="button"
           onClick={() => onJumpLineEdge('end')}
           style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-          className="h-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-hover)]"
-          title="Tới cuối dòng"
+          className="h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
+          title={pick('Tới cuối dòng', 'Jump to line end')}
         >
           <ArrowRightToLine size={12} />
         </button>
@@ -247,21 +251,21 @@ export const VirtualTrackpad: React.FC<VirtualTrackpadProps> = ({
           type="button"
           onClick={onSelectBlock}
           style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-          className="h-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-hover)]"
-          title="Chọn khối { } hiện tại"
+          className="h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
+          title={pick('Chọn khối { } hiện tại', 'Select enclosing { } block')}
         >
           <Braces size={12} />
         </button>
       </div>
 
-      <div className="px-2 pb-2">
+      <div className="px-2 pb-2.5">
         <button
           type="button"
           onClick={onSelectLine}
           style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-          className="w-full h-6 rounded-lg text-[10px] font-semibold hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
+          className="w-full h-6 rounded-full text-[10px] font-semibold hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
         >
-          Chọn nhanh nguyên dòng
+          {pick('Chọn nhanh nguyên dòng', 'Select entire line')}
         </button>
       </div>
     </div>

@@ -9,6 +9,7 @@ import {
   X,
   Sparkles
 } from 'lucide-react';
+import { useI18n } from '../../utils/i18n';
 
 interface ProblemNoteData {
   markdown: string;
@@ -55,6 +56,7 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
   onSendSampleToTests,
   onClose
 }) => {
+  const { pick } = useI18n();
   const [data, setData] = useState<ProblemNoteData>(DEFAULT_NOTE);
   const [previewMode, setPreviewMode] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -214,7 +216,9 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
       >
         <div className="flex items-center gap-2 min-w-0">
           <FileText size={14} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
-          <span className="text-[12.5px] font-bold tracking-tight truncate">Đề bài &amp; Ghi chú</span>
+          <span className="text-[12.5px] font-bold tracking-tight truncate">
+            {pick('Đề bài & Ghi chú', 'Problem & Notes')}
+          </span>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -222,18 +226,18 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
             type="button"
             onClick={() => setPreviewMode((v) => !v)}
             style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
-            className="h-7 px-2.5 rounded-lg text-[10.5px] font-semibold flex items-center gap-1 hover:bg-[var(--bg-elevated)] transition-colors"
+            className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold flex items-center gap-1 hover:bg-[var(--bg-elevated)] transition-colors"
           >
             {previewMode ? <Edit3 size={11} /> : <Eye size={11} />}
-            <span>{previewMode ? 'Sửa' : 'Xem đẹp'}</span>
+            <span>{previewMode ? pick('Sửa', 'Edit') : pick('Xem đẹp', 'Preview')}</span>
           </button>
 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             style={{ color: 'var(--text-secondary)' }}
-            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-            title="Chèn ảnh đề bài (hoặc dán Ctrl+V / Cmd+V)"
+            className="w-7 h-7 rounded-full hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            title={pick('Chèn ảnh đề bài (hoặc dán Ctrl+V / Cmd+V)', 'Attach problem image (or paste Ctrl+V / Cmd+V)')}
           >
             <ImagePlus size={13.5} />
           </button>
@@ -253,7 +257,7 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
             type="button"
             onClick={onClose}
             style={{ color: 'var(--text-secondary)' }}
-            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            className="w-7 h-7 rounded-full hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
           >
             <X size={14} />
           </button>
@@ -261,13 +265,13 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar p-3 space-y-3">
         {/* Attached Problem Screenshots */}
         {data.images.length > 0 && (
           <div className="space-y-2">
             {data.images.map((src, idx) => (
               <div key={idx} className="relative group rounded-xl overflow-hidden bg-black/20">
-                <img src={src} alt={`Ảnh đề ${idx + 1}`} className="w-full h-auto max-h-56 object-contain" />
+                <img src={src} alt={`Attachment ${idx + 1}`} className="w-full h-auto max-h-56 object-contain" />
                 <button
                   type="button"
                   onClick={() =>
@@ -277,7 +281,7 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
                     }))
                   }
                   className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/65 text-rose-300 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
-                  title="Xóa ảnh"
+                  title={pick('Xóa ảnh', 'Remove image')}
                 >
                   <Trash2 size={12} />
                 </button>
@@ -293,7 +297,10 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
           <textarea
             value={data.markdown}
             onChange={(e) => setData((prev) => ({ ...prev, markdown: e.target.value }))}
-            placeholder="Dán đề bài, ghi chú thuật toán, hoặc dán ảnh trực tiếp (Cmd+V)..."
+            placeholder={pick(
+              'Dán đề bài, ghi chú thuật toán, hoặc dán ảnh trực tiếp (Cmd+V)...',
+              'Paste problem statement, complexity notes, or screenshots (Cmd+V)...'
+            )}
             style={{
               backgroundColor: 'var(--bg-panel-alt)',
               color: 'var(--text-primary)'
@@ -311,7 +318,10 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold flex items-center gap-1.5" style={{ color: 'var(--accent-primary)' }}>
                 <Sparkles size={12} />
-                Tìm thấy {detectedSamples.length} Sample trong đề bài
+                {pick(
+                  `Tìm thấy ${detectedSamples.length} Sample trong đề bài`,
+                  `Found ${detectedSamples.length} sample${detectedSamples.length > 1 ? 's' : ''} in notes`
+                )}
               </span>
               <button
                 type="button"
@@ -321,10 +331,10 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
                   });
                 }}
                 style={{ backgroundColor: 'var(--accent-primary)' }}
-                className="px-2.5 py-1 rounded-lg text-white text-[10px] font-bold flex items-center gap-1 btn-lift"
+                className="px-2.5 py-1 rounded-full text-white text-[10px] font-bold flex items-center gap-1 btn-lift"
               >
                 <FlaskConical size={11} />
-                <span>Đưa vào Tests</span>
+                <span>{pick('Đưa vào Tests', 'Send to Tests')}</span>
               </button>
             </div>
           </div>
@@ -337,7 +347,7 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>
-              Gửi nhanh Sample sang tab Tests
+              {pick('Gửi nhanh Sample sang tab Tests', 'Quick-send Sample to Tests')}
             </span>
             <button
               type="button"
@@ -348,10 +358,10 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
               }}
               disabled={!data.quickInput.trim() && !data.quickExpected.trim()}
               style={{ backgroundColor: 'var(--accent-primary)' }}
-              className="px-2.5 py-1 rounded-lg text-white text-[10px] font-bold disabled:opacity-40 flex items-center gap-1"
+              className="px-2.5 py-1 rounded-full text-white text-[10px] font-bold disabled:opacity-40 flex items-center gap-1"
             >
               <FlaskConical size={11} />
-              <span>Thêm Test</span>
+              <span>{pick('Thêm Test', 'Add Test')}</span>
             </button>
           </div>
 

@@ -19,6 +19,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { ExecutionMode, IdeDiagnostic, TestCaseItem, TestCaseResult } from '../types/ide';
+import { useI18n } from '../utils/i18n';
 
 export interface TerminalChunk {
   type: 'status' | 'stdout' | 'stderr' | 'stdin';
@@ -88,6 +89,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
   hideVirtualKeyboard = false,
   onAskAiError
 }) => {
+  const { pick } = useI18n();
   const [activeTab, setActiveTab] = useState<'terminal' | 'input' | 'tests' | 'problems'>('terminal');
   const [stdinText, setStdinText] = useState('');
   const [copied, setCopied] = useState(false);
@@ -220,7 +222,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
             'input',
             'Input',
             hasPresetInput && (
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Đang có dữ liệu Input" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title={pick('Đang có dữ liệu Input', 'Has preset input')} />
             )
           )}
           {onChangeTestCases &&
@@ -270,10 +272,10 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                   color: 'var(--accent-primary)'
                 }}
                 className="h-6 px-2.5 rounded-full text-[10px] font-bold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all shrink-0"
-                title="Mở Trợ lý AI Gemini để giải thích và gợi ý sửa lỗi này"
+                title={pick('Mở Trợ lý AI Gemini để giải thích và gợi ý sửa lỗi này', 'Ask Gemini AI to explain & fix this error')}
               >
                 <Sparkles size={11} />
-                <span>Hỏi AI</span>
+                <span>{pick('Hỏi AI', 'Ask AI')}</span>
               </button>
             )}
 
@@ -298,14 +300,14 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                       : 'bg-emerald-400'
                 }`}
               />
-              {isWaitingForInput ? 'Đang chờ nhập...' : isRunning ? 'Running...' : `${lastElapsedMs}ms`}
+              {isWaitingForInput ? pick('Đang chờ nhập...', 'Waiting for input...') : isRunning ? 'Running...' : `${lastElapsedMs}ms`}
             </span>
           )}
 
           {(isRunning || isWaitingForInput) && (
             <button
               onClick={onKill}
-              title="Dừng tiến trình"
+              title={pick('Dừng tiến trình', 'Stop process')}
               className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-rose-500/15 text-rose-400 transition-colors"
             >
               <Square size={12} fill="currentColor" />
@@ -313,7 +315,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
           )}
           <button
             onClick={handleCopy}
-            title="Copy Output"
+            title={pick('Chép đầu ra', 'Copy Output')}
             style={{ color: 'var(--text-secondary)' }}
             className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors"
           >
@@ -321,7 +323,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
           </button>
           <button
             onClick={onClear}
-            title="Xóa Console"
+            title={pick('Xóa Console', 'Clear Console')}
             style={{ color: 'var(--text-secondary)' }}
             className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors"
           >
@@ -332,8 +334,8 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
               onClick={onToggleDockPosition}
               title={
                 dockPosition === 'right'
-                  ? 'Chuyển Console xuống Dưới đáy (⌘⌥J)'
-                  : 'Gắn Console sang Bên phải (⌘⌥J)'
+                  ? pick('Chuyển Console xuống Dưới đáy (⌘⌥J)', 'Dock Console to Bottom (⌘⌥J)')
+                  : pick('Gắn Console sang Bên phải (⌘⌥J)', 'Dock Console to Right (⌘⌥J)')
               }
               style={{ color: 'var(--text-secondary)' }}
               className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors"
@@ -382,7 +384,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                       : 'bg-amber-500/20 text-amber-400'
                   }`}
                 >
-                  Đạt {passedCount}/{testCases.length}
+                  {pick('Đạt', 'Passed')} {passedCount}/{testCases.length}
                 </span>
               )}
             </div>
@@ -395,7 +397,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                 className="px-2.5 py-1 rounded-lg font-medium flex items-center gap-1 btn-lift"
               >
                 <Plus size={12} />
-                <span>Thêm</span>
+                <span>{pick('Thêm', 'Add')}</span>
               </button>
               {onRunAllTests && (
                 <button
@@ -405,7 +407,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                   className="px-3 py-1 rounded-lg run-btn font-bold flex items-center gap-1.5 disabled:opacity-50 btn-lift"
                 >
                   <Play size={10} fill="currentColor" />
-                  <span>{isRunningTests ? 'Đang chấm...' : 'Run All'}</span>
+                  <span>{isRunningTests ? pick('Đang chấm...', 'Judging...') : 'Run All'}</span>
                 </button>
               )}
             </div>
@@ -415,7 +417,10 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
             {testCases.length === 0 ? (
               <div className="py-6 text-center space-y-2">
                 <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Thêm Input &amp; Expected Output để tự động chấm AC / WA cho C++ và Python.
+                  {pick(
+                    'Thêm Input & Expected Output để tự động chấm AC / WA cho C++ và Python.',
+                    'Add Input & Expected Output to auto-judge AC / WA for C++ and Python.'
+                  )}
                 </p>
                 <button
                   type="button"
@@ -423,7 +428,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                   className="px-3 py-1.5 rounded-xl accent-btn text-xs font-semibold inline-flex items-center gap-1.5 btn-lift"
                 >
                   <Plus size={13} />
-                  <span>Tạo Test #1</span>
+                  <span>{pick('Tạo Test #1', 'Create Test #1')}</span>
                 </button>
               </div>
             ) : (
@@ -443,7 +448,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                         </span>
                         {status === 'running' && (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/20 text-sky-400 animate-pulse">
-                            Đang chạy...
+                            {pick('Đang chạy...', 'Running...')}
                           </span>
                         )}
                         {status === 'ac' && (
@@ -475,7 +480,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                             className="px-2.5 py-1 rounded-lg accent-btn text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50 btn-lift"
                           >
                             <Play size={10} fill="currentColor" />
-                            <span>Chạy</span>
+                            <span>{pick('Chạy', 'Run')}</span>
                           </button>
                         )}
                         <button
@@ -483,7 +488,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                           onClick={() => handleDeleteTestCase(tc.id)}
                           style={{ color: 'var(--text-secondary)' }}
                           className="p-1.5 rounded-lg hover:bg-rose-500/15 hover:text-rose-400"
-                          title="Xóa test case"
+                          title={pick('Xóa test case', 'Delete test case')}
                         >
                           <Trash2 size={12} />
                         </button>
@@ -502,7 +507,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                           rows={2}
                           value={tc.input}
                           onChange={(e) => handleUpdateTestCase(tc.id, { input: e.target.value })}
-                          placeholder="VD: 5&#10;3 1 4 1 5"
+                          placeholder={pick('VD: 5\n3 1 4 1 5', 'e.g. 5\n3 1 4 1 5')}
                           style={{
                             backgroundColor: 'var(--bg-panel)',
                             color: 'var(--text-primary)'
@@ -523,7 +528,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                           onChange={(e) =>
                             handleUpdateTestCase(tc.id, { expectedOutput: e.target.value })
                           }
-                          placeholder="VD: 1 1 3 4 5"
+                          placeholder={pick('VD: 1 1 3 4 5', 'e.g. 1 1 3 4 5')}
                           style={{
                             backgroundColor: 'var(--bg-panel)',
                             color: 'var(--text-primary)'
@@ -542,7 +547,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                           Actual Output:
                         </div>
                         <pre className="whitespace-pre-wrap break-words" style={{ color: 'var(--text-primary)' }}>
-                          {res.actualOutput || '(trống)'}
+                          {res.actualOutput || pick('(trống)', '(empty)')}
                         </pre>
                         {res.stderr && (
                           <pre className="whitespace-pre-wrap break-words text-rose-400 pt-1 border-t border-white/5">
@@ -576,7 +581,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                 onChange={(e) => onChangeAutoEof(e.target.checked)}
                 className="accent-sky-500"
               />
-              <span>Tự gửi EOF</span>
+              <span>{pick('Tự gửi EOF', 'Auto-send EOF')}</span>
             </label>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -586,7 +591,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                   style={{ color: 'var(--text-secondary)' }}
                   className="px-2 py-1 rounded-lg hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                 >
-                  Xóa
+                  {pick('Xóa', 'Clear')}
                 </button>
               )}
               <button
@@ -598,7 +603,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                 className="px-2.5 py-1 rounded-lg run-btn font-bold flex items-center gap-1 btn-lift"
               >
                 <Play size={11} fill="currentColor" />
-                <span>Chạy với Input</span>
+                <span>{pick('Chạy với Input', 'Run with Input')}</span>
               </button>
             </div>
           </div>
@@ -606,7 +611,10 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
           <textarea
             value={stdinPreset}
             onChange={(e) => onChangeStdinPreset(e.target.value)}
-            placeholder={`Dán dữ liệu đầu vào (stdin) tại đây...\nVí dụ:\n5\n42 17 8 99 23`}
+            placeholder={pick(
+              'Dán dữ liệu đầu vào (stdin) tại đây...\nVí dụ:\n5\n42 17 8 99 23',
+              'Paste program input (stdin) here...\nExample:\n5\n42 17 8 99 23'
+            )}
             style={{
               backgroundColor: 'var(--bg-panel)',
               color: 'var(--text-primary)'
@@ -621,7 +629,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
         <div className="flex-1 overflow-y-auto p-2 space-y-1 text-xs">
           {diagnostics.length === 0 ? (
             <div className="p-3" style={{ color: 'var(--text-secondary)' }}>
-              Không phát hiện lỗi cú pháp hoặc cảnh báo nào.
+              {pick('Không phát hiện lỗi cú pháp hoặc cảnh báo nào.', 'No syntax errors or warnings detected.')}
             </div>
           ) : (
             diagnostics.map((d, idx) => (
@@ -662,7 +670,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
               >
                 {hasPresetInput ? (
                   <>
-                    <span>Đã có sẵn dữ liệu trong tab Input. Bấm Run</span>
+                    <span>{pick('Đã có sẵn dữ liệu trong tab Input. Bấm Run', 'Input preset is ready. Press Run')}</span>
                     <kbd
                       style={{
                         backgroundColor: 'var(--bg-panel-alt)',
@@ -672,11 +680,11 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                     >
                       {runShortcutLabel}
                     </kbd>
-                    <span>để chạy...</span>
+                    <span>{pick('để chạy...', 'to execute...')}</span>
                   </>
                 ) : (
                   <>
-                    <span>Bấm nút Run</span>
+                    <span>{pick('Bấm nút Run', 'Press Run')}</span>
                     <kbd
                       style={{
                         backgroundColor: 'var(--bg-panel-alt)',
@@ -686,7 +694,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                     >
                       {runShortcutLabel}
                     </kbd>
-                    <span>để biên dịch và xem kết quả tại đây...</span>
+                    <span>{pick('để biên dịch và xem kết quả tại đây...', 'to compile and view output here...')}</span>
                   </>
                 )}
               </div>
@@ -715,7 +723,11 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                       backgroundColor: isWaitingForInput ? '#10B981' : 'var(--accent-primary)'
                     }}
                     className="inline-block w-2 h-4 ml-1 align-middle animate-pulse rounded-xs"
-                    title={isWaitingForInput ? 'Đang chờ bạn nhập dữ liệu ở ô dưới...' : 'Đang xử lý...'}
+                    title={
+                      isWaitingForInput
+                        ? pick('Đang chờ bạn nhập dữ liệu ở ô dưới...', 'Waiting for stdin input below...')
+                        : pick('Đang xử lý...', 'Running...')
+                    }
                   />
                 )}
               </>
@@ -738,7 +750,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                   isWaitingForInput ? 'text-emerald-400 animate-pulse' : 'text-emerald-500/85'
                 }`}
               >
-                {isWaitingForInput ? 'nhập >' : 'stdin >'}
+                {isWaitingForInput ? pick('nhập >', 'input >') : 'stdin >'}
               </span>
               <input
                 ref={stdinInputRef}
@@ -748,12 +760,12 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                 disabled={isRunning && mode === 'standalone'}
                 placeholder={
                   isWaitingForInput
-                    ? 'Gõ giá trị rồi nhấn Enter để chạy tiếp...'
+                    ? pick('Gõ giá trị rồi nhấn Enter để chạy tiếp...', 'Type value and press Enter to continue...')
                     : mode === 'standalone'
-                      ? 'Bấm Run để nhập từng dòng, hoặc gõ sẵn vào Input...'
+                      ? pick('Bấm Run để nhập từng dòng, hoặc gõ sẵn vào Input...', 'Press Run for interactive input, or pre-fill Input tab...')
                       : isRunning
-                        ? 'Nhập dữ liệu rồi nhấn Enter...'
-                        : 'Nhập stdin hoặc mở tab Input / Tests...'
+                        ? pick('Nhập dữ liệu rồi nhấn Enter...', 'Type input and press Enter...')
+                        : pick('Nhập stdin hoặc mở tab Input / Tests...', 'Type stdin or open Input / Tests tab...')
                 }
                 style={{ color: 'var(--text-primary)' }}
                 className="flex-1 bg-transparent text-[12.5px] font-mono outline-none placeholder:font-sans placeholder:opacity-55 disabled:opacity-50"
@@ -762,7 +774,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                 <button
                   type="button"
                   onClick={onSendEof}
-                  title="Gửi tín hiệu kết thúc nhập (EOF / Ctrl+D)"
+                  title={pick('Gửi tín hiệu kết thúc nhập (EOF / Ctrl+D)', 'Send End-Of-File (EOF / Ctrl+D)')}
                   style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
                   className="h-6 px-2 rounded-md text-[10.5px] font-mono shrink-0 hover:bg-[var(--bg-hover)] transition-colors"
                 >
@@ -781,7 +793,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                     stdinText.trim() || isWaitingForInput ? '#FFFFFF' : 'var(--text-secondary)'
                 }}
                 className="w-7 h-6 rounded-md flex items-center justify-center shrink-0 hover:brightness-110 active:scale-95 transition-all disabled:opacity-45"
-                title="Gửi dữ liệu (Enter)"
+                title={pick('Gửi dữ liệu (Enter)', 'Send input (Enter)')}
               >
                 <Send size={11.5} />
               </button>

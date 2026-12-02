@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { FileNode, WorkspaceFile } from '../types/ide';
 import { FileTypeIcon } from './FileTypeIcon';
+import { useI18n } from '../utils/i18n';
 
 interface ExplorerSidebarProps {
   tree: FileNode[];
@@ -52,6 +53,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   onCloseMobile,
   isOverlay
 }) => {
+  const { pick } = useI18n();
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [rootExpanded, setRootExpanded] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -176,7 +178,11 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
           ref={inputRef}
           type="text"
           value={draftName}
-          placeholder={creating.type === 'file' ? 'vd: app.js, main.c...' : 'Tên thư mục...'}
+          placeholder={
+            creating.type === 'file'
+              ? pick('vd: app.js, main.c...', 'e.g. app.js, main.c...')
+              : pick('Tên thư mục...', 'Folder name...')
+          }
           onChange={(e) => setDraftName(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
@@ -260,7 +266,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                   type="button"
                   onClick={() => startCreate('file', node.path)}
                   className="p-1 rounded-md hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  title="Tạo tệp trong thư mục này"
+                  title={pick('Tạo tệp trong thư mục này', 'New file in folder')}
                 >
                   <FilePlus size={12} />
                 </button>
@@ -268,7 +274,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                   type="button"
                   onClick={() => startCreate('folder', node.path)}
                   className="p-1 rounded-md hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  title="Tạo thư mục con"
+                  title={pick('Tạo thư mục con', 'New subfolder')}
                 >
                   <FolderPlus size={12} />
                 </button>
@@ -277,7 +283,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                     type="button"
                     onClick={() => startRename(node)}
                     className="p-1 rounded-md hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-sky-400"
-                    title="Đổi tên thư mục"
+                    title={pick('Đổi tên thư mục', 'Rename folder')}
                   >
                     <Pencil size={11} />
                   </button>
@@ -286,7 +292,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                   type="button"
                   onClick={() => onDeleteEntry(node.path)}
                   className="p-1 rounded-md hover:bg-rose-500/15 text-[var(--text-secondary)] hover:text-rose-500"
-                  title="Xóa thư mục"
+                  title={pick('Xóa thư mục', 'Delete folder')}
                 >
                   <Trash2 size={12} />
                 </button>
@@ -372,7 +378,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                 type="button"
                 onClick={() => startRename(node)}
                 className="p-1 rounded-md hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                title="Đổi tên tệp"
+                title={pick('Đổi tên tệp', 'Rename file')}
               >
                 <Pencil size={11} />
               </button>
@@ -381,7 +387,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
               type="button"
               onClick={() => onDeleteEntry(node.path)}
               className="p-1 rounded-md hover:bg-rose-500/15 text-[var(--text-secondary)] hover:text-rose-400"
-              title="Xóa tệp"
+              title={pick('Xóa tệp', 'Delete file')}
             >
               <Trash2 size={12} />
             </button>
@@ -411,7 +417,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
             }}
             style={{ color: 'var(--text-secondary)' }}
             className="w-7 h-7 rounded-lg hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-            title="Tạo tệp mới"
+            title={pick('Tạo tệp mới', 'New File')}
           >
             <Plus size={16} strokeWidth={1.8} />
           </button>
@@ -421,7 +427,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
             onClick={() => setMenuOpen((v) => !v)}
             style={{ color: 'var(--text-secondary)' }}
             className="w-7 h-7 rounded-lg hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-            title="Tùy chọn Workspace"
+            title={pick('Tùy chọn Workspace', 'Workspace Options')}
           >
             <MoreHorizontal size={16} strokeWidth={1.8} />
           </button>
@@ -432,7 +438,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
               onClick={onCloseMobile}
               style={{ color: 'var(--text-secondary)' }}
               className="w-7 h-7 rounded-lg hover:bg-[var(--bg-elevated)] hover:text-rose-400 flex items-center justify-center transition-colors"
-              title="Đóng"
+              title={pick('Đóng', 'Close')}
             >
               <X size={15} />
             </button>
@@ -458,13 +464,13 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                 className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
               >
                 <FolderPlus size={14} style={{ color: 'var(--text-secondary)' }} />
-                <span>Tạo thư mục mới</span>
+                <span>{pick('Tạo thư mục mới', 'New Folder')}</span>
               </button>
 
               {onImportCodeFiles && (
                 <label className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer">
                   <Upload size={14} style={{ color: 'var(--text-secondary)' }} />
-                  <span>Nhập tệp code lẻ</span>
+                  <span>{pick('Nhập tệp code lẻ', 'Import Code Files')}</span>
                   <input
                     type="file"
                     multiple
@@ -484,7 +490,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
               {onImportAssets && (
                 <label className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer">
                   <ImagePlus size={14} style={{ color: 'var(--text-secondary)' }} />
-                  <span>Import Ảnh / Font</span>
+                  <span>{pick('Import Ảnh / Font', 'Import Image / Font')}</span>
                   <input
                     type="file"
                     multiple
@@ -510,7 +516,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                 className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
               >
                 <RefreshCw size={14} style={{ color: 'var(--text-secondary)' }} />
-                <span>Làm mới danh sách</span>
+                <span>{pick('Làm mới danh sách', 'Refresh Tree')}</span>
               </button>
 
               {(onExportBackup || onImportBackup) && (
@@ -527,14 +533,14 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                   className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
                 >
                   <Download size={14} style={{ color: 'var(--text-secondary)' }} />
-                  <span>Sao lưu Workspace</span>
+                  <span>{pick('Sao lưu Workspace', 'Export Backup')}</span>
                 </button>
               )}
 
               {onImportBackup && (
                 <label className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer">
                   <Upload size={14} style={{ color: 'var(--text-secondary)' }} />
-                  <span>Khôi phục JSON</span>
+                  <span>{pick('Khôi phục JSON', 'Restore JSON')}</span>
                   <input
                     type="file"
                     accept=".json"

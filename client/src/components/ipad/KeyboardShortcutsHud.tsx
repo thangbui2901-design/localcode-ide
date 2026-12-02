@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Command, X } from 'lucide-react';
+import { useI18n } from '../../utils/i18n';
 
 interface KeyboardShortcutsHudProps {
   open: boolean;
@@ -12,48 +13,49 @@ interface ShortcutGroup {
   items: Array<{ keys: string[]; label: string }>;
 }
 
-const GROUPS: ShortcutGroup[] = [
-  {
-    title: 'Điều hướng & Tệp',
-    items: [
-      { keys: ['⌘', 'P'], label: 'Tìm nhanh & Command Palette' },
-      { keys: ['⌘', 'B'], label: 'Ẩn / Hiện thanh thư mục' },
-      { keys: ['⌘', '⇧', 'F'], label: 'Tìm kiếm toàn Workspace' },
-      { keys: ['⌘', '⇧', 'O'], label: 'Mục lục cấu trúc (Outline)' },
-      { keys: ['⌘', 'S'], label: 'Lưu tệp hiện tại' }
-    ]
-  },
-  {
-    title: 'Soạn thảo & Thực thi',
-    items: [
-      { keys: ['⌘', 'Enter'], label: 'Chạy mã nguồn / Go Live' },
-      { keys: ['⌘', 'J'], label: 'Ẩn / Hiện Console & Tests' },
-      { keys: ['⌘', 'K'], label: 'Xóa sạch nhật ký Console' },
-      { keys: ['⌘', '+ / -'], label: 'Phóng to / Thu nhỏ cỡ chữ' },
-      { keys: ['⌘', '0'], label: 'Đặt lại cỡ chữ mặc định' }
-    ]
-  },
-  {
-    title: 'Không gian iPad Pro',
-    items: [
-      { keys: ['⌘', '\\'], label: 'Chia đôi Editor (Split View)' },
-      { keys: ['⌘', '⌥', 'J'], label: 'Gắn Console Phải / Dưới đáy' },
-      { keys: ['⌘', '⇧', 'D'], label: 'So sánh mã nguồn (Diff View)' },
-      { keys: ['⌘', '⇧', 'A'], label: 'Bảng nháp Apple Pencil' },
-      { keys: ['⌘', '⇧', 'N'], label: 'Đề bài & Ghi chú song song' },
-      { keys: ['⌘', '⇧', 'I'], label: 'Trợ lý AI Gemini 4' },
-      { keys: ['Esc'], label: 'Thoát chế độ Tập trung (Zen)' }
-    ]
-  }
-];
-
 export const KeyboardShortcutsHud: React.FC<KeyboardShortcutsHudProps> = ({
   open,
   isHoldMode,
   onClose
 }) => {
+  const { pick } = useI18n();
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
+
+  const groups: ShortcutGroup[] = [
+    {
+      title: pick('Điều hướng & Tệp', 'Navigation & Files'),
+      items: [
+        { keys: ['⌘', 'P'], label: pick('Tìm nhanh & Command Palette', 'Quick Open & Command Palette') },
+        { keys: ['⌘', 'B'], label: pick('Ẩn / Hiện thanh thư mục', 'Toggle File Explorer') },
+        { keys: ['⌘', '⇧', 'F'], label: pick('Tìm kiếm toàn Workspace', 'Search Across Workspace') },
+        { keys: ['⌘', '⇧', 'O'], label: pick('Mục lục cấu trúc (Outline)', 'Symbol Outline') },
+        { keys: ['⌘', 'S'], label: pick('Lưu tệp hiện tại', 'Save Active File') }
+      ]
+    },
+    {
+      title: pick('Soạn thảo & Thực thi', 'Editor & Run'),
+      items: [
+        { keys: ['⌘', 'Enter'], label: pick('Chạy mã nguồn / Go Live', 'Run Code / Go Live') },
+        { keys: ['⌘', 'J'], label: pick('Ẩn / Hiện Console & Tests', 'Toggle Console & Tests') },
+        { keys: ['⌘', 'K'], label: pick('Xóa sạch nhật ký Console', 'Clear Console Output') },
+        { keys: ['⌘', '+ / -'], label: pick('Phóng to / Thu nhỏ cỡ chữ', 'Zoom Font In / Out') },
+        { keys: ['⌘', '0'], label: pick('Đặt lại cỡ chữ mặc định', 'Reset Font Size') }
+      ]
+    },
+    {
+      title: pick('Không gian iPad Pro', 'iPad Pro Studio'),
+      items: [
+        { keys: ['⌘', '\\'], label: pick('Chia đôi Editor (Split View)', 'Toggle Split View') },
+        { keys: ['⌘', '⌥', 'J'], label: pick('Gắn Console Phải / Dưới đáy', 'Dock Console Right / Bottom') },
+        { keys: ['⌘', '⇧', 'D'], label: pick('Lịch sử mốc & Diff View', 'Local Snapshots & Diff View') },
+        { keys: ['⌘', '⇧', 'A'], label: pick('Bảng nháp Apple Pencil', 'Apple Pencil Scratchpad') },
+        { keys: ['⌘', '⇧', 'N'], label: pick('Đề bài & Ghi chú song song', 'Problem & Notes Side Pane') },
+        { keys: ['⌘', '⇧', 'I'], label: pick('Trợ lý AI Gemini 4', 'Gemini 4 AI Assistant') },
+        { keys: ['Esc'], label: pick('Thoát chế độ Tập trung (Zen)', 'Exit Zen Mode') }
+      ]
+    }
+  ];
 
   useEffect(() => {
     if (open) {
@@ -84,9 +86,10 @@ export const KeyboardShortcutsHud: React.FC<KeyboardShortcutsHudProps> = ({
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg-panel) 94%, transparent)',
-          border: '1px solid var(--border-subtle)',
-          boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+          backgroundColor: 'color-mix(in srgb, var(--bg-panel) 90%, transparent)',
+          backdropFilter: 'blur(36px) saturate(190%)',
+          WebkitBackdropFilter: 'blur(36px) saturate(190%)',
+          boxShadow: '0 28px 72px -16px rgba(0, 0, 0, 0.58), inset 0 1px 0.5px rgba(255, 255, 255, 0.14)',
           color: 'var(--text-primary)',
           opacity: visible ? 1 : 0,
           transform: visible
@@ -96,7 +99,7 @@ export const KeyboardShortcutsHud: React.FC<KeyboardShortcutsHudProps> = ({
           transition:
             'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease, filter 0.24s ease'
         }}
-        className="w-full max-w-4xl rounded-3xl p-5 sm:p-6 backdrop-blur-lg"
+        className="w-full max-w-4xl rounded-[26px] p-5 sm:p-6"
       >
         <div className="flex items-center justify-between gap-3 mb-5">
           <div className="flex items-center gap-2.5">
@@ -107,11 +110,16 @@ export const KeyboardShortcutsHud: React.FC<KeyboardShortcutsHudProps> = ({
               <Command size={18} />
             </div>
             <div>
-              <h2 className="text-base font-bold tracking-tight">Phím tắt Magic Keyboard (iPadOS)</h2>
+              <h2 className="text-base font-bold tracking-tight">
+                {pick('Phím tắt Magic Keyboard (iPadOS)', 'Keyboard Shortcuts')}
+              </h2>
               <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                 {isHoldMode
-                  ? 'Thả phím ⌘ để đóng nhanh'
-                  : 'Nhấn giữ phím ⌘ (hoặc Alt trên Windows) khoảng 0.5s để xem bất cứ lúc nào'}
+                  ? pick('Thả phím ⌘ để đóng nhanh', 'Release ⌘ to dismiss')
+                  : pick(
+                      'Nhấn giữ phím ⌘ (hoặc Alt trên Windows) khoảng 0.5s để xem bất cứ lúc nào',
+                      'Hold ⌘ (or Alt on Windows) for 0.5s to preview shortcuts anytime'
+                    )}
               </p>
             </div>
           </div>
@@ -129,7 +137,7 @@ export const KeyboardShortcutsHud: React.FC<KeyboardShortcutsHudProps> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {GROUPS.map((group) => (
+          {groups.map((group) => (
             <div
               key={group.title}
               style={{ backgroundColor: 'var(--bg-panel-alt)' }}
@@ -157,10 +165,9 @@ export const KeyboardShortcutsHud: React.FC<KeyboardShortcutsHudProps> = ({
                           key={k}
                           style={{
                             backgroundColor: 'var(--bg-elevated)',
-                            border: '1px solid var(--border-subtle)',
                             color: 'var(--text-primary)'
                           }}
-                          className="min-w-[22px] h-5 px-1.5 rounded-md font-mono text-[10px] font-semibold flex items-center justify-center shadow-xs"
+                          className="min-w-[22px] h-5 px-1.5 rounded-md font-mono text-[10px] font-semibold flex items-center justify-center"
                         >
                           {k}
                         </kbd>
