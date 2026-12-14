@@ -41,7 +41,8 @@ import {
   ListTree,
   ChevronRight,
   History,
-  BookOpen
+  BookOpen,
+  Fingerprint
 } from 'lucide-react';
 import { GitHubLogo } from './components/GitHubLogo';
 import { SeasonalHeaderGarland, SeasonalLogoCharm } from './components/SeasonalAmbient';
@@ -173,6 +174,7 @@ import {
   syncNativeBackdropColor
 } from './utils/nativeMotion';
 import {
+  hapticCelebration,
   hapticError,
   hapticLight,
   hapticMedium,
@@ -184,6 +186,36 @@ import {
   setHapticsEnabled,
   syncWorkspaceWithDeviceFiles
 } from './utils/iosNative';
+import {
+  KEYCHAIN_KEYS,
+  NativeBiometricStatus,
+  NativeIncomingFile,
+  NativeLinkedFolderInfo,
+  NativeSpotlightOpenEvent,
+  authenticateNativeBiometric,
+  configureNativeKeyboardBar,
+  consumePendingIncomingFiles,
+  consumePendingQuickAction,
+  consumePendingSpotlightItem,
+  getNativeBiometricStatus,
+  getNativeLinkedFolderInfo,
+  indexNativeWorkspaceSpotlight,
+  isBiometricAppLockEnabled,
+  isNativeIpadBridgeAvailable,
+  nativeKeychainDelete,
+  nativeKeychainGet,
+  nativeKeychainSet,
+  pickNativeWorkspaceFolder,
+  pullFilesFromNativeFolder,
+  pushFilesToNativeFolder,
+  registerNativeKeyCommands,
+  setNativeKeepAwake,
+  shareBlobNative,
+  subscribeNativeAppLaunchEvents,
+  subscribeNativeKeyboardEvents,
+  subscribeNativeSpotlightAndLifecycle,
+  unlinkNativeWorkspaceFolder
+} from './utils/nativeIpadBridge';
 import { UI_THEMES, UiThemeId, getThemeById } from './utils/themes';
 
 export type { UiThemeId };
@@ -548,6 +580,16 @@ export default function App() {
     Record<string, Record<string, TestCaseResult>>
   >({});
   const [isRunningTests, setIsRunningTests] = useState(false);
+  const [ocrAutoScanTrigger, setOcrAutoScanTrigger] = useState(0);
+  const [spotlightIndexedCount, setSpotlightIndexedCount] = useState(0);
+  const [biometricStatus, setBiometricStatus] = useState<NativeBiometricStatus | null>(null);
+  const [isBiometricLocked, setIsBiometricLocked] = useState<boolean>(() =>
+    isNativeIpadBridgeAvailable() && isBiometricAppLockEnabled()
+  );
+  const [biometricUnlockError, setBiometricUnlockError] = useState<string | null>(null);
+  const [isAuthenticatingBiometric, setIsAuthenticatingBiometric] = useState(false);
+  const isAuthenticatingBiometricRef = useRef(false);
+  const lastBiometricUnlockAtRef = useRef(0);
 
   const currentThemeObj = UI_THEMES.find((t) => t.id === uiTheme) || UI_THEMES[0];
 
@@ -737,11 +779,20 @@ export default function App() {
   const [githubSettings, setGithubSettings] = useState<GitHubSettings>(() => loadGitHubSettings());
   const [mobileGitHubOpen, setMobileGitHubOpen] = useState(false);
   const githubMounted = useMountOnce(ipadRightTool === 'github' || mobileGitHubOpen);
+  const [linkedIosFolder, setLinkedIosFolder] = useState<NativeLinkedFolderInfo>({ linked: false });
 
   const handleUpdateGitHubSettings = useCallback((patch: Partial<GitHubSettings>) => {
     setGithubSettings((prev) => {
       const next = { ...prev, ...patch };
       saveGitHubSettings(next);
+      if (typeof patch.token === 'string') {
+        const cleaned = patch.token.trim();
+        if (cleaned) {
+          void nativeKeychainSet(KEYCHAIN_KEYS.GITHUB_PAT, cleaned);
+        } else {
+          void nativeKeychainDelete(KEYCHAIN_KEYS.GITHUB_PAT);
+        }
+      }
       return next;
     });
   }, []);
@@ -771,12 +822,61 @@ export default function App() {
     setAiSettings((prev) => {
       const next = { ...prev, ...patch };
       saveAiSettings(next);
+      if (typeof patch.apiKey === 'string') {
+        const cleaned = patch.apiKey.trim();
+        if (cleaned) {
+          void nativeKeychainSet(KEYCHAIN_KEYS.GEMINI_API_KEY, cleaned);
+        } else {
+          void nativeKeychainDelete(KEYCHAIN_KEYS.GEMINI_API_KEY);
+        }
+      }
       if (patch.showDockButton === false) {
         setIpadRightTool((cur) => (cur === 'ai' ? null : cur));
         setMobileAiOpen(false);
       }
       return next;
     });
+  }, []);
+
+  // Hydrate secrets from Apple Keychain & check linked iPadOS Files/iCloud Bookmark Folder on boot
+  useEffect(() => {
+    if (!isNativeIpadBridgeAvailable()) return;
+    let cancelled = false;
+    void (async () => {
+      const [kcGemini, kcGithub, folderInfo] = await Promise.all([
+        nativeKeychainGet(KEYCHAIN_KEYS.GEMINI_API_KEY),
+        nativeKeychainGet(KEYCHAIN_KEYS.GITHUB_PAT),
+        getNativeLinkedFolderInfo()
+      ]);
+      if (cancelled) return;
+      if (folderInfo) setLinkedIosFolder(folderInfo);
+
+      if (kcGemini) {
+        setAiSettings((prev) => {
+          if (prev.apiKey.trim()) return prev;
+          const next = { ...prev, apiKey: kcGemini };
+          saveAiSettings(next);
+          return next;
+        });
+      } else if (aiSettings.apiKey.trim()) {
+        // Backfill existing localStorage key into Apple Keychain
+        void nativeKeychainSet(KEYCHAIN_KEYS.GEMINI_API_KEY, aiSettings.apiKey.trim());
+      }
+
+      if (kcGithub) {
+        setGithubSettings((prev) => {
+          if (prev.token.trim()) return prev;
+          const next = { ...prev, token: kcGithub };
+          saveGitHubSettings(next);
+          return next;
+        });
+      } else if (githubSettings.token.trim()) {
+        void nativeKeychainSet(KEYCHAIN_KEYS.GITHUB_PAT, githubSettings.token.trim());
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
   const [isDragOverWorkspace, setIsDragOverWorkspace] = useState(false);
   const [requestedConsoleTab, setRequestedConsoleTab] = useState<{
@@ -2127,6 +2227,102 @@ export default function App() {
     }
   }, [files, flushLiveContent, isSyncingFiles, loadWorkspaceForMode, showToast]);
 
+  const handlePickIosFolder = useCallback(async () => {
+    if (isSyncingFiles) return;
+    hapticLight();
+    setIsSyncingFiles(true);
+    try {
+      const res = await pickNativeWorkspaceFolder();
+      if (!res || res.cancelled || !res.linked) return;
+      setLinkedIosFolder(res);
+      flushLiveContent();
+      const latestSnap = files.map((f) => ({
+        path: f.path,
+        content: liveContentMapRef.current[f.path] ?? f.content
+      }));
+      const pushed = await pushFilesToNativeFolder(latestSnap);
+      hapticSuccess();
+      showToast(
+        pick(
+          `Đã liên kết thư mục "${res.folderName || 'Tệp'}" & lưu ${pushed?.count ?? 0} tệp`,
+          `Linked "${res.folderName || 'Files'}" & saved ${pushed?.count ?? 0} files`
+        ),
+        'success'
+      );
+    } catch (err: any) {
+      hapticError();
+      showToast(err?.message || pick('Không thể liên kết thư mục iPadOS', 'Failed to link iPadOS folder'), 'error');
+    } finally {
+      setIsSyncingFiles(false);
+    }
+  }, [files, flushLiveContent, isSyncingFiles, pick, showToast]);
+
+  const handlePushIosFolder = useCallback(async () => {
+    if (isSyncingFiles) return;
+    flushLiveContent();
+    hapticLight();
+    setIsSyncingFiles(true);
+    try {
+      const latestSnap = files.map((f) => ({
+        path: f.path,
+        content: liveContentMapRef.current[f.path] ?? f.content
+      }));
+      const res = await pushFilesToNativeFolder(latestSnap);
+      hapticSuccess();
+      showToast(
+        pick(
+          `Đã đẩy ${res?.count ?? 0} tệp sang "${res?.folderName || 'Tệp'}"`,
+          `Pushed ${res?.count ?? 0} files to "${res?.folderName || 'Files'}"`
+        ),
+        'success'
+      );
+    } catch (err: any) {
+      hapticError();
+      showToast(err?.message || pick('Lỗi đẩy tệp sang iCloud/Tệp', 'Failed pushing to Files folder'), 'error');
+    } finally {
+      setIsSyncingFiles(false);
+    }
+  }, [files, flushLiveContent, isSyncingFiles, pick, showToast]);
+
+  const handlePullIosFolder = useCallback(async () => {
+    if (isSyncingFiles) return;
+    flushLiveContent();
+    hapticLight();
+    setIsSyncingFiles(true);
+    try {
+      const res = await pullFilesFromNativeFolder();
+      if (!res) return;
+      for (const f of res.files) {
+        const parts = f.path.split('/');
+        if (parts.length > 1) {
+          await createIdbFolder(parts.slice(0, -1).join('/'), true);
+        }
+        await saveIdbFile(f.path, f.content, true);
+      }
+      await loadWorkspaceForMode('standalone');
+      hapticSuccess();
+      showToast(
+        pick(
+          `Đã nạp ${res.count} tệp từ "${res.folderName}" vào Workspace`,
+          `Loaded ${res.count} files from "${res.folderName}"`
+        ),
+        'success'
+      );
+    } catch (err: any) {
+      hapticError();
+      showToast(err?.message || pick('Lỗi đọc tệp từ iCloud/Tệp', 'Failed reading Files folder'), 'error');
+    } finally {
+      setIsSyncingFiles(false);
+    }
+  }, [flushLiveContent, isSyncingFiles, loadWorkspaceForMode, pick, showToast]);
+
+  const handleUnlinkIosFolder = useCallback(async () => {
+    await unlinkNativeWorkspaceFolder();
+    setLinkedIosFolder({ linked: false });
+    hapticLight();
+    showToast(pick('Đã gỡ liên kết thư mục app Tệp', 'Unlinked Files folder'), 'info');
+  }, [pick, showToast]);
+
   const handlePreloadOfflineCpp = useCallback(async () => {
     if (offlineCppState === 'loading') return;
     hapticLight();
@@ -2478,13 +2674,17 @@ export default function App() {
   const handleExportBackup = async () => {
     flushLiveContent();
     const json = await exportIdbWorkspaceJson();
+    const fileName = `code-ide-backup-${new Date().toISOString().slice(0, 10)}.json`;
     const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `code-ide-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const sharedNatively = await shareBlobNative(fileName, blob);
+    if (!sharedNatively) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
     showToast(
       pick(
         'Đã xuất bản sao lưu Workspace, Snippets & Snapshots (.json)',
@@ -2889,7 +3089,7 @@ export default function App() {
       }
       const allPassed = passed === activeTestCases.length && activeTestCases.length > 0;
       if (allPassed) {
-        hapticSuccess();
+        hapticCelebration();
         setCelebrateKey((k) => k + 1);
       } else {
         hapticWarning();
@@ -3666,6 +3866,386 @@ export default function App() {
     breakpoint
   ]);
 
+  // ==================== GROUP 1 SWIFT: NATIVE KEYBOARD BAR & MAGIC KEYBOARD UIKEYCOMMAND ====================
+  const nativeActionRef = useRef<{
+    onKeyInsert: (action: string, text: string) => void;
+    onKeyCommand: (id: string) => void;
+  }>({
+    onKeyInsert: () => {},
+    onKeyCommand: () => {}
+  });
+
+  nativeActionRef.current = {
+    onKeyInsert: (action, text) => {
+      if (action === 'undo') {
+        handleEditorUndo();
+      } else if (text) {
+        handleInsertToken(text);
+      }
+    },
+    onKeyCommand: (id) => {
+      switch (id) {
+        case 'run':
+          void handleRun();
+          break;
+        case 'save':
+          flushLiveContent();
+          showToast(pick('Đã lưu tệp', 'File saved'), 'success');
+          break;
+        case 'quick-open':
+          setCommandPaletteOpen((v) => !v);
+          break;
+        case 'toggle-sidebar':
+          setSidebarView((prev) => (prev ? null : 'explorer'));
+          break;
+        case 'toggle-console':
+          setBottomOpen((v) => !v);
+          break;
+        case 'toggle-split':
+          handleToggleSplit();
+          break;
+        case 'search':
+          setShowHomeScreen(false);
+          setSidebarView('search');
+          break;
+        case 'toggle-ai':
+          setShowHomeScreen(false);
+          if (breakpoint === 'mobile') {
+            setMobileAiOpen((v) => !v);
+          } else {
+            handleToggleRightTool('ai');
+          }
+          break;
+        case 'toggle-github':
+          handleOpenGitHubPanel();
+          break;
+        default:
+          break;
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!isNativeIpadBridgeAvailable()) return;
+    const isEditorVisible =
+      !showHomeScreen && (breakpoint === 'mobile' ? mobileTab === 'editor' : true);
+    void configureNativeKeyboardBar({
+      enabled: isEditorVisible && !editorSettings.hardwareKeyboardMode,
+      isDark: currentThemeObj.mode === 'dark',
+      accentHex: activeAccentOverride?.primary || currentThemeObj.accentSwatch
+    });
+  }, [
+    showHomeScreen,
+    breakpoint,
+    mobileTab,
+    editorSettings.hardwareKeyboardMode,
+    currentThemeObj.mode,
+    currentThemeObj.accentSwatch,
+    activeAccentOverride?.primary
+  ]);
+
+  useEffect(() => {
+    if (!isNativeIpadBridgeAvailable()) return;
+    void registerNativeKeyCommands([
+      { id: 'run', input: 'r', modifiers: ['command'], title: pick('Chạy / Xem trước mã nguồn', 'Run / Preview Code') },
+      { id: 'save', input: 's', modifiers: ['command'], title: pick('Lưu tệp hiện tại', 'Save Current File') },
+      { id: 'quick-open', input: 'p', modifiers: ['command'], title: pick('Mở nhanh & Bảng lệnh', 'Quick Open & Command Palette') },
+      { id: 'toggle-sidebar', input: 'b', modifiers: ['command'], title: pick('Ẩn / Hiện thanh tệp', 'Toggle Sidebar') },
+      { id: 'toggle-console', input: 'j', modifiers: ['command'], title: pick('Ẩn / Hiện Console', 'Toggle Console') },
+      { id: 'toggle-split', input: '\\', modifiers: ['command'], title: pick('Chia đôi màn hình code', 'Toggle Split Editor') },
+      { id: 'search', input: 'f', modifiers: ['command', 'shift'], title: pick('Tìm toàn dự án', 'Search Across Workspace') },
+      { id: 'toggle-ai', input: 'i', modifiers: ['command', 'shift'], title: pick('Mở Trợ lý AI Gemini', 'Toggle Gemini AI Assistant') },
+      { id: 'toggle-github', input: 'g', modifiers: ['command', 'shift'], title: pick('Mở GitHub Source Control', 'Toggle GitHub Panel') }
+    ]);
+
+    return subscribeNativeKeyboardEvents({
+      onKeyInsert: (action, text) => nativeActionRef.current.onKeyInsert(action, text),
+      onKeyCommand: (id) => nativeActionRef.current.onKeyCommand(id)
+    });
+  }, [pick]);
+
+  // Keep iPad awake while running code, judging tests, or downloading offline Clang WASM
+  useEffect(() => {
+    if (!isNativeIpadBridgeAvailable()) return;
+    const busy = isRunning || isRunningTests || offlineCppState === 'loading';
+    setNativeKeepAwake(busy);
+    return () => {
+      if (busy) setNativeKeepAwake(false);
+    };
+  }, [isRunning, isRunningTests, offlineCppState]);
+
+  // Open-In from Zalo / AirDrop / Files App + Home Screen Quick Actions
+  const nativeLaunchRef = useRef<{
+    onIncomingFile: (file: NativeIncomingFile) => Promise<void>;
+    onQuickAction: (action: string) => void;
+  }>({
+    onIncomingFile: async () => {},
+    onQuickAction: () => {}
+  });
+
+  nativeLaunchRef.current = {
+    onIncomingFile: async (incoming) => {
+      const cleanName = incoming.fileName.replace(/^[\\/]+/, '').trim();
+      if (!cleanName) return;
+
+      flushLiveContent();
+      let targetPath = cleanName;
+      const existing = files.find((f) => f.path === targetPath);
+      if (existing && existing.content !== incoming.content) {
+        const dotIdx = cleanName.lastIndexOf('.');
+        const stem = dotIdx > 0 ? cleanName.slice(0, dotIdx) : cleanName;
+        const ext = dotIdx > 0 ? cleanName.slice(dotIdx) : '';
+        let suffix = 2;
+        while (files.some((f) => f.path === `${stem} (${suffix})${ext}`)) {
+          suffix += 1;
+        }
+        targetPath = `${stem} (${suffix})${ext}`;
+      }
+
+      if (mode === 'local') {
+        await fetch('/api/files', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: targetPath, content: incoming.content })
+        });
+      } else {
+        await saveIdbFile(targetPath, incoming.content);
+      }
+
+      const updated = await loadWorkspaceForMode(mode);
+      const opened = updated.find((f) => f.path === targetPath);
+      setShowSplash(false);
+      setSplashPhase('done');
+      setShowHomeScreen(false);
+      setMobileTab('editor');
+      if (opened) {
+        openFileInActivePane(opened);
+      }
+      hapticSuccess();
+      showToast(
+        pick(`Đã mở tệp "${targetPath}" từ ứng dụng ngoài`, `Opened "${targetPath}" from external app`),
+        'success'
+      );
+    },
+    onQuickAction: (action) => {
+      setShowSplash(false);
+      setSplashPhase('done');
+      setShowHomeScreen(false);
+      hapticSelection();
+
+      switch (action) {
+        case 'com.localcode.ide.quick.resume':
+          setMobileTab('editor');
+          break;
+        case 'com.localcode.ide.quick.newfile':
+          setMobileTab('editor');
+          void handleQuickNewFile();
+          break;
+        case 'com.localcode.ide.quick.scan':
+          if (breakpoint === 'mobile') {
+            setMobileTab('editor');
+            setMobileAiOpen(true);
+          } else {
+            setIpadRightTool('notes');
+            setOcrAutoScanTrigger((v) => v + 1);
+          }
+          break;
+        case 'com.localcode.ide.quick.github':
+          if (breakpoint === 'mobile') {
+            setMobileGitHubOpen(true);
+          } else {
+            setIpadRightTool('github');
+          }
+          break;
+        default:
+          break;
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!isNativeIpadBridgeAvailable()) return;
+    let cancelled = false;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const pendingFiles = await consumePendingIncomingFiles();
+        if (!cancelled) {
+          for (const item of pendingFiles) {
+            await nativeLaunchRef.current.onIncomingFile(item);
+          }
+        }
+        const pendingAction = await consumePendingQuickAction();
+        if (!cancelled && pendingAction) {
+          nativeLaunchRef.current.onQuickAction(pendingAction);
+        }
+      })();
+    }, 350);
+
+    const unsubscribe = subscribeNativeAppLaunchEvents({
+      onIncomingFile: (file) => {
+        void nativeLaunchRef.current.onIncomingFile(file);
+      },
+      onQuickAction: (action) => {
+        nativeLaunchRef.current.onQuickAction(action);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, []);
+
+  // CoreSpotlight Indexing (debounced sync so iPad Home Screen search finds every code file)
+  const syncSpotlightIndexNow = useCallback(
+    async (notifyUser = false) => {
+      if (!isNativeIpadBridgeAvailable()) return;
+      const items = files
+        .filter((f) => f.language !== 'asset')
+        .map((f) => {
+          const live = liveContentMapRef.current[f.path] ?? f.content;
+          return {
+            path: f.path,
+            name: f.name,
+            language: f.language,
+            snippet: live.slice(0, 320),
+            updatedAt: f.updatedAt || Date.now()
+          };
+        });
+      const res = await indexNativeWorkspaceSpotlight(
+        activeWorkspace.id,
+        activeWorkspace.name,
+        items
+      );
+      setSpotlightIndexedCount(res.indexed);
+      if (notifyUser) {
+        hapticSuccess();
+        showToast(
+          pick(
+            `Đã lập chỉ mục ${res.indexed} tệp lên Spotlight iPad`,
+            `Indexed ${res.indexed} files to iPad Spotlight`
+          ),
+          'success'
+        );
+      }
+    },
+    [files, activeWorkspace.id, activeWorkspace.name, showToast, pick]
+  );
+
+  useEffect(() => {
+    if (!isNativeIpadBridgeAvailable()) return;
+    const t = window.setTimeout(() => {
+      void syncSpotlightIndexNow(false);
+    }, 2200);
+    return () => window.clearTimeout(t);
+  }, [syncSpotlightIndexNow]);
+
+  // Handle Touch ID / Face ID App Lock unlock & re-lock on background
+  const requestBiometricAppUnlock = useCallback(async () => {
+    if (!isNativeIpadBridgeAvailable() || isAuthenticatingBiometricRef.current) return;
+    isAuthenticatingBiometricRef.current = true;
+    setIsAuthenticatingBiometric(true);
+    setBiometricUnlockError(null);
+    try {
+      const res = await authenticateNativeBiometric(
+        pick('Mở khóa Code With You bằng Touch ID / Face ID', 'Unlock Code With You with Touch ID / Face ID')
+      );
+      if (res.authenticated) {
+        lastBiometricUnlockAtRef.current = Date.now();
+        setIsBiometricLocked(false);
+        setBiometricUnlockError(null);
+        hapticSuccess();
+      } else if (!res.cancelled) {
+        setBiometricUnlockError(res.error || pick('Xác thực không thành công', 'Authentication failed'));
+      }
+    } finally {
+      isAuthenticatingBiometricRef.current = false;
+      setIsAuthenticatingBiometric(false);
+    }
+  }, [pick]);
+
+  useEffect(() => {
+    if (!isNativeIpadBridgeAvailable()) return;
+    void getNativeBiometricStatus().then((status) => setBiometricStatus(status));
+    if (isBiometricAppLockEnabled()) {
+      const t = window.setTimeout(() => {
+        void requestBiometricAppUnlock();
+      }, 320);
+      return () => window.clearTimeout(t);
+    }
+  }, [requestBiometricAppUnlock]);
+
+  // Spotlight Open + Biometric Auto-Lock when entering background
+  const spotlightAndLockRef = useRef<{
+    onSpotlightOpen: (item: NativeSpotlightOpenEvent) => Promise<void>;
+    onAppWillBackground: () => void;
+  }>({
+    onSpotlightOpen: async () => {},
+    onAppWillBackground: () => {}
+  });
+
+  spotlightAndLockRef.current = {
+    onSpotlightOpen: async (item) => {
+      if (!item.path) return;
+      let workspaceFiles = files;
+      if (item.workspaceId && item.workspaceId !== activeWorkspace.id) {
+        await handleSwitchWorkspace(item.workspaceId);
+        workspaceFiles = await loadWorkspaceForMode(mode);
+      }
+      const target = workspaceFiles.find((f) => f.path === item.path);
+      setShowSplash(false);
+      setSplashPhase('done');
+      setShowHomeScreen(false);
+      setMobileTab('editor');
+      if (target) {
+        openFileInActivePane(target);
+        hapticSelection();
+        showToast(
+          pick(`Mở từ Spotlight: ${target.name}`, `Opened from Spotlight: ${target.name}`),
+          'info'
+        );
+      }
+    },
+    onAppWillBackground: () => {
+      if (!isBiometricAppLockEnabled()) return;
+      // Do not re-lock while the system Touch ID / Face ID prompt itself temporarily resigns active state
+      if (isAuthenticatingBiometricRef.current) return;
+      if (Date.now() - lastBiometricUnlockAtRef.current < 1500) return;
+      setIsBiometricLocked(true);
+    }
+  };
+
+  useEffect(() => {
+    if (!isNativeIpadBridgeAvailable()) return;
+    let cancelled = false;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const pending = await consumePendingSpotlightItem();
+        if (!cancelled && pending) {
+          await spotlightAndLockRef.current.onSpotlightOpen(pending);
+        }
+      })();
+    }, 420);
+
+    const unsubscribe = subscribeNativeSpotlightAndLifecycle({
+      onSpotlightOpen: (item) => {
+        void spotlightAndLockRef.current.onSpotlightOpen(item);
+      },
+      onAppWillBackground: () => {
+        spotlightAndLockRef.current.onAppWillBackground();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, []);
+
   const activeBreadcrumbSymbol = useMemo(() => {
     if (!activeFile || activeFile.language === 'asset') return null;
     const live = liveContentMapRef.current[activeFile.path] ?? activeFile.content;
@@ -3964,19 +4544,86 @@ export default function App() {
     </Suspense>
   ) : null;
 
-  const renderCommandPalette = (
-    <CommandPalette
-      open={commandPaletteOpen}
-      onClose={() => setCommandPaletteOpen(false)}
-      files={files}
-      onSelectFile={(file) => {
-        flushLiveContent();
-        openFileInActivePane(file);
-        setShowHomeScreen(false);
-        setMobileTab('editor');
+  const renderBiometricLockOverlay = isBiometricLocked ? (
+    <div
+      style={{
+        backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 82%, transparent)',
+        backdropFilter: 'blur(32px) saturate(160%)',
+        WebkitBackdropFilter: 'blur(32px) saturate(160%)'
       }}
-      commands={paletteCommands}
-    />
+      className="fixed inset-0 z-[9999] flex flex-col items-center justify-center p-6 text-center select-none"
+    >
+      <div
+        style={{
+          backgroundColor: 'var(--bg-panel)',
+          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.36)'
+        }}
+        className="w-full max-w-[340px] rounded-[28px] px-6 py-7 flex flex-col items-center gap-4"
+      >
+        <div
+          style={{
+            backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))',
+            color: 'var(--accent-primary)'
+          }}
+          className="w-16 h-16 rounded-2xl flex items-center justify-center"
+        >
+          <Fingerprint size={32} />
+        </div>
+        <div className="space-y-1">
+          <h2 className="text-[17px] font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            Code With You
+          </h2>
+          <p className="text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
+            {pick(
+              `Ứng dụng đang được bảo vệ bằng ${biometricStatus?.label || 'Touch ID / Face ID'}`,
+              `Locked with ${biometricStatus?.label || 'Touch ID / Face ID'}`
+            )}
+          </p>
+        </div>
+
+        {biometricUnlockError && (
+          <div className="w-full px-3 py-2 rounded-xl bg-rose-500/12 text-rose-400 text-[11.5px] font-medium">
+            {biometricUnlockError}
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={isAuthenticatingBiometric}
+          onClick={() => void requestBiometricAppUnlock()}
+          style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
+          className="w-full h-11 rounded-2xl text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.98] transition-all disabled:opacity-60"
+        >
+          <Fingerprint size={17} />
+          <span>
+            {isAuthenticatingBiometric
+              ? pick('Đang xác thực...', 'Authenticating...')
+              : pick(
+                  `Mở khóa bằng ${biometricStatus?.label || 'Touch ID / Face ID'}`,
+                  `Unlock with ${biometricStatus?.label || 'Touch ID / Face ID'}`
+                )}
+          </span>
+        </button>
+      </div>
+    </div>
+  ) : null;
+
+  const renderCommandPalette = (
+    <>
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        files={files}
+        onSelectFile={(file) => {
+          flushLiveContent();
+          openFileInActivePane(file);
+          setShowHomeScreen(false);
+          setMobileTab('editor');
+        }}
+        commands={paletteCommands}
+      />
+      {renderBiometricLockOverlay}
+    </>
   );
 
   /* ===================== HOME / WELCOME SCREEN (IPAD & IPHONE) ===================== */
@@ -4088,6 +4735,13 @@ export default function App() {
               onChangeHapticsEnabled={handleChangeHapticsEnabled}
               onSyncDeviceFiles={handleSyncDeviceFiles}
               isSyncingFiles={isSyncingFiles}
+              linkedIosFolder={linkedIosFolder}
+              onPickIosFolder={handlePickIosFolder}
+              onPushIosFolder={handlePushIosFolder}
+              onPullIosFolder={handlePullIosFolder}
+              onUnlinkIosFolder={handleUnlinkIosFolder}
+              spotlightIndexedCount={spotlightIndexedCount}
+              onReindexSpotlight={() => void syncSpotlightIndexNow(true)}
               onPreloadOfflineCpp={handlePreloadOfflineCpp}
               offlineCppState={offlineCppState}
               offlineCppPercent={offlineCppPercent}
@@ -4355,13 +5009,15 @@ export default function App() {
                   onQuickCreateTemplate={handleCreateTemplateFile}
                   onQuickCreateWebProject={handleCreateWebStarterProject}
                 />
-                <MobileCodingToolbar
-                  language={mobileToolbarLang}
-                  onInsertToken={handleInsertToken}
-                  onUndo={handleEditorUndo}
-                  onRedo={handleEditorRedo}
-                  onMoveCursor={handleMoveCursor}
-                />
+                {!isNativeIpadBridgeAvailable() && (
+                  <MobileCodingToolbar
+                    language={mobileToolbarLang}
+                    onInsertToken={handleInsertToken}
+                    onUndo={handleEditorUndo}
+                    onRedo={handleEditorRedo}
+                    onMoveCursor={handleMoveCursor}
+                  />
+                )}
               </>
             )}
           </div>
@@ -4562,6 +5218,13 @@ export default function App() {
               onChangeHapticsEnabled={handleChangeHapticsEnabled}
               onSyncDeviceFiles={handleSyncDeviceFiles}
               isSyncingFiles={isSyncingFiles}
+              linkedIosFolder={linkedIosFolder}
+              onPickIosFolder={handlePickIosFolder}
+              onPushIosFolder={handlePushIosFolder}
+              onPullIosFolder={handlePullIosFolder}
+              onUnlinkIosFolder={handleUnlinkIosFolder}
+              spotlightIndexedCount={spotlightIndexedCount}
+              onReindexSpotlight={() => void syncSpotlightIndexNow(true)}
               onPreloadOfflineCpp={handlePreloadOfflineCpp}
               offlineCppState={offlineCppState}
               offlineCppPercent={offlineCppPercent}
@@ -5555,7 +6218,8 @@ export default function App() {
 
             {(breakpoint === 'tablet' || isTouchDevice) &&
               isKeyboardOpen &&
-              !editorSettings.hardwareKeyboardMode && (
+              !editorSettings.hardwareKeyboardMode &&
+              !isNativeIpadBridgeAvailable() && (
               <div className="theme-scope">
                 <MobileCodingToolbar
                   language={mobileToolbarLang}
@@ -5727,6 +6391,7 @@ export default function App() {
                         projectKey={projectKey}
                         onSendSampleToTests={handleSendSampleToTests}
                         onClose={() => setIpadRightTool(null)}
+                        autoScanTrigger={ocrAutoScanTrigger}
                       />
                     </Suspense>
                   ) : null
@@ -6084,6 +6749,13 @@ export default function App() {
             onChangeHapticsEnabled={handleChangeHapticsEnabled}
             onSyncDeviceFiles={handleSyncDeviceFiles}
             isSyncingFiles={isSyncingFiles}
+            linkedIosFolder={linkedIosFolder}
+            onPickIosFolder={handlePickIosFolder}
+            onPushIosFolder={handlePushIosFolder}
+            onPullIosFolder={handlePullIosFolder}
+            onUnlinkIosFolder={handleUnlinkIosFolder}
+            spotlightIndexedCount={spotlightIndexedCount}
+            onReindexSpotlight={() => void syncSpotlightIndexNow(true)}
             onPreloadOfflineCpp={handlePreloadOfflineCpp}
             offlineCppState={offlineCppState}
             offlineCppPercent={offlineCppPercent}

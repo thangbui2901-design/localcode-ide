@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FileText,
   Eye,
@@ -7,9 +7,15 @@ import {
   FlaskConical,
   Trash2,
   X,
-  Sparkles
+  Sparkles,
+  ScanText
 } from 'lucide-react';
 import { useI18n } from '../../utils/i18n';
+import {
+  isNativeIpadBridgeAvailable,
+  scanNativeDocumentText
+} from '../../utils/nativeIpadBridge';
+import { hapticSuccess } from '../../utils/iosNative';
 
 interface ProblemNoteData {
   markdown: string;
@@ -22,6 +28,7 @@ interface ProblemNotesPaneProps {
   projectKey: string;
   onSendSampleToTests: (input: string, expectedOutput: string, name?: string) => void;
   onClose: () => void;
+  autoScanTrigger?: number;
 }
 
 function storageKeyFor(projectKey: string): string {
@@ -54,12 +61,16 @@ function extractSamplesFromMarkdown(md: string): Array<{ input: string; expected
 export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
   projectKey,
   onSendSampleToTests,
-  onClose
+  onClose,
+  autoScanTrigger = 0
 }) => {
   const { pick } = useI18n();
   const [data, setData] = useState<ProblemNoteData>(DEFAULT_NOTE);
   const [previewMode, setPreviewMode] = useState(false);
+  const [isScanningOcr, setIsScanningOcr] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastHandledAutoScanRef = useRef<number>(0);
+  const nativeOcrAvailable = isNativeIpadBridgeAvailable();
 
   useEffect(() => {
     try {
@@ -92,6 +103,53 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
   }, [data, projectKey]);
 
   const detectedSamples = useMemo(() => extractSamplesFromMarkdown(data.markdown), [data.markdown]);
+
+  const handleNativeOcrScan = useCallback(async () => {
+    if (isScanningOcr) return;
+    setIsScanningOcr(true);
+    try {
+      const result = await scanNativeDocumentText();
+      if (!result || !result.scanned) return;
+
+      const ocrText = (result.text || '').trim();
+      const previewDataUrl = result.imageBase64
+        ? `data:${result.mimeType || 'image/jpeg'};base64,${result.imageBase64}`
+        : '';
+
+      if (!ocrText && !previewDataUrl) return;
+      hapticSuccess();
+
+      setData((prev) => {
+        const isDefaultPlaceholder = prev.markdown.trim() === DEFAULT_NOTE.markdown.trim();
+        let nextMarkdown = prev.markdown;
+        if (ocrText) {
+          const header = pick('## Đề bài quét từ giấy (VisionKit OCR)', '## Scanned Problem (VisionKit OCR)');
+          nextMarkdown = isDefaultPlaceholder
+            ? `${header}\n\n${ocrText}`
+            : `${prev.markdown.trimEnd()}\n\n${header}\n\n${ocrText}`;
+        }
+        const nextImages = previewDataUrl
+          ? [...prev.images.slice(-3), previewDataUrl]
+          : prev.images;
+        return {
+          ...prev,
+          markdown: nextMarkdown,
+          images: nextImages
+        };
+      });
+      setPreviewMode(false);
+    } finally {
+      setIsScanningOcr(false);
+    }
+  }, [isScanningOcr, pick]);
+
+  useEffect(() => {
+    if (!nativeOcrAvailable || !autoScanTrigger || autoScanTrigger === lastHandledAutoScanRef.current) {
+      return;
+    }
+    lastHandledAutoScanRef.current = autoScanTrigger;
+    void handleNativeOcrScan();
+  }, [autoScanTrigger, nativeOcrAvailable, handleNativeOcrScan]);
 
   const appendImageFile = (file: File) => {
     const reader = new FileReader();
@@ -222,6 +280,23 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {nativeOcrAvailable && (
+            <button
+              type="button"
+              disabled={isScanningOcr}
+              onClick={() => void handleNativeOcrScan()}
+              style={{
+                backgroundColor: 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))',
+                color: 'var(--accent-primary)'
+              }}
+              className="h-7 px-2.5 rounded-full text-[10.5px] font-bold flex items-center gap-1 hover:brightness-110 transition-all disabled:opacity-50"
+              title={pick('Chụp & quét chữ đề bài từ giấy/bảng bằng Apple VisionKit (Offline OCR)', 'Scan problem statement from paper/board via Apple VisionKit OCR')}
+            >
+              <ScanText size={11.5} />
+              <span>{isScanningOcr ? pick('Đang quét...', 'Scanning...') : 'OCR'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setPreviewMode((v) => !v)}

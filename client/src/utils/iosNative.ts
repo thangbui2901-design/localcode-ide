@@ -1,4 +1,8 @@
 import { WorkspaceFile } from '../types/ide';
+import {
+  mirrorSingleFileToNativeFolder,
+  playNativeHapticPattern
+} from './nativeIpadBridge';
 
 const HAPTICS_KEY = 'codeide_haptics_enabled';
 const IOS_FILES_AUTO_MIRROR_KEY = 'codeide_ios_files_auto_mirror';
@@ -127,6 +131,7 @@ function tryWebVibrate(pattern: number | number[]): void {
 
 export function hapticLight(): void {
   if (!isHapticsEnabled()) return;
+  if (playNativeHapticPattern('tap')) return;
   const haptics = getCapacitor()?.Plugins?.Haptics;
   if (haptics?.impact) {
     haptics.impact({ style: 'LIGHT' }).catch(() => {});
@@ -137,6 +142,7 @@ export function hapticLight(): void {
 
 export function hapticSelection(): void {
   if (!isHapticsEnabled()) return;
+  if (playNativeHapticPattern('selection')) return;
   const haptics = getCapacitor()?.Plugins?.Haptics;
   if (haptics?.selectionChanged) {
     haptics.selectionChanged().catch(() => {});
@@ -151,6 +157,7 @@ export function hapticSelection(): void {
 
 export function hapticMedium(): void {
   if (!isHapticsEnabled()) return;
+  if (playNativeHapticPattern('medium')) return;
   const haptics = getCapacitor()?.Plugins?.Haptics;
   if (haptics?.impact) {
     haptics.impact({ style: 'MEDIUM' }).catch(() => {});
@@ -161,6 +168,7 @@ export function hapticMedium(): void {
 
 export function hapticSuccess(): void {
   if (!isHapticsEnabled()) return;
+  if (playNativeHapticPattern('success')) return;
   const haptics = getCapacitor()?.Plugins?.Haptics;
   if (haptics?.notification) {
     haptics.notification({ type: 'SUCCESS' }).catch(() => {});
@@ -169,8 +177,20 @@ export function hapticSuccess(): void {
   tryWebVibrate([10, 40, 14]);
 }
 
+export function hapticCelebration(): void {
+  if (!isHapticsEnabled()) return;
+  if (playNativeHapticPattern('celebration')) return;
+  const haptics = getCapacitor()?.Plugins?.Haptics;
+  if (haptics?.notification) {
+    haptics.notification({ type: 'SUCCESS' }).catch(() => {});
+    return;
+  }
+  tryWebVibrate([12, 30, 14, 30, 20]);
+}
+
 export function hapticWarning(): void {
   if (!isHapticsEnabled()) return;
+  if (playNativeHapticPattern('warning')) return;
   const haptics = getCapacitor()?.Plugins?.Haptics;
   if (haptics?.notification) {
     haptics.notification({ type: 'WARNING' }).catch(() => {});
@@ -181,6 +201,7 @@ export function hapticWarning(): void {
 
 export function hapticError(): void {
   if (!isHapticsEnabled()) return;
+  if (playNativeHapticPattern('error')) return;
   const haptics = getCapacitor()?.Plugins?.Haptics;
   if (haptics?.notification) {
     haptics.notification({ type: 'ERROR' }).catch(() => {});
@@ -246,11 +267,15 @@ function isSyncableFileName(name: string): boolean {
  */
 export async function mirrorFileToIosDocuments(relPath: string, content: string): Promise<void> {
   if (!isIosFilesAutoMirrorEnabled()) return;
-  const fs = getCapacitor()?.Plugins?.Filesystem;
-  if (!fs?.writeFile) return;
 
   const clean = normalizeRelPath(relPath);
   if (!clean) return;
+
+  // Also mirror to user-selected real iPadOS Files / iCloud Drive Security-Scoped folder if linked
+  void mirrorSingleFileToNativeFolder(clean, content);
+
+  const fs = getCapacitor()?.Plugins?.Filesystem;
+  if (!fs?.writeFile) return;
 
   try {
     const dataUrlMatch = /^data:([^;]+);base64,([\s\S]+)$/i.exec(content);

@@ -14,6 +14,10 @@ import {
   Sparkles
 } from 'lucide-react';
 import { useI18n } from '../../utils/i18n';
+import {
+  isNativeIpadBridgeAvailable,
+  openNativePencilKitScratchpad
+} from '../../utils/nativeIpadBridge';
 
 interface StrokePoint {
   x: number;
@@ -52,6 +56,10 @@ function storageKeyFor(projectKey: string): string {
   return `localcode.ipad.scratchpad.v1::${projectKey || 'default'}`;
 }
 
+function pencilKitStorageKeyFor(projectKey: string): string {
+  return `localcode.ipad.pencilkit.v1::${projectKey || 'default'}`;
+}
+
 export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
   projectKey,
   onClose,
@@ -69,12 +77,30 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
   const [pencilOnly, setPencilOnly] = useState<boolean>(false);
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [redoStack, setRedoStack] = useState<Stroke[]>([]);
+  const [pkDrawingBase64, setPkDrawingBase64] = useState<string | null>(null);
+  const [pkPreviewUrl, setPkPreviewUrl] = useState<string | null>(null);
+  const hasNativePencilKit = isNativeIpadBridgeAvailable();
 
   const activeStrokeRef = useRef<Stroke | null>(null);
   const isDrawingRef = useRef(false);
 
-  // Load strokes whenever projectKey changes
+  // Load strokes & PencilKit vector data whenever projectKey changes
   useEffect(() => {
+    try {
+      const pkRaw = localStorage.getItem(pencilKitStorageKeyFor(projectKey));
+      if (pkRaw) {
+        const pkParsed = JSON.parse(pkRaw) as { drawingBase64?: string; imageBase64?: string };
+        setPkDrawingBase64(pkParsed.drawingBase64 || null);
+        setPkPreviewUrl(pkParsed.imageBase64 || null);
+      } else {
+        setPkDrawingBase64(null);
+        setPkPreviewUrl(null);
+      }
+    } catch {
+      setPkDrawingBase64(null);
+      setPkPreviewUrl(null);
+    }
+
     try {
       const raw = localStorage.getItem(storageKeyFor(projectKey));
       if (raw) {
@@ -91,6 +117,39 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
     setStrokes([]);
     setRedoStack([]);
   }, [projectKey]);
+
+  const handleOpenNativePencilKit = async () => {
+    try {
+      const isDark = document.documentElement.classList.contains('dark');
+      const res = await openNativePencilKitScratchpad({
+        title: pick('Bảng nháp Apple Pencil', 'Apple Pencil Scratchpad'),
+        drawingBase64: pkDrawingBase64 || undefined,
+        isDark
+      });
+      if (!res || !res.saved) return;
+      const nextDrawing = res.drawingBase64 || null;
+      const nextImage = res.imageBase64 || null;
+      setPkDrawingBase64(nextDrawing);
+      setPkPreviewUrl(nextImage);
+      try {
+        if (nextDrawing || nextImage) {
+          localStorage.setItem(
+            pencilKitStorageKeyFor(projectKey),
+            JSON.stringify({ drawingBase64: nextDrawing, imageBase64: nextImage })
+          );
+        } else {
+          localStorage.removeItem(pencilKitStorageKeyFor(projectKey));
+        }
+      } catch {
+        // ignore storage quota
+      }
+      if (nextImage) {
+        onExportToast?.(pick('Đã lưu bản vẽ Apple PencilKit', 'Saved Apple PencilKit sketch'));
+      }
+    } catch {
+      onExportToast?.(pick('Không thể mở Apple PencilKit trên thiết bị này', 'PencilKit unavailable on this device'));
+    }
+  };
 
   // Debounced auto-save strokes
   useEffect(() => {
@@ -341,8 +400,13 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
   };
 
   const handleSendToAi = () => {
+    if (!onAskAiWithSketch) return;
+    if (pkPreviewUrl) {
+      onAskAiWithSketch(pkPreviewUrl, pkPreviewUrl);
+      return;
+    }
     const canvas = canvasRef.current;
-    if (!canvas || strokes.length === 0 || !onAskAiWithSketch) return;
+    if (!canvas || strokes.length === 0) return;
 
     const themeEl = canvas.closest('[data-ui-theme]') || document.documentElement;
     const bg = getComputedStyle(themeEl).getPropertyValue('--bg-panel').trim() || '#0D0E13';
@@ -411,13 +475,28 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {hasNativePencilKit && (
+            <button
+              type="button"
+              onClick={() => void handleOpenNativePencilKit()}
+              style={{
+                backgroundColor: 'var(--accent-primary)',
+                color: '#FFFFFF'
+              }}
+              className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all shrink-0"
+              title={pick('Mở Apple PencilKit gốc của iPadOS (độ trễ 0ms)', 'Open native iPadOS Apple PencilKit (0ms latency)')}
+            >
+              <PenTool size={11.5} />
+              <span>PencilKit</span>
+            </button>
+          )}
           {onAskAiWithSketch && (
             <button
               type="button"
               onClick={handleSendToAi}
-              disabled={strokes.length === 0}
+              disabled={strokes.length === 0 && !pkPreviewUrl}
               style={{
-                backgroundColor: strokes.length > 0 ? 'var(--bg-active)' : 'var(--bg-panel-alt)',
+                backgroundColor: strokes.length > 0 || pkPreviewUrl ? 'var(--bg-active)' : 'var(--bg-panel-alt)',
                 color: strokes.length > 0 ? 'var(--accent-primary)' : 'var(--text-secondary)'
               }}
               className="h-7 px-2.5 rounded-full text-[10.5px] font-bold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all disabled:opacity-40"
@@ -611,7 +690,46 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
           className="block w-full h-full touch-none"
         />
 
-        {strokes.length === 0 && (
+        {pkPreviewUrl ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center p-4 gap-3 bg-[var(--bg-panel)]">
+            <img
+              src={pkPreviewUrl}
+              alt="Apple PencilKit Sketch"
+              onClick={() => void handleOpenNativePencilKit()}
+              className="max-w-full max-h-[78%] object-contain rounded-xl cursor-pointer shadow-sm"
+            />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleOpenNativePencilKit()}
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))',
+                  color: 'var(--accent-primary)'
+                }}
+                className="h-7 px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all"
+              >
+                <PenTool size={11.5} />
+                <span>{pick('Vẽ tiếp bằng PencilKit', 'Continue in PencilKit')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPkDrawingBase64(null);
+                  setPkPreviewUrl(null);
+                  try {
+                    localStorage.removeItem(pencilKitStorageKeyFor(projectKey));
+                  } catch {
+                    // ignore
+                  }
+                }}
+                style={{ color: 'var(--text-secondary)' }}
+                className="h-7 px-2.5 rounded-full text-[11px] hover:bg-rose-500/15 hover:text-rose-400 transition-colors"
+              >
+                {pick('Xóa', 'Clear')}
+              </button>
+            </div>
+          </div>
+        ) : strokes.length === 0 && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6 opacity-50">
             <PenTool size={22} className="mb-2" style={{ color: 'var(--accent-primary)' }} />
             <p className="text-xs font-semibold">

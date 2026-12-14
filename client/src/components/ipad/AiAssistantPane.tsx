@@ -26,8 +26,16 @@ import {
   ArrowDownToLine,
   Wand2,
   ImagePlus,
-  Code2
+  Code2,
+  ScanText
 } from 'lucide-react';
+import {
+  authenticateNativeBiometric,
+  isBiometricSecretsLockEnabled,
+  isNativeIpadBridgeAvailable,
+  scanNativeDocumentText
+} from '../../utils/nativeIpadBridge';
+import { hapticSuccess } from '../../utils/iosNative';
 import {
   AiAssistantMode,
   AiSettings,
@@ -753,7 +761,9 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   const [sessionKey, setSessionKey] = useState(projectKey);
   const [input, setInput] = useState('');
   const [pendingImages, setPendingImages] = useState<PendingImageItem[]>([]);
+  const [isScanningOcr, setIsScanningOcr] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
+  const nativeOcrAvailable = isNativeIpadBridgeAvailable();
   const [waitSeconds, setWaitSeconds] = useState(0);
 
   useEffect(() => {
@@ -1566,7 +1576,15 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               />
               <button
                 type="button"
-                onClick={() => setShowKeyText((v) => !v)}
+                onClick={async () => {
+                  if (!showKeyText && isNativeIpadBridgeAvailable() && isBiometricSecretsLockEnabled()) {
+                    const auth = await authenticateNativeBiometric(
+                      pick('Xác thực để xem Gemini API Key', 'Authenticate to reveal Gemini API Key')
+                    );
+                    if (!auth.authenticated) return;
+                  }
+                  setShowKeyText((v) => !v);
+                }}
                 style={{ color: 'var(--text-secondary)' }}
                 className="p-0.5 hover:text-[var(--text-primary)]"
               >
@@ -2167,6 +2185,63 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                   </span>
                 )}
               </button>
+
+              {nativeOcrAvailable && (
+                <button
+                  type="button"
+                  disabled={isScanningOcr}
+                  onClick={async () => {
+                    if (isScanningOcr) return;
+                    setIsScanningOcr(true);
+                    try {
+                      const res = await scanNativeDocumentText();
+                      if (!res || !res.scanned) return;
+                      const scannedText = (res.text || '').trim();
+                      if (res.imageBase64) {
+                        const mime = res.mimeType || 'image/jpeg';
+                        const previewUrl = `data:${mime};base64,${res.imageBase64}`;
+                        setPendingImages((prev) => [
+                          ...prev.slice(-2),
+                          {
+                            id: `ocr_${Date.now()}`,
+                            mimeType: mime,
+                            data: res.imageBase64!,
+                            previewUrl,
+                            thumbUrl: previewUrl,
+                            resolution: 'high'
+                          }
+                        ]);
+                      }
+                      if (scannedText) {
+                        setInput((prev) => {
+                          const base = prev.trim();
+                          if (!base) {
+                            return pick(
+                              `Hãy giải thích và gợi ý thuật toán cho đề bài sau:\n\n${scannedText}`,
+                              `Explain and suggest an algorithm for this scanned problem:\n\n${scannedText}`
+                            );
+                          }
+                          return `${base}\n\n${scannedText}`;
+                        });
+                      }
+                      hapticSuccess();
+                      textareaRef.current?.focus();
+                    } finally {
+                      setIsScanningOcr(false);
+                    }
+                  }}
+                  style={{
+                    backgroundColor: isScanningOcr
+                      ? 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel))'
+                      : 'transparent',
+                    color: isScanningOcr ? 'var(--accent-primary)' : 'var(--text-secondary)'
+                  }}
+                  className="h-7 w-7 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] active:scale-95 transition-all disabled:opacity-50"
+                  title={pick('Quét chữ đề bài từ giấy/bảng (Apple VisionKit OCR)', 'Scan problem text from paper/board (Apple VisionKit OCR)')}
+                >
+                  <ScanText size={14} />
+                </button>
+              )}
 
               <div className="ios-segment-track p-0.5 rounded-full inline-flex items-center gap-0.5">
                 <button

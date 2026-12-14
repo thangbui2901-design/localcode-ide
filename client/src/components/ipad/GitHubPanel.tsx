@@ -63,6 +63,11 @@ import {
   saveRemoteBaseline,
   verifyGitHubToken
 } from '../../services/githubSync';
+import {
+  authenticateNativeBiometric,
+  isBiometricSecretsLockEnabled,
+  isNativeIpadBridgeAvailable
+} from '../../utils/nativeIpadBridge';
 import { useI18n } from '../../utils/i18n';
 import { hapticError, hapticLight, hapticSelection, hapticSuccess } from '../../utils/iosNative';
 import { CustomSelect } from '../CustomSelect';
@@ -1007,7 +1012,15 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
               />
               <button
                 type="button"
-                onClick={() => setShowTokenText((v) => !v)}
+                onClick={async () => {
+                  if (!showTokenText && isNativeIpadBridgeAvailable() && isBiometricSecretsLockEnabled()) {
+                    const auth = await authenticateNativeBiometric(
+                      'Xác thực để xem GitHub Token'
+                    );
+                    if (!auth.authenticated) return;
+                  }
+                  setShowTokenText((v) => !v);
+                }}
                 style={{ color: 'var(--text-secondary)' }}
                 className="p-1 hover:text-[var(--text-primary)]"
               >

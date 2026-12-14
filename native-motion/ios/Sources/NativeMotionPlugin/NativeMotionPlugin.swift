@@ -17,13 +17,63 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "playWelcomeMagicMove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "playConfettiBurst", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "syncBackdropColor", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "clearOverlay", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "clearOverlay", returnType: CAPPluginReturnPromise),
+        // Group 1 Native iPadOS Core: Keychain Vault, Real Files/iCloud Bookmark Sync, PencilKit, Native Keyboard & UIKeyCommand
+        CAPPluginMethod(name: "keychainSet", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "keychainGet", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "keychainDelete", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pickWorkspaceFolder", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getLinkedFolderInfo", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "unlinkWorkspaceFolder", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "syncLinkedFolder", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "writeSingleFileToLinkedFolder", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openPencilKitScratchpad", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "configureNativeKeyboardBar", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "registerKeyCommands", returnType: CAPPluginReturnPromise),
+        // Group 2 Native iPadOS Pro: Ambient Typing Audio, Native Share Sheet, Keep-Awake, Local Live HTTP Server
+        CAPPluginMethod(name: "playNativeKeyClick", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareFileNative", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setKeepAwake", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startLocalWebServer", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "updateLocalWebServerFiles", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopLocalWebServer", returnType: CAPPluginReturnPromise),
+        // Group 3 Native iPadOS Power-Ups: VisionKit OCR, CoreHaptics, Open-In Files & Home Screen Quick Actions
+        CAPPluginMethod(name: "scanDocumentText", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "playHapticPattern", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "consumePendingIncomingFiles", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "consumePendingQuickAction", returnType: CAPPluginReturnPromise),
+        // Group 4 Native iPadOS System: CoreSpotlight File Search & Touch ID / Face ID LocalAuthentication
+        CAPPluginMethod(name: "indexWorkspaceSpotlight", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearSpotlightIndex", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "consumePendingSpotlightItem", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getBiometricStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "authenticateBiometric", returnType: CAPPluginReturnPromise)
     ]
 
     private var activeSnapshotView: UIView?
     private var activeDecorationViews: [UIView] = []
     private var activeDecorationLayers: [CALayer] = []
     private var transitionCounter: Int = 0
+
+    // Backing state for Group 1 & Group 2 extensions (Swift extensions cannot hold stored properties)
+    internal var activeFolderPickerCoordinator: AnyObject?
+    internal var nativeKeyboardBarEnabled: Bool = false
+    internal var nativeKeyboardBarDark: Bool = true
+    internal var nativeKeyboardBarAccentHex: String = "#3B82F6"
+    internal var nativeKeyboardBarView: UIVisualEffectView?
+    internal var nativeKeyboardBarHeight: CGFloat = 46
+    internal var keyboardObservers: [NSObjectProtocol] = []
+    internal var registeredKeyCommands: [UIKeyCommand] = []
+    internal var keyCommandObserver: NSObjectProtocol?
+    internal var ambientAudioEngine: AnyObject?
+    internal var localWebServer: AnyObject?
+    internal var coreHapticsPlayer: AnyObject?
+    internal var activeDocumentScannerCoordinator: AnyObject?
+    internal var incomingAndShortcutObservers: [NSObjectProtocol] = []
+    internal var pendingIncomingFiles: [[String: Any]] = []
+    internal var pendingQuickAction: String?
+    internal var spotlightObservers: [NSObjectProtocol] = []
+    internal var pendingSpotlightIdentifier: String?
 
     // MARK: - Helpers
 
@@ -589,6 +639,7 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
             queue: .main
         ) { [weak self] _ in
             guard let self = self else { return }
+            UIApplication.shared.isIdleTimerDisabled = false
             self.cleanupOverlaysOnMain()
             self.notifyListeners("appWillBackground", data: ["timestamp": Date().timeIntervalSince1970])
         }
@@ -622,6 +673,9 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         lifecycleObservers = [bgObserver, memObserver, activeObserver]
+        setupNativeKeyboardObservers()
+        setupIncomingAndQuickActionObservers()
+        setupSpotlightObservers()
     }
 
     deinit {
@@ -630,5 +684,10 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
             nc.removeObserver(obs)
         }
         lifecycleObservers.removeAll()
+        teardownNativeKeyboardAndCommands()
+        teardownAmbientAudioAndServer()
+        teardownVisionAndHaptics()
+        teardownIncomingAndQuickActionObservers()
+        teardownSpotlightObservers()
     }
 }

@@ -3,6 +3,8 @@
  * Hỗ trợ tên file UTF-8 (tiếng Việt) chuẩn PKZIP.
  */
 
+import { shareBlobNative } from './nativeIpadBridge';
+
 export interface ZipEntryInput {
   path: string;
   content: string;
@@ -137,10 +139,13 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
 export function downloadZipArchive(zipName: string, entries: ZipEntryInput[]): void {
   const safeName = zipName.toLowerCase().endsWith('.zip') ? zipName : `${zipName}.zip`;
   const blob = buildZipBlob(entries);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = safeName;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  void shareBlobNative(safeName, blob).then((sharedNatively) => {
+    if (sharedNatively) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = safeName;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  });
 }

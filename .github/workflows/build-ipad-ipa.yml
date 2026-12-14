@@ -68,16 +68,124 @@ jobs:
         run: |
           PLIST="ios/App/App/Info.plist"
           plutil -replace CFBundleDisplayName -string "Code With You" "$PLIST"
-          plutil -replace CFBundleShortVersionString -string "2.10" "$PLIST"
-          plutil -replace CFBundleVersion -string "210" "$PLIST"
+          plutil -replace CFBundleShortVersionString -string "3.0" "$PLIST"
+          plutil -replace CFBundleVersion -string "300" "$PLIST"
           plutil -replace UIFileSharingEnabled -bool true "$PLIST"
           plutil -replace LSSupportsOpeningDocumentsInPlace -bool true "$PLIST"
           plutil -replace UIRequiresFullScreen -bool false "$PLIST"
           plutil -replace UIStatusBarStyle -string "UIStatusBarStyleLightContent" "$PLIST"
           plutil -replace UIViewControllerBasedStatusBarAppearance -bool true "$PLIST"
-          # Đồng bộ màu nền LaunchScreen iOS sang Midnight Navy (#080C18) để không bị chớp trắng khi mở app
+          plutil -replace NSCameraUsageDescription -string "Code With You cần quyền Camera để quét đề bài từ giấy/bảng bằng Apple VisionKit (Live Text OCR offline)." "$PLIST"
+          plutil -replace NSFaceIDUsageDescription -string "Code With You sử dụng Face ID / Touch ID để bảo vệ API Key, GitHub Token và mở khóa ứng dụng." "$PLIST"
+          # Khai báo Open-In (CFBundleDocumentTypes) + Home Screen Quick Actions + Patch AppDelegate cho Quick Actions
           python3 - << 'PYEOF'
-          import os, glob, struct, zlib
+          import os, glob, struct, zlib, plistlib
+
+          plist_path = "ios/App/App/Info.plist"
+          with open(plist_path, "rb") as f:
+            plist_data = plistlib.load(f)
+
+          plist_data["CFBundleDocumentTypes"] = [
+            {
+              "CFBundleTypeName": "Source Code & Text Files",
+              "CFBundleTypeRole": "Editor",
+              "LSHandlerRank": "Alternate",
+              "LSItemContentTypes": [
+                "public.source-code",
+                "public.plain-text",
+                "public.c-source",
+                "public.c-plus-plus-source",
+                "public.c-header",
+                "public.c-plus-plus-header",
+                "public.python-script",
+                "public.html",
+                "public.json",
+                "public.xml",
+                "com.netscape.javascript-source",
+                "net.daringfireball.markdown"
+              ]
+            }
+          ]
+
+          plist_data["UIApplicationShortcutItems"] = [
+            {
+              "UIApplicationShortcutItemType": "com.localcode.ide.quick.resume",
+              "UIApplicationShortcutItemTitle": "Bài đang làm",
+              "UIApplicationShortcutItemSubtitle": "Mở ngay tệp gần nhất",
+              "UIApplicationShortcutItemIconSymbolName": "play.circle.fill"
+            },
+            {
+              "UIApplicationShortcutItemType": "com.localcode.ide.quick.newfile",
+              "UIApplicationShortcutItemTitle": "Tạo tệp mới",
+              "UIApplicationShortcutItemSubtitle": "C++, Python, HTML, JS...",
+              "UIApplicationShortcutItemIconSymbolName": "doc.badge.plus"
+            },
+            {
+              "UIApplicationShortcutItemType": "com.localcode.ide.quick.scan",
+              "UIApplicationShortcutItemTitle": "Quét đề bài (OCR)",
+              "UIApplicationShortcutItemSubtitle": "Chụp giấy/bảng bằng VisionKit",
+              "UIApplicationShortcutItemIconSymbolName": "doc.text.viewfinder"
+            },
+            {
+              "UIApplicationShortcutItemType": "com.localcode.ide.quick.github",
+              "UIApplicationShortcutItemTitle": "GitHub Sync",
+              "UIApplicationShortcutItemSubtitle": "Pull / Commit & Push",
+              "UIApplicationShortcutItemIconSymbolName": "arrow.triangle.branch"
+            }
+          ]
+
+          with open(plist_path, "wb") as f:
+            plistlib.dump(plist_data, f)
+
+          # Patch AppDelegate.swift để chuyển tiếp Home Screen Quick Actions + CoreSpotlight Search sang NativeMotionPlugin
+          app_delegate_path = "ios/App/App/AppDelegate.swift"
+          if os.path.isfile(app_delegate_path):
+            with open(app_delegate_path, "r", encoding="utf-8") as f:
+              src = f.read()
+            changed = False
+            if "import CoreSpotlight" not in src and "import Capacitor" in src:
+              src = src.replace("import Capacitor", "import Capacitor\nimport CoreSpotlight", 1)
+              changed = True
+            if "CodeWithYouSpotlightOpen" not in src:
+              proxy_continue = "return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)"
+              spotlight_hook = (
+                "if userActivity.activityType == CSSearchableItemActionType,\n"
+                "           let identifier = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String {\n"
+                "            UserDefaults.standard.set(identifier, forKey: \"com.localcode.ide.pendingSpotlightIdentifier\")\n"
+                "            NotificationCenter.default.post(name: Notification.Name(\"CodeWithYouSpotlightOpen\"), object: nil, userInfo: [\"identifier\": identifier])\n"
+                "            return true\n"
+                "        }\n"
+                "        " + proxy_continue
+              )
+              if proxy_continue in src:
+                src = src.replace(proxy_continue, spotlight_hook, 1)
+                changed = True
+            if "CodeWithYouQuickAction" not in src:
+              cold_hook = (
+                "        if let shortcutItem = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem {\n"
+                "            UserDefaults.standard.set(shortcutItem.type, forKey: \"com.localcode.ide.pendingQuickAction\")\n"
+                "            NotificationCenter.default.post(name: Notification.Name(\"CodeWithYouQuickAction\"), object: nil, userInfo: [\"type\": shortcutItem.type])\n"
+                "        }\n"
+              )
+              target_return = "        return true\n    }"
+              if target_return in src:
+                src = src.replace(target_return, cold_hook + target_return, 1)
+              warm_method = (
+                "\n    func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {\n"
+                "        UserDefaults.standard.set(shortcutItem.type, forKey: \"com.localcode.ide.pendingQuickAction\")\n"
+                "        NotificationCenter.default.post(name: Notification.Name(\"CodeWithYouQuickAction\"), object: nil, userInfo: [\"type\": shortcutItem.type])\n"
+                "        completionHandler(true)\n"
+                "    }\n"
+              )
+              last_brace = src.rfind("}")
+              if last_brace != -1:
+                src = src[:last_brace] + warm_method + src[last_brace:]
+              changed = True
+            if changed:
+              with open(app_delegate_path, "w", encoding="utf-8") as f:
+                f.write(src)
+
+          # Đồng bộ màu nền LaunchScreen iOS sang Midnight Navy (#080C18) để không bị chớp trắng khi mở app
           def make_solid_png(w, h, r, g, b):
             raw = b"".join(b"\x00" + bytes([r, g, b]) * w for _ in range(h))
             def chunk(t, d):

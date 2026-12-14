@@ -1,3 +1,5 @@
+import { playNativeAmbientKeyClick } from '../utils/nativeIpadBridge';
+
 let audioCtx: AudioContext | null = null;
 
 export type KeySoundKind = 'normal' | 'space' | 'enter' | 'backspace';
@@ -47,6 +49,15 @@ export function playSoftKeyClick(
   volumeScale: number = getSavedSoundVolume()
 ) {
   if (volumeScale <= 0) return;
+
+  // On native iPadOS/iOS (.ipa), route to Swift AVAudioEngine (.ambient + .mixWithOthers)
+  // so typing clicks NEVER pause background Spotify / Apple Music / YouTube audio!
+  const nativeProfile =
+    profile === 'waterdrop' ? 'crystal' : profile === 'typewriter' ? 'typewriter' : 'thock';
+  if (playNativeAmbientKeyClick(nativeProfile, kind, volumeScale)) {
+    return;
+  }
+
   const ctx = ensureAudioContext();
   if (!ctx) return;
 

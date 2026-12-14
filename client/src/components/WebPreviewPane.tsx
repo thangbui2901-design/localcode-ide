@@ -15,6 +15,13 @@ import {
 import { WorkspaceFile } from '../types/ide';
 import { CustomSelect } from './CustomSelect';
 import { useI18n } from '../utils/i18n';
+import {
+  isNativeIpadBridgeAvailable,
+  shareBlobNative,
+  startNativeLocalWebServer,
+  stopNativeLocalWebServer,
+  updateNativeLocalWebServerFiles
+} from '../utils/nativeIpadBridge';
 
 export type PreviewViewport = 'desktop' | 'tablet' | 'mobile';
 
@@ -495,6 +502,7 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
   const [debouncedHtml, setDebouncedHtml] = useState<string>('');
   const [cssHotFlashed, setCssHotFlashed] = useState(false);
   const [navigatedPath, setNavigatedPath] = useState<string | null>(null);
+  const [nativeServerInfo, setNativeServerInfo] = useState<{ port: number; url: string } | null>(null);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const assetInputRef = useRef<HTMLInputElement | null>(null);
@@ -592,8 +600,32 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
     return () => {
       if (hotFlashTimerRef.current) window.clearTimeout(hotFlashTimerRef.current);
       activeBlobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+      if (isNativeIpadBridgeAvailable()) {
+        void stopNativeLocalWebServer();
+      }
     };
   }, []);
+
+  // Start & live-sync real Swift NWListener HTTP Server (http://127.0.0.1:<port>) on native iPadOS/iOS
+  useEffect(() => {
+    if (!isNativeIpadBridgeAvailable()) return;
+    let cancelled = false;
+    const payload = files.map((f) => ({ path: f.path, content: f.content }));
+    const entry = targetHtmlFile?.path || 'index.html';
+
+    if (nativeServerInfo?.port) {
+      void updateNativeLocalWebServerFiles(payload);
+    } else {
+      void startNativeLocalWebServer(payload, entry).then((info) => {
+        if (!cancelled && info) {
+          setNativeServerInfo(info);
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [files, targetHtmlFile?.path, nativeServerInfo?.port]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -679,6 +711,12 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
   }, []);
 
   const handleOpenInNewTab = () => {
+    if (nativeServerInfo?.port) {
+      const entry = targetHtmlFile?.path || 'index.html';
+      const liveUrl = `http://127.0.0.1:${nativeServerInfo.port}/${entry}`;
+      window.open(liveUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
     const { html, blobUrls } = buildBundledHtml(targetHtmlFile, files, false);
     const pageBlob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(pageBlob);
@@ -694,13 +732,17 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
     const { html } = buildBundledHtml(targetHtmlFile, files, true);
     const fileName = targetHtmlFile?.name || 'index.html';
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    URL.revokeObjectURL(url);
-    onExportSuccess?.(fileName);
+    void shareBlobNative(fileName, blob).then((sharedNatively) => {
+      if (!sharedNatively) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      onExportSuccess?.(fileName);
+    });
   };
 
   const deviceDimensions =
@@ -752,6 +794,18 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
             <span style={{ color: 'var(--text-primary)' }} className="font-mono font-semibold truncate">
               {targetHtmlFile?.path || 'preview.html'}
             </span>
+          )}
+
+          {nativeServerInfo?.port && !cssHotFlashed && (
+            <button
+              type="button"
+              onClick={handleOpenInNewTab}
+              className="ml-auto px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[10px] font-mono font-semibold hidden sm:inline-flex items-center gap-1 hover:brightness-110 transition-all shrink-0"
+              title={pick('Mở bằng Safari (Live Server thật trên 127.0.0.1)', 'Open in Safari (Real 127.0.0.1 Live Server)')}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span>:{nativeServerInfo.port}</span>
+            </button>
           )}
 
           {cssHotFlashed && (

@@ -28,7 +28,9 @@ import {
   Braces,
   Cloud,
   CloudUpload,
-  CloudDownload
+  CloudDownload,
+  Fingerprint,
+  Search
 } from 'lucide-react';
 import { CompilerSettings, CppCompilerEngine, EditorSettings, ExecutionMode } from '../types/ide';
 import { AiSettings, AiThinkingLevel, GEMINI_MODELS } from '../services/geminiAi';
@@ -58,6 +60,17 @@ import {
   isNativeIosFilesSyncAvailable,
   setIosFilesAutoMirrorEnabled
 } from '../utils/iosNative';
+import {
+  authenticateNativeBiometric,
+  getNativeBiometricStatus,
+  isBiometricAppLockEnabled,
+  isBiometricSecretsLockEnabled,
+  isNativeIpadBridgeAvailable,
+  setBiometricAppLockEnabled,
+  setBiometricSecretsLockEnabled,
+  type NativeBiometricStatus,
+  type NativeLinkedFolderInfo
+} from '../utils/nativeIpadBridge';
 import { UI_THEMES, UiThemeId } from '../utils/themes';
 import { UiLanguage, useI18n } from '../utils/i18n';
 import { CustomSelect } from './CustomSelect';
@@ -89,6 +102,13 @@ interface SettingsModalProps {
   onChangeHapticsEnabled?: (enabled: boolean) => void;
   onSyncDeviceFiles?: () => void;
   isSyncingFiles?: boolean;
+  linkedIosFolder?: NativeLinkedFolderInfo;
+  onPickIosFolder?: () => void;
+  onPushIosFolder?: () => void;
+  onPullIosFolder?: () => void;
+  onUnlinkIosFolder?: () => void;
+  spotlightIndexedCount?: number;
+  onReindexSpotlight?: () => void;
   onPreloadOfflineCpp?: () => void;
   offlineCppState?: 'idle' | 'loading' | 'ready';
   offlineCppPercent?: number;
@@ -261,6 +281,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onChangeHapticsEnabled,
   onSyncDeviceFiles,
   isSyncingFiles = false,
+  linkedIosFolder,
+  onPickIosFolder,
+  onPushIosFolder,
+  onPullIosFolder,
+  onUnlinkIosFolder,
+  spotlightIndexedCount = 0,
+  onReindexSpotlight,
   onPreloadOfflineCpp,
   offlineCppState = 'idle',
   offlineCppPercent = 0,
@@ -280,6 +307,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [soundProfile, setSoundProfile] = useState<KeySoundProfile>(() => getSavedSoundProfile());
   const [soundVolume, setSoundVolume] = useState<number>(() => getSavedSoundVolume());
   const [iosAutoMirror, setIosAutoMirror] = useState<boolean>(() => isIosFilesAutoMirrorEnabled());
+  const [biometricStatus, setBiometricStatus] = useState<NativeBiometricStatus | null>(null);
+  const [biometricAppLock, setBiometricAppLock] = useState<boolean>(() => isBiometricAppLockEnabled());
+  const [biometricSecretsLock, setBiometricSecretsLock] = useState<boolean>(() =>
+    isBiometricSecretsLockEnabled()
+  );
+  const [biometricNotice, setBiometricNotice] = useState<string | null>(null);
   const [cloudMeta, setCloudMeta] = useState<CloudSyncMeta | null>(() => loadCloudSyncMeta());
   const [cloudBusy, setCloudBusy] = useState<'idle' | 'push' | 'pull'>('idle');
   const [cloudNotice, setCloudNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
@@ -308,6 +341,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setDragY(0);
       setIsDragging(false);
       return;
+    }
+    if (isNativeIpadBridgeAvailable()) {
+      void getNativeBiometricStatus().then((status) => setBiometricStatus(status));
+      setBiometricAppLock(isBiometricAppLockEnabled());
+      setBiometricSecretsLock(isBiometricSecretsLockEnabled());
     }
     setClosing(false);
     setDragY(0);
@@ -614,7 +652,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </nav>
 
             <div className="mt-auto pt-4 px-2.5 flex items-center justify-between text-[10.5px] opacity-65">
-              <span style={{ color: 'var(--text-secondary)' }}>v2.10</span>
+              <span style={{ color: 'var(--text-secondary)' }}>v3.0</span>
               <span style={{ color: 'var(--text-secondary)' }}>
                 {pick('Tự động lưu', 'Auto-saved')}
               </span>
@@ -1492,8 +1530,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         >
                           <KeyRound size={13.5} />
                         </span>
-                        <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                          API Key
+                        <span className="text-[13px] font-medium inline-flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                          <span>API Key</span>
+                          {isNativeIpadBridgeAvailable() && aiSettings.apiKey.trim() && (
+                            <span
+                              style={{ backgroundColor: 'rgba(16, 185, 129, 0.14)', color: '#10B981' }}
+                              className="px-1.5 py-0.5 rounded-full text-[9px] font-semibold"
+                            >
+                              Keychain
+                            </span>
+                          )}
                         </span>
                       </div>
 
@@ -1516,7 +1562,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                         <button
                           type="button"
-                          onClick={() => setShowAiApiKey((v) => !v)}
+                          onClick={async () => {
+                            if (!showAiApiKey && isNativeIpadBridgeAvailable() && isBiometricSecretsLockEnabled()) {
+                              const auth = await authenticateNativeBiometric(
+                                pick('Xác thực để xem Gemini API Key', 'Authenticate to reveal Gemini API Key')
+                              );
+                              if (!auth.authenticated) return;
+                            }
+                            setShowAiApiKey((v) => !v);
+                          }}
                           style={{ color: 'var(--text-secondary)' }}
                           className="p-0.5 hover:text-[var(--text-primary)]"
                         >
@@ -1708,8 +1762,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               <GitHubLogo size={16} />
                             </span>
                             <div className="min-w-0">
-                              <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                                GitHub
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                                  GitHub
+                                </span>
+                                {isNativeIpadBridgeAvailable() && githubSettings?.token?.trim() && (
+                                  <span
+                                    style={{ backgroundColor: 'rgba(16, 185, 129, 0.14)', color: '#10B981' }}
+                                    className="px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0"
+                                  >
+                                    Keychain
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
                                 {githubSettings?.token?.trim()
@@ -1911,8 +1975,266 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </SettingsGroup>
 
+                  {/* GROUP 1.5: IPADOS SECURITY (TOUCH ID / FACE ID) & CORESPOTLIGHT */}
+                  {isNativeIpadBridgeAvailable() && (
+                    <SettingsGroup title={pick('Bảo mật & Tìm kiếm iPadOS', 'iPadOS Security & Spotlight')}>
+                      <div className="px-4 py-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            style={{
+                              backgroundColor:
+                                biometricAppLock || biometricSecretsLock
+                                  ? 'rgba(16, 185, 129, 0.14)'
+                                  : 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))',
+                              color:
+                                biometricAppLock || biometricSecretsLock
+                                  ? '#10B981'
+                                  : 'var(--accent-primary)'
+                            }}
+                            className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                          >
+                            <Fingerprint size={15} />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                              {biometricStatus?.label || 'Touch ID / Face ID'}
+                            </div>
+                            <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                              {biometricStatus?.available
+                                ? pick('Sẵn sàng bảo vệ ứng dụng & khóa bí mật', 'Ready to protect app & secrets')
+                                : pick('Cần bật Touch ID / Face ID hoặc Mật mã trong Cài đặt iPad', 'Enable Touch ID / Face ID or Passcode in iPad Settings')}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await authenticateNativeBiometric(
+                              pick('Kiểm tra xác thực Touch ID / Face ID trên Code With You', 'Test Touch ID / Face ID on Code With You')
+                            );
+                            if (res.authenticated) {
+                              hapticLight();
+                              setBiometricNotice(pick('Xác thực sinh trắc học thành công!', 'Biometric verification succeeded!'));
+                            } else if (!res.cancelled) {
+                              setBiometricNotice(res.error || pick('Xác thực thất bại', 'Authentication failed'));
+                            }
+                          }}
+                          style={{
+                            backgroundColor: 'var(--bg-panel-alt)',
+                            color: 'var(--text-primary)'
+                          }}
+                          className="h-7 px-3 rounded-full text-[11px] font-semibold hover:brightness-95 active:scale-95 transition-all shrink-0"
+                        >
+                          {pick('Thử ngay', 'Test')}
+                        </button>
+                      </div>
+
+                      {biometricNotice && (
+                        <div className="px-4 pb-2.5">
+                          <div
+                            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+                            className="px-3 py-1.5 rounded-xl text-[11px] font-medium"
+                          >
+                            {biometricNotice}
+                          </div>
+                        </div>
+                      )}
+
+                      <RowDivider />
+
+                      <IOSSwitchRow
+                        label={pick('Khóa mở ứng dụng', 'Lock App on Launch & Resume')}
+                        description={pick('Yêu cầu Touch ID / Face ID mỗi khi mở lại app', 'Require Touch ID / Face ID when opening the app')}
+                        checked={biometricAppLock}
+                        onChange={async (next) => {
+                          const auth = await authenticateNativeBiometric(
+                            next
+                              ? pick('Xác thực để bật khóa ứng dụng', 'Authenticate to enable App Lock')
+                              : pick('Xác thực để tắt khóa ứng dụng', 'Authenticate to disable App Lock')
+                          );
+                          if (!auth.authenticated) {
+                            if (!auth.cancelled && auth.error) setBiometricNotice(auth.error);
+                            return;
+                          }
+                          setBiometricAppLock(next);
+                          setBiometricAppLockEnabled(next);
+                          setBiometricNotice(null);
+                          hapticLight();
+                        }}
+                      />
+
+                      <RowDivider />
+
+                      <IOSSwitchRow
+                        label={pick('Bảo vệ API Key & Token', 'Protect API Key & Tokens')}
+                        description={pick('Xác thực sinh trắc học trước khi hiển thị khóa bí mật', 'Require biometrics before revealing secret keys')}
+                        checked={biometricSecretsLock}
+                        onChange={async (next) => {
+                          const auth = await authenticateNativeBiometric(
+                            next
+                              ? pick('Xác thực để bật bảo vệ API Key', 'Authenticate to protect API keys')
+                              : pick('Xác thực để tắt bảo vệ API Key', 'Authenticate to disable key lock')
+                          );
+                          if (!auth.authenticated) {
+                            if (!auth.cancelled && auth.error) setBiometricNotice(auth.error);
+                            return;
+                          }
+                          setBiometricSecretsLock(next);
+                          setBiometricSecretsLockEnabled(next);
+                          setBiometricNotice(null);
+                          hapticLight();
+                        }}
+                      />
+
+                      <RowDivider />
+
+                      <div className="px-4 py-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            style={{
+                              backgroundColor: 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))',
+                              color: 'var(--accent-primary)'
+                            }}
+                            className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                          >
+                            <Search size={14.5} />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                              Spotlight Search (CoreSpotlight)
+                            </div>
+                            <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                              {pick(
+                                `Đã lập chỉ mục ${spotlightIndexedCount} tệp — vuốt xuống màn hình chính iPad để tìm nhanh`,
+                                `Indexed ${spotlightIndexedCount} files — swipe down on Home Screen to find code`
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {onReindexSpotlight && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              hapticLight();
+                              onReindexSpotlight();
+                            }}
+                            style={{
+                              backgroundColor: 'var(--bg-panel-alt)',
+                              color: 'var(--text-primary)'
+                            }}
+                            className="h-7 px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:brightness-95 active:scale-95 transition-all shrink-0"
+                          >
+                            <RefreshCw size={11} />
+                            <span>{pick('Lập chỉ mục', 'Reindex')}</span>
+                          </button>
+                        )}
+                      </div>
+                    </SettingsGroup>
+                  )}
+
                   {/* GROUP 2: LOCAL STORAGE & BACKUP (UNIFIED CLEAN ROWS) */}
                   <SettingsGroup title={pick('Lưu trữ & Sao lưu', 'Storage & Backup')}>
+                    {/* Real iPadOS Files / iCloud Drive Security-Scoped Folder (Native Swift) */}
+                    {isNativeIpadBridgeAvailable() && onPickIosFolder && (
+                      <>
+                        <div className="px-4 py-3 space-y-2.5">
+                          <div className="flex items-center justify-between gap-3 flex-wrap">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <span
+                                style={{
+                                  backgroundColor: linkedIosFolder?.linked
+                                    ? 'rgba(16, 185, 129, 0.14)'
+                                    : 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))',
+                                  color: linkedIosFolder?.linked ? '#10B981' : 'var(--accent-primary)'
+                                }}
+                                className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                              >
+                                <FolderSync size={15} />
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                                  {linkedIosFolder?.linked
+                                    ? `iCloud / Tệp · ${linkedIosFolder.folderName || 'Folder'}`
+                                    : pick('Thư mục iCloud / app Tệp', 'iCloud / Files Folder')}
+                                </div>
+                                <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                                  {linkedIosFolder?.linked
+                                    ? pick('Lưu trực tiếp ra ngoài app — xóa/cài lại .ipa không mất bài', 'Direct iPadOS bookmark — survives reinstalls')
+                                    : pick('Chọn 1 thư mục thật trên iPad hoặc iCloud Drive', 'Link a real On My iPad or iCloud Drive folder')}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                              <button
+                                type="button"
+                                disabled={isSyncingFiles}
+                                onClick={onPickIosFolder}
+                                style={{
+                                  backgroundColor: linkedIosFolder?.linked
+                                    ? 'var(--bg-panel-alt)'
+                                    : 'var(--accent-primary)',
+                                  color: linkedIosFolder?.linked ? 'var(--text-primary)' : '#FFFFFF'
+                                }}
+                                className="h-7 px-3 rounded-full text-[11.5px] font-semibold hover:brightness-95 active:scale-95 transition-all disabled:opacity-50"
+                              >
+                                {linkedIosFolder?.linked
+                                  ? pick('Đổi thư mục', 'Change')
+                                  : pick('Chọn thư mục', 'Pick Folder')}
+                              </button>
+
+                              {linkedIosFolder?.linked && onPushIosFolder && (
+                                <button
+                                  type="button"
+                                  disabled={isSyncingFiles}
+                                  onClick={onPushIosFolder}
+                                  style={{
+                                    backgroundColor:
+                                      'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))',
+                                    color: 'var(--accent-primary)'
+                                  }}
+                                  className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:brightness-95 active:scale-95 transition-all disabled:opacity-50"
+                                >
+                                  <Upload size={11} />
+                                  <span>{pick('Đẩy → Tệp', 'Push')}</span>
+                                </button>
+                              )}
+
+                              {linkedIosFolder?.linked && onPullIosFolder && (
+                                <button
+                                  type="button"
+                                  disabled={isSyncingFiles}
+                                  onClick={onPullIosFolder}
+                                  style={{
+                                    backgroundColor: 'var(--bg-panel-alt)',
+                                    color: 'var(--text-primary)'
+                                  }}
+                                  className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:brightness-95 active:scale-95 transition-all disabled:opacity-50"
+                                >
+                                  <Download size={11} />
+                                  <span>{pick('Nạp ← Tệp', 'Pull')}</span>
+                                </button>
+                              )}
+
+                              {linkedIosFolder?.linked && onUnlinkIosFolder && (
+                                <button
+                                  type="button"
+                                  disabled={isSyncingFiles}
+                                  onClick={onUnlinkIosFolder}
+                                  className="h-7 px-2 rounded-full text-[11px] font-medium text-rose-400 hover:bg-rose-500/15 transition-colors"
+                                >
+                                  {pick('Gỡ', 'Unlink')}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <RowDivider />
+                      </>
+                    )}
+
                     {onSyncDeviceFiles && (
                       <>
                         <IOSSwitchRow
@@ -2046,7 +2368,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </span>
                     </div>
                     <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--text-secondary)' }}>
-                      v2.10
+                      v3.0
                     </span>
                   </div>
                 </>
