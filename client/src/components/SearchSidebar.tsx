@@ -46,9 +46,12 @@ export const SearchSidebar: React.FC<SearchSidebarProps> = ({
   return (
     <div className="w-full h-full flex flex-col select-none bg-transparent overflow-hidden">
       {/* Borderless Tonal Pill Search Input matching OutlinePanel */}
-      <div className="px-3 pb-2.5 shrink-0">
+      <div className="px-3 pt-2 pb-3 shrink-0">
         <div
-          style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+          style={{
+            backgroundColor: 'var(--bg-panel-alt)',
+            boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)'
+          }}
           className="h-9 px-3 rounded-full flex items-center gap-2 transition-all focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/30"
         >
           <SearchIcon size={13} className="shrink-0 opacity-65" style={{ color: 'var(--text-secondary)' }} />
@@ -56,12 +59,12 @@ export const SearchSidebar: React.FC<SearchSidebarProps> = ({
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={pick('Tìm từ khóa trong các tệp...', 'Search across workspace files...')}
+            placeholder={pick('Tìm trong dự án...', 'Search workspace...')}
             style={{
               backgroundColor: 'transparent',
               color: 'var(--text-primary)'
             }}
-            className="flex-1 min-w-0 !bg-transparent !border-none !rounded-none text-xs outline-none placeholder:opacity-60"
+            className="flex-1 min-w-0 h-full py-0 !bg-transparent !border-none !rounded-none text-xs leading-normal outline-none placeholder:opacity-60"
           />
           {query && (
             <button

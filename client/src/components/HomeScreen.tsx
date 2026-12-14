@@ -4,8 +4,6 @@ import {
   Plus,
   MoreHorizontal,
   Home,
-  Folder,
-  Play,
   Palette,
   Search,
   Trash2,
@@ -30,6 +28,16 @@ import { DeviceBreakpoint, FileNode, SupportedLanguage, WorkspaceFile } from '..
 import { FileTypeIcon } from './FileTypeIcon';
 import { isNativeMotionAvailable } from '../utils/nativeMotion';
 import { useI18n } from '../utils/i18n';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher';
+import { GitHubLogo } from './GitHubLogo';
+import {
+  SeasonalAmbient,
+  SeasonalCardPreviewWatermark,
+  SeasonalCardTopDecor,
+  SeasonalLogoCharm
+} from './SeasonalAmbient';
+import type { ActiveSeason, WallpaperPresetId } from '../utils/visualPrefs';
+import type { WorkspaceProfile, WorkspaceTemplate } from '../services/indexedDbWorkspace';
 
 export type QuickStartKind =
   | 'python'
@@ -57,7 +65,9 @@ interface HomeScreenProps {
   onOpenCommandPalette: () => void;
   onOpenProjects: () => void;
   onOpenFile: (file: WorkspaceFile) => void;
-  onRunActive: () => void;
+  onRunActive?: () => void;
+  onOpenGitHub?: () => void;
+  githubPendingCount?: number;
   onQuickStart: (kind: QuickStartKind) => void;
   onCreateProject: (projectName: string, template: NewProjectTemplate) => Promise<void> | void;
   onRenameEntry: (oldPath: string, newPath: string) => Promise<void> | void;
@@ -68,6 +78,16 @@ interface HomeScreenProps {
   onImportBackup: (file: File) => void;
   onReplaySplash?: () => void;
   splashPhase?: 'active' | 'exiting' | 'done';
+  activeSeason?: ActiveSeason;
+  performanceMode?: boolean;
+  activeWallpaperPreset?: WallpaperPresetId;
+  onApplyWallpaperPreset?: (preset: WallpaperPresetId) => void;
+  workspaces?: WorkspaceProfile[];
+  activeWorkspace?: WorkspaceProfile;
+  onSwitchWorkspace?: (id: string) => void | Promise<void>;
+  onCreateWorkspace?: (name: string, template: WorkspaceTemplate, color: string) => void | Promise<void>;
+  onRenameWorkspace?: (id: string, nextName: string) => void;
+  onDeleteWorkspace?: (id: string) => void | Promise<void>;
 }
 
 interface GalleryProjectItem {
@@ -399,6 +419,7 @@ interface GalleryCardProps {
   surfaceShadow: string;
   splashPhase: 'active' | 'exiting' | 'done';
   allowStagger: boolean;
+  activeSeason: ActiveSeason;
   onOpen: () => void;
   onOpenActionSheet: () => void;
 }
@@ -410,12 +431,33 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
   surfaceShadow,
   splashPhase,
   allowStagger,
+  activeSeason,
   onOpen,
   onOpenActionSheet
 }) => {
   const { pick } = useI18n();
   const isSplashReveal = splashPhase !== 'done';
   const revealDelay = isSplashReveal ? `${155 + Math.min(index, 7) * 55}ms` : undefined;
+  const seasonalCardShadow =
+    activeSeason === 'christmas'
+      ? `${surfaceShadow}, inset 0 1px 0 rgba(224, 242, 254, 0.24)`
+      : activeSeason === 'tet'
+        ? `${surfaceShadow}, inset 0 1px 0 rgba(251, 191, 36, 0.26)`
+        : surfaceShadow;
+  const windowDots =
+    activeSeason === 'christmas'
+      ? [
+          { color: '#EF4444', glow: '0 0 6px rgba(239, 68, 68, 0.75)' },
+          { color: '#FBBF24', glow: '0 0 6px rgba(251, 191, 36, 0.75)' },
+          { color: '#34D399', glow: '0 0 6px rgba(52, 211, 153, 0.75)' }
+        ]
+      : activeSeason === 'tet'
+        ? [
+            { color: '#F43F5E', glow: '0 0 6px rgba(244, 63, 94, 0.75)' },
+            { color: '#FBBF24', glow: '0 0 6px rgba(251, 191, 36, 0.75)' },
+            { color: '#FDA4AF', glow: '0 0 6px rgba(253, 164, 175, 0.7)' }
+          ]
+        : null;
   return (
     <div
       onPointerMove={handleSpotlightMove}
@@ -423,7 +465,7 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
       onClick={onOpen}
       style={{
         backgroundColor: 'var(--bg-panel)',
-        boxShadow: surfaceShadow,
+        boxShadow: seasonalCardShadow,
         transitionDelay: revealDelay,
         animationDelay: allowStagger ? `${70 + Math.min(index, 10) * 32}ms` : undefined
       }}
@@ -433,34 +475,54 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
           : allowStagger
             ? 'home-stagger transition-all duration-300'
             : 'transition-all duration-300'
-      } group spotlight-card rounded-[22px] overflow-hidden flex flex-col cursor-pointer hover:-translate-y-1 active:scale-[0.985]`}
+      } group spotlight-card relative rounded-[22px] overflow-hidden flex flex-col cursor-pointer hover:-translate-y-1 active:scale-[0.985]`}
     >
+      {/* SEASONAL TOP RIM & CORNER STICKER PACK */}
+      <SeasonalCardTopDecor season={activeSeason} cardIndex={index} />
+
       {/* MINI CODE / DOCUMENT PREVIEW WINDOW (SWIFT PLAYGROUNDS × CRAFT STYLE) */}
       <div
         style={{
-          background: `radial-gradient(150px circle at 92% 10%, color-mix(in srgb, ${item.langTint} 13%, transparent), transparent 72%), color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel-alt))`,
+          background:
+            activeSeason === 'christmas'
+              ? `radial-gradient(155px circle at 92% 10%, color-mix(in srgb, #38BDF8 15%, transparent), transparent 72%), radial-gradient(130px circle at 10% 90%, color-mix(in srgb, #10B981 10%, transparent), transparent 70%), color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel-alt))`
+              : activeSeason === 'tet'
+                ? `radial-gradient(155px circle at 92% 10%, color-mix(in srgb, #F43F5E 15%, transparent), transparent 72%), radial-gradient(130px circle at 10% 90%, color-mix(in srgb, #FBBF24 11%, transparent), transparent 70%), color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel-alt))`
+                : `radial-gradient(150px circle at 92% 10%, color-mix(in srgb, ${item.langTint} 13%, transparent), transparent 72%), color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel-alt))`,
           boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 4.5%, transparent)'
         }}
         className="m-2.5 mb-0 h-[126px] sm:h-[146px] rounded-[15px] overflow-hidden relative flex flex-col select-none"
       >
         {/* Subtle Miniature Window Header */}
         <div className="px-3 pt-2.5 pb-1.5 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-1 opacity-30">
-            <span
-              className="w-[5px] h-[5px] rounded-full"
-              style={{ backgroundColor: 'var(--text-secondary)' }}
-            />
-            <span
-              className="w-[5px] h-[5px] rounded-full"
-              style={{ backgroundColor: 'var(--text-secondary)' }}
-            />
-            <span
-              className="w-[5px] h-[5px] rounded-full"
-              style={{ backgroundColor: 'var(--text-secondary)' }}
-            />
-          </div>
+          {windowDots ? (
+            <div className="flex items-center gap-1.5">
+              {windowDots.map((dot, di) => (
+                <span
+                  key={di}
+                  className="w-[5.5px] h-[5.5px] rounded-full"
+                  style={{ backgroundColor: dot.color, boxShadow: dot.glow }}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 opacity-30">
+              <span
+                className="w-[5px] h-[5px] rounded-full"
+                style={{ backgroundColor: 'var(--text-secondary)' }}
+              />
+              <span
+                className="w-[5px] h-[5px] rounded-full"
+                style={{ backgroundColor: 'var(--text-secondary)' }}
+              />
+              <span
+                className="w-[5px] h-[5px] rounded-full"
+                style={{ backgroundColor: 'var(--text-secondary)' }}
+              />
+            </div>
+          )}
 
-          <div className="flex items-center gap-1.5">
+          <div className={`flex items-center gap-1.5 ${activeSeason !== 'none' ? 'pr-9' : ''}`}>
             {item.isPinned && (
               <Pin size={10} className="text-amber-400 fill-amber-400/80 shrink-0" />
             )}
@@ -529,6 +591,9 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
             </span>
           </div>
         )}
+
+        {/* Subtle Seasonal Watermark in Bottom-Right of Code Preview */}
+        <SeasonalCardPreviewWatermark season={activeSeason} />
 
         {/* Silky Bottom Paper Fade */}
         <div
@@ -836,7 +901,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenCommandPalette,
   onOpenProjects,
   onOpenFile,
-  onRunActive,
+  onRunActive: _onRunActive,
+  onOpenGitHub,
+  githubPendingCount = 0,
   onQuickStart,
   onCreateProject,
   onRenameEntry,
@@ -846,7 +913,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onExportBackup,
   onImportBackup,
   onReplaySplash,
-  splashPhase = 'done'
+  splashPhase = 'done',
+  activeSeason = 'none',
+  performanceMode = false,
+  activeWallpaperPreset = 'none',
+  onApplyWallpaperPreset,
+  workspaces,
+  activeWorkspace,
+  onSwitchWorkspace,
+  onCreateWorkspace,
+  onRenameWorkspace,
+  onDeleteWorkspace
 }) => {
   const { isEn, pick } = useI18n();
   const [filter, setFilter] = useState<ProjectFilter>('all');
@@ -864,6 +941,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const createMenuRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const mainScrollRef = useRef<HTMLElement>(null);
 
   const pinnedSet = useMemo(() => new Set(pinnedPaths), [pinnedPaths]);
 
@@ -1091,6 +1169,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         }}
       />
 
+      {/* SEASONAL HOME-ONLY AMBIENT (NOEL SNOW / TET PETALS — AUTO-OFF IN PERFORMANCE MODE) */}
+      <SeasonalAmbient season={activeSeason} disabled={performanceMode} />
+
       {/* CLEAN APPLE DOCUMENT GALLERY HEADER */}
       <header
         style={{
@@ -1108,12 +1189,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             className="flex items-center gap-2.5 min-w-0 group shrink-0"
             title={pick('Xem lại hoạt họa mở đầu', 'Replay intro animation')}
           >
-            <img
-              data-home-logo="true"
-              src="/app-logo.png"
-              alt="Code With You"
-              className="home-reveal-logo w-7 h-7 rounded-lg object-contain shrink-0 group-active:scale-90 transition-transform"
-            />
+            <span className="relative shrink-0 inline-flex">
+              <img
+                data-home-logo="true"
+                src="/app-logo.png"
+                alt="Code With You"
+                className="home-reveal-logo w-7 h-7 rounded-lg object-contain shrink-0 group-active:scale-90 transition-transform"
+              />
+              <SeasonalLogoCharm season={activeSeason} />
+            </span>
             <span
               className="home-reveal-header-chrome text-[15px] font-bold tracking-[-0.02em] truncate"
               style={{ color: 'var(--text-primary)' }}
@@ -1163,6 +1247,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
       {/* MAIN SPACIOUS PLAYGROUNDS × CRAFT DOCUMENT GALLERY */}
       <main
+        ref={mainScrollRef}
         style={{
           paddingLeft: 'max(20px, env(safe-area-inset-left))',
           paddingRight: 'max(20px, env(safe-area-inset-right))',
@@ -1177,6 +1262,79 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             className="home-reveal-item flex flex-col sm:flex-row sm:items-end justify-between gap-4 relative z-20"
           >
             <div className="min-w-0">
+              {((workspaces &&
+                activeWorkspace &&
+                onSwitchWorkspace &&
+                onCreateWorkspace &&
+                onRenameWorkspace &&
+                onDeleteWorkspace) ||
+                activeSeason !== 'none') && (
+                <div className="mb-2 flex items-center gap-2 flex-wrap">
+                  {workspaces &&
+                    activeWorkspace &&
+                    onSwitchWorkspace &&
+                    onCreateWorkspace &&
+                    onRenameWorkspace &&
+                    onDeleteWorkspace && (
+                      <WorkspaceSwitcher
+                        workspaces={workspaces}
+                        activeWorkspace={activeWorkspace}
+                        onSwitch={onSwitchWorkspace}
+                        onCreate={onCreateWorkspace}
+                        onRename={onRenameWorkspace}
+                        onDelete={onDeleteWorkspace}
+                      />
+                    )}
+                  {activeSeason !== 'none' && (() => {
+                    const targetWp: WallpaperPresetId =
+                      activeSeason === 'christmas' ? 'christmas-eve' : 'tet-lanterns';
+                    const hasSeasonalWp = activeWallpaperPreset === targetWp;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onApplyWallpaperPreset?.(hasSeasonalWp ? 'none' : targetWp)
+                        }
+                        style={{
+                          backgroundColor:
+                            activeSeason === 'christmas'
+                              ? 'color-mix(in srgb, #38BDF8 12%, var(--bg-panel))'
+                              : 'color-mix(in srgb, #F43F5E 12%, var(--bg-panel))',
+                          color: 'var(--text-primary)',
+                          boxShadow:
+                            'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)'
+                        }}
+                        className="h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 hover:brightness-105 active:scale-95 transition-all"
+                        title={
+                          hasSeasonalWp
+                            ? pick('Tắt hình nền lễ hội', 'Turn off festive wallpaper')
+                            : pick('Thử hình nền lễ hội ngay', 'Try matching festive wallpaper')
+                        }
+                      >
+                        <span aria-hidden="true">
+                          {activeSeason === 'christmas' ? '🎄' : '🧧'}
+                        </span>
+                        <span>
+                          {activeSeason === 'christmas'
+                            ? pick('Giáng Sinh an lành', 'Merry Christmas')
+                            : pick('Chúc Mừng Năm Mới', 'Happy Lunar New Year')}
+                        </span>
+                        {onApplyWallpaperPreset && (
+                          <span
+                            className="text-[10px] opacity-65 hidden sm:inline"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            ·{' '}
+                            {hasSeasonalWp
+                              ? pick('Đang bật nền', 'Wallpaper on')
+                              : pick('Bật nền', 'Try bg')}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })()}
+                </div>
+              )}
               <h1
                 className="text-[28px] sm:text-[34px] font-bold tracking-[-0.03em] leading-[1.12] truncate"
                 style={{ color: 'var(--text-primary)' }}
@@ -1552,6 +1710,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     surfaceShadow={surfaceShadow}
                     splashPhase={splashPhase}
                     allowStagger={allowPopAnimation}
+                    activeSeason={activeSeason}
                     onOpen={() => {
                       if (item.entryFile) onOpenFile(item.entryFile);
                       else onOpenProjects();
@@ -1666,8 +1825,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <div className="relative z-10 flex items-center gap-1">
             <button
               type="button"
-              aria-label={pick('Trang chủ', 'Home')}
-              title={pick('Trang chủ', 'Home')}
+              aria-label={pick('Trang chủ (cuộn lên đầu)', 'Home (scroll to top)')}
+              title={pick('Trang chủ (cuộn lên đầu)', 'Home (scroll to top)')}
+              onClick={() => mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
               style={{ color: 'var(--accent-primary)' }}
               className="apple-liquid-dock-active relative z-10 w-11 h-9 rounded-full flex items-center justify-center active:scale-95 transition-all"
             >
@@ -1676,35 +1836,56 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             <button
               type="button"
-              aria-label={pick('Dự án', 'Projects')}
-              title={pick('Dự án', 'Projects')}
+              aria-label={pick('Vào trình soạn thảo (Code)', 'Open Code Editor')}
+              title={pick('Tiếp tục viết code', 'Continue Coding')}
               onClick={onOpenProjects}
               style={{ color: 'var(--text-secondary)' }}
               className="relative z-10 w-11 h-9 rounded-full flex items-center justify-center hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
             >
-              <Folder size={18} strokeWidth={1.85} />
+              <Code2 size={18} strokeWidth={1.9} />
             </button>
 
             <button
               type="button"
-              aria-label={pick('Chạy mã nguồn', 'Run Code')}
-              title={pick('Chạy mã nguồn', 'Run Code')}
-              onClick={onRunActive}
+              aria-label={pick('GitHub — Pull / Push code', 'GitHub — Pull / Push')}
+              title={
+                githubPendingCount > 0
+                  ? pick(
+                      `GitHub (${githubPendingCount} thay đổi chưa Push)`,
+                      `GitHub (${githubPendingCount} pending changes)`
+                    )
+                  : pick('GitHub — Đồng bộ & Pull/Push', 'GitHub — Sync & Pull/Push')
+              }
+              onClick={onOpenGitHub || onOpenSettings}
               style={{ color: 'var(--text-secondary)' }}
               className="relative z-10 w-11 h-9 rounded-full flex items-center justify-center hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
             >
-              <Play size={18} strokeWidth={1.85} />
+              <GitHubLogo size={17.5} />
+              {githubPendingCount > 0 && (
+                <span
+                  style={{
+                    backgroundColor: 'var(--accent-primary)',
+                    color: '#FFFFFF'
+                  }}
+                  className="pointer-events-none absolute top-0.5 right-1 min-w-[14px] h-[14px] px-1 rounded-full text-[8.5px] font-bold leading-none flex items-center justify-center tabular-nums"
+                >
+                  {githubPendingCount > 99 ? '99+' : githubPendingCount}
+                </span>
+              )}
             </button>
 
             <button
               type="button"
-              aria-label={pick('Cài đặt & Thêm', 'Settings & More')}
-              title={pick('Cài đặt & Thêm', 'Settings & More')}
-              onClick={onOpenSettings}
+              aria-label={pick('Tạo dự án mới', 'New Project')}
+              title={pick('Tạo dự án mới', 'New Project')}
+              onClick={() => {
+                setCreateMenuOpen(false);
+                setCreateModalOpen(true);
+              }}
               style={{ color: 'var(--text-secondary)' }}
               className="relative z-10 w-11 h-9 rounded-full flex items-center justify-center hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
             >
-              <MoreHorizontal size={18} strokeWidth={1.9} />
+              <Plus size={19} strokeWidth={2.1} />
             </button>
           </div>
         </div>

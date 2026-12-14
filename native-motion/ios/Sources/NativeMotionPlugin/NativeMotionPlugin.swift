@@ -574,4 +574,61 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve()
         }
     }
+
+    // MARK: - 8. iPadOS Lifecycle Watchdog & WKWebView Blank-Process Recovery
+
+    private var lifecycleObservers: [NSObjectProtocol] = []
+
+    public override func load() {
+        super.load()
+        let nc = NotificationCenter.default
+
+        let bgObserver = nc.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            self.cleanupOverlaysOnMain()
+            self.notifyListeners("appWillBackground", data: ["timestamp": Date().timeIntervalSince1970])
+        }
+
+        let memObserver = nc.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            self.cleanupOverlaysOnMain()
+            self.notifyListeners("memoryWarning", data: ["timestamp": Date().timeIntervalSince1970])
+        }
+
+        let activeObserver = nc.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self, let webView = self.bridge?.webView else { return }
+            // Verify WebContent process didn't get terminated into a blank white screen while backgrounded
+            webView.evaluateJavaScript("Boolean(document.getElementById('root') && document.getElementById('root').childElementCount > 0)") { result, error in
+                let isAlive = (result as? Bool) ?? false
+                if error != nil || !isAlive {
+                    DispatchQueue.main.async {
+                        self.cleanupOverlaysOnMain()
+                        webView.reload()
+                    }
+                }
+            }
+        }
+
+        lifecycleObservers = [bgObserver, memObserver, activeObserver]
+    }
+
+    deinit {
+        let nc = NotificationCenter.default
+        for obs in lifecycleObservers {
+            nc.removeObserver(obs)
+        }
+        lifecycleObservers.removeAll()
+    }
 }

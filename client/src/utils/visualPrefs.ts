@@ -4,12 +4,17 @@ export type AccentColorId = 'auto' | 'blue' | 'emerald' | 'violet' | 'pink' | 'a
 
 export type WallpaperPresetId =
   | 'none'
-  | 'aurora-navy'
-  | 'deep-ocean'
-  | 'nebula-violet'
-  | 'emerald-mist'
-  | 'sunset-dusk'
+  | 'rainy-window'
+  | 'tokyo-night'
+  | 'cozy-lamp'
+  | 'sunset-clouds'
+  | 'morning-balcony'
+  | 'christmas-eve'
+  | 'tet-lanterns'
   | 'custom';
+
+export type SeasonalThemeId = 'off' | 'auto' | 'christmas' | 'tet';
+export type ActiveSeason = 'none' | 'christmas' | 'tet';
 
 export interface VisualPreferences {
   accentColor: AccentColorId;
@@ -18,6 +23,22 @@ export interface VisualPreferences {
   glassBlur: number; // 0..28 px
   glassOpacity: number; // 55..96 (%)
   glowCaret: boolean;
+  performanceMode?: boolean;
+  seasonalTheme?: SeasonalThemeId;
+}
+
+export function resolveActiveSeason(
+  pref: SeasonalThemeId | undefined = 'auto',
+  now: Date = new Date()
+): ActiveSeason {
+  if (pref === 'off') return 'none';
+  if (pref === 'christmas') return 'christmas';
+  if (pref === 'tet') return 'tet';
+  const month = now.getMonth() + 1; // 1..12
+  const day = now.getDate();
+  if (month === 12 && day >= 1 && day <= 28) return 'christmas';
+  if ((month === 1 && day >= 15) || (month === 2 && day <= 22)) return 'tet';
+  return 'none';
 }
 
 export interface AccentPreset {
@@ -91,6 +112,8 @@ export const ACCENT_PRESETS: AccentPreset[] = [
 export interface WallpaperPresetItem {
   id: Exclude<WallpaperPresetId, 'custom'>;
   label: string;
+  labelEn: string;
+  imageUrl?: string;
   background: string;
 }
 
@@ -98,39 +121,67 @@ export const WALLPAPER_PRESETS: WallpaperPresetItem[] = [
   {
     id: 'none',
     label: 'Mặc định',
+    labelEn: 'Default',
     background: 'none'
   },
   {
-    id: 'aurora-navy',
-    label: 'Aurora Đêm',
-    background:
-      'radial-gradient(ellipse at 18% 18%, rgba(56, 189, 248, 0.42) 0%, transparent 52%), radial-gradient(ellipse at 82% 24%, rgba(99, 102, 241, 0.4) 0%, transparent 50%), radial-gradient(ellipse at 55% 88%, rgba(16, 185, 129, 0.34) 0%, transparent 54%), linear-gradient(145deg, #060916 0%, #0d1632 55%, #071221 100%)'
+    id: 'rainy-window',
+    label: 'Mưa Đêm',
+    labelEn: 'Rainy Night',
+    imageUrl: '/wallpapers/rainy-window.jpg',
+    background: 'url("/wallpapers/rainy-window.jpg") center / cover no-repeat'
   },
   {
-    id: 'deep-ocean',
-    label: 'Biển Sâu',
-    background:
-      'radial-gradient(circle at 20% 80%, rgba(14, 165, 233, 0.42) 0%, transparent 55%), radial-gradient(circle at 80% 15%, rgba(45, 212, 191, 0.34) 0%, transparent 48%), linear-gradient(160deg, #040d1a 0%, #0a2240 52%, #051326 100%)'
+    id: 'tokyo-night',
+    label: 'Phố Tokyo',
+    labelEn: 'Tokyo Night',
+    imageUrl: '/wallpapers/tokyo-night.jpg',
+    background: 'url("/wallpapers/tokyo-night.jpg") center / cover no-repeat'
   },
   {
-    id: 'nebula-violet',
-    label: 'Tinh Vân Tím',
-    background:
-      'radial-gradient(circle at 22% 25%, rgba(168, 85, 247, 0.44) 0%, transparent 52%), radial-gradient(circle at 78% 76%, rgba(236, 72, 153, 0.36) 0%, transparent 52%), linear-gradient(135deg, #0c071b 0%, #1d103a 52%, #110924 100%)'
+    id: 'cozy-lamp',
+    label: 'Đèn Ấm',
+    labelEn: 'Cozy Lamp',
+    imageUrl: '/wallpapers/cozy-lamp.jpg',
+    background: 'url("/wallpapers/cozy-lamp.jpg") center / cover no-repeat'
   },
   {
-    id: 'emerald-mist',
-    label: 'Rừng Sương',
-    background:
-      'radial-gradient(circle at 75% 20%, rgba(52, 211, 153, 0.38) 0%, transparent 52%), radial-gradient(circle at 20% 85%, rgba(14, 165, 233, 0.32) 0%, transparent 50%), linear-gradient(150deg, #04100d 0%, #0a251f 55%, #061412 100%)'
-  },
-  {
-    id: 'sunset-dusk',
+    id: 'sunset-clouds',
     label: 'Hoàng Hôn',
-    background:
-      'radial-gradient(circle at 25% 20%, rgba(251, 146, 60, 0.4) 0%, transparent 52%), radial-gradient(circle at 78% 78%, rgba(236, 72, 153, 0.38) 0%, transparent 55%), linear-gradient(145deg, #170a18 0%, #2b132a 50%, #110b1f 100%)'
+    labelEn: 'Sunset Sky',
+    imageUrl: '/wallpapers/sunset-clouds.jpg',
+    background: 'url("/wallpapers/sunset-clouds.jpg") center / cover no-repeat'
+  },
+  {
+    id: 'morning-balcony',
+    label: 'Ban Công',
+    labelEn: 'Morning',
+    imageUrl: '/wallpapers/morning-balcony.jpg',
+    background: 'url("/wallpapers/morning-balcony.jpg") center / cover no-repeat'
+  },
+  {
+    id: 'christmas-eve',
+    label: 'Đêm Noel',
+    labelEn: 'Christmas',
+    imageUrl: '/wallpapers/christmas-eve.jpg',
+    background: 'url("/wallpapers/christmas-eve.jpg") center / cover no-repeat'
+  },
+  {
+    id: 'tet-lanterns',
+    label: 'Đêm Tết',
+    labelEn: 'Lunar New Year',
+    imageUrl: '/wallpapers/tet-lanterns.jpg',
+    background: 'url("/wallpapers/tet-lanterns.jpg") center / cover no-repeat'
   }
 ];
+
+const LEGACY_WALLPAPER_MAP: Record<string, WallpaperPresetId> = {
+  'aurora-navy': 'rainy-window',
+  'deep-ocean': 'tokyo-night',
+  'nebula-violet': 'sunset-clouds',
+  'emerald-mist': 'cozy-lamp',
+  'sunset-dusk': 'sunset-clouds'
+};
 
 const STORAGE_KEY = 'codeide_visual_prefs_v1';
 
@@ -140,7 +191,9 @@ export const DEFAULT_VISUAL_PREFS: VisualPreferences = {
   customWallpaper: null,
   glassBlur: 18,
   glassOpacity: 78,
-  glowCaret: true
+  glowCaret: true,
+  performanceMode: false,
+  seasonalTheme: 'auto'
 };
 
 export function loadVisualPreferences(): VisualPreferences {
@@ -148,9 +201,11 @@ export function loadVisualPreferences(): VisualPreferences {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_VISUAL_PREFS;
     const parsed = JSON.parse(raw) as Partial<VisualPreferences>;
+    const rawPreset = typeof parsed.wallpaperPreset === 'string' ? parsed.wallpaperPreset : 'none';
+    const migratedPreset = (LEGACY_WALLPAPER_MAP[rawPreset] || rawPreset) as WallpaperPresetId;
     return {
       accentColor: parsed.accentColor || 'auto',
-      wallpaperPreset: parsed.wallpaperPreset || 'none',
+      wallpaperPreset: migratedPreset || 'none',
       customWallpaper: typeof parsed.customWallpaper === 'string' ? parsed.customWallpaper : null,
       glassBlur:
         typeof parsed.glassBlur === 'number'
@@ -160,7 +215,15 @@ export function loadVisualPreferences(): VisualPreferences {
         typeof parsed.glassOpacity === 'number'
           ? Math.min(96, Math.max(52, parsed.glassOpacity))
           : DEFAULT_VISUAL_PREFS.glassOpacity,
-      glowCaret: typeof parsed.glowCaret === 'boolean' ? parsed.glowCaret : true
+      glowCaret: typeof parsed.glowCaret === 'boolean' ? parsed.glowCaret : true,
+      performanceMode: typeof parsed.performanceMode === 'boolean' ? parsed.performanceMode : false,
+      seasonalTheme:
+        parsed.seasonalTheme === 'off' ||
+        parsed.seasonalTheme === 'auto' ||
+        parsed.seasonalTheme === 'christmas' ||
+        parsed.seasonalTheme === 'tet'
+          ? parsed.seasonalTheme
+          : 'auto'
     };
   } catch {
     return DEFAULT_VISUAL_PREFS;
@@ -175,7 +238,7 @@ export function saveVisualPreferences(prefs: VisualPreferences): void {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ ...prefs, customWallpaper: null, wallpaperPreset: 'aurora-navy' })
+        JSON.stringify({ ...prefs, customWallpaper: null, wallpaperPreset: 'rainy-window' })
       );
     } catch {
       // Bỏ qua
@@ -226,5 +289,12 @@ export function resolveWallpaperStyle(prefs: VisualPreferences): React.CSSProper
   }
   const found = WALLPAPER_PRESETS.find((w) => w.id === prefs.wallpaperPreset);
   if (!found || found.background === 'none') return null;
+  if (found.imageUrl) {
+    return {
+      backgroundImage: `url("${found.imageUrl}")`,
+      backgroundSize: 'cover',
+      backgroundPosition: 'center'
+    };
+  }
   return { background: found.background };
 }

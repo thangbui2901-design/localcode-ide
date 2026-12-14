@@ -207,19 +207,22 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ file, currentLine, o
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
-      <div className="px-2.5 pb-2 shrink-0">
+      <div className="px-3 pt-2 pb-2.5 shrink-0">
         <div
-          style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-          className="h-8 px-3 rounded-full flex items-center gap-2"
+          style={{
+            backgroundColor: 'var(--bg-panel-alt)',
+            boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)'
+          }}
+          className="h-9 px-3 rounded-full flex items-center gap-2 transition-all focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/30"
         >
-          <Search size={12} style={{ color: 'var(--text-secondary)' }} className="shrink-0 opacity-70" />
+          <Search size={13} style={{ color: 'var(--text-secondary)' }} className="shrink-0 opacity-65" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={pick('Lọc hàm, lớp, cấu trúc...', 'Filter functions, classes...')}
             style={{ color: 'var(--text-primary)' }}
-            className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-55"
+            className="flex-1 min-w-0 h-full py-0 !bg-transparent !border-none !rounded-none text-xs leading-normal outline-none placeholder:opacity-55"
           />
         </div>
       </div>

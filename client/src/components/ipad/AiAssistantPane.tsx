@@ -1308,20 +1308,10 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         isSheet ? 'rounded-t-3xl' : ''
       }`}
     >
-      {/* Quầng sáng cực dịu đồng bộ màu Theme — không có bất kỳ đường kẻ cứng nào */}
-      <div
-        aria-hidden="true"
-        style={{
-          background:
-            'radial-gradient(ellipse 90% 55% at 50% -18%, color-mix(in srgb, var(--accent-primary) 16%, transparent) 0%, transparent 72%)'
-        }}
-        className="pointer-events-none absolute inset-x-0 top-0 h-36 z-0"
-      />
-
-      {/* ==================== HEADER TỐI GIẢN KHÔNG VIỀN (APPLE / CLAUDE STYLE) ==================== */}
-      <div className="relative z-20 px-3.5 pt-3 pb-1.5 flex items-center justify-between gap-2 shrink-0">
-        {/* Model Picker Pill — mềm mại, không viền */}
-        <div className="relative min-w-0" ref={modelMenuRef}>
+      {/* ==================== CLEAN HEADER (APPLE SEQUOIA / CLAUDE STYLE) ==================== */}
+      <div className="relative z-20 px-3.5 pt-2.5 pb-2 flex items-center justify-between gap-2 shrink-0">
+        {/* Left: Model Picker Pill */}
+        <div className="relative min-w-0 flex items-center gap-1.5" ref={modelMenuRef}>
           <button
             type="button"
             onClick={() => setModelMenuOpen((v) => !v)}
@@ -1329,11 +1319,11 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               backgroundColor: 'var(--bg-panel-alt)',
               color: 'var(--text-primary)'
             }}
-            className="h-8 pl-2.5 pr-2.5 rounded-full flex items-center gap-2 max-w-[190px] hover:bg-[var(--bg-elevated)] active:scale-[0.97] transition-all"
-            title="Chọn mô hình Gemini & mức độ suy luận"
+            className="h-8 pl-2.5 pr-2.5 rounded-full flex items-center gap-1.5 max-w-[185px] hover:brightness-95 active:scale-[0.97] transition-all"
+            title={pick('Chọn mô hình Gemini & mức độ suy luận', 'Select Gemini model & thinking level')}
           >
-            <GeminiMark size={14} className="shrink-0" />
-            <span className="text-[12px] font-bold tracking-tight truncate">
+            <GeminiMark size={13.5} className="shrink-0" />
+            <span className="text-[12px] font-semibold tracking-tight truncate">
               {activeModelMeta.shortLabel}
             </span>
             <ChevronDown
@@ -1345,29 +1335,29 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             />
           </button>
 
-          {/* FLOATING MODEL & THINKING POPOVER — BÓNG ĐỔ MỀM, KHÔNG VIỀN THÔ */}
+          {/* FLOATING MODEL & THINKING POPOVER */}
           {modelMenuOpen && (
             <div
               style={{
                 backgroundColor: 'var(--bg-panel)',
                 boxShadow:
-                  '0 20px 50px -12px rgba(0, 0, 0, 0.32), 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                  '0 18px 44px -12px rgba(0, 0, 0, 0.28), 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)'
               }}
-              className="absolute left-0 top-10 w-[284px] max-w-[82vw] rounded-2xl p-2 z-50 ios-popover-enter space-y-2"
+              className="absolute left-0 top-10 w-[276px] max-w-[82vw] rounded-2xl p-2 z-50 ios-popover-enter space-y-2"
             >
-              <div className="px-2.5 pt-1 flex items-center justify-between">
+              <div className="px-2 pt-1 flex items-center justify-between">
                 <span
-                  className="text-[10px] font-bold uppercase tracking-wider"
+                  className="text-[10px] font-semibold uppercase tracking-wider"
                   style={{ color: 'var(--text-secondary)' }}
                 >
-                  Mô hình Gemini
+                  {pick('Mô hình Gemini', 'Gemini Models')}
                 </span>
-                <span className="text-[10px] opacity-70" style={{ color: 'var(--text-secondary)' }}>
+                <span className="text-[10px] opacity-60" style={{ color: 'var(--text-secondary)' }}>
                   1M Context
                 </span>
               </div>
 
-              <div className="space-y-1 max-h-[250px] overflow-y-auto pr-0.5">
+              <div className="space-y-0.5 max-h-[240px] overflow-y-auto no-scrollbar">
                 {GEMINI_MODELS.map((m) => {
                   const selected = settings.modelId === m.id;
                   return (
@@ -1379,44 +1369,29 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                         setModelMenuOpen(false);
                       }}
                       style={{
-                        backgroundColor: selected ? 'var(--bg-active)' : 'transparent'
+                        backgroundColor: selected
+                          ? 'color-mix(in srgb, var(--accent-primary) 12%, var(--bg-panel-alt))'
+                          : 'transparent'
                       }}
-                      className="w-full px-2.5 py-2 rounded-xl text-left hover:bg-[var(--bg-panel-alt)] transition-colors flex items-start gap-2.5"
+                      className="w-full px-2.5 py-2 rounded-xl text-left hover:bg-[var(--bg-panel-alt)] transition-colors flex items-center justify-between gap-2"
                     >
-                      <span
-                        className="w-2 h-2 rounded-full mt-1.5 shrink-0"
-                        style={{ backgroundColor: m.accent }}
-                      />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5">
                           <span
-                            className="text-[12px] font-bold truncate"
+                            className="text-[12px] font-semibold truncate"
                             style={{ color: 'var(--text-primary)' }}
                           >
                             {m.label}
                           </span>
                           <span
-                            style={{
-                              backgroundColor:
-                                m.tier === 'free'
-                                  ? 'rgba(16, 185, 129, 0.14)'
-                                  : m.tier === 'fast'
-                                    ? 'rgba(56, 189, 248, 0.14)'
-                                    : 'rgba(168, 85, 247, 0.14)',
-                              color:
-                                m.tier === 'free'
-                                  ? '#10B981'
-                                  : m.tier === 'fast'
-                                    ? '#0EA5E9'
-                                    : '#A855F7'
-                            }}
-                            className="px-1.5 py-0.5 rounded-md text-[9.5px] font-bold shrink-0"
+                            className="text-[10px] opacity-60 shrink-0"
+                            style={{ color: 'var(--text-secondary)' }}
                           >
                             {m.tierLabel}
                           </span>
                         </div>
                         <p
-                          className="text-[10.5px] leading-snug mt-0.5"
+                          className="text-[10.5px] leading-snug truncate mt-0.5"
                           style={{ color: 'var(--text-secondary)' }}
                         >
                           {m.description}
@@ -1425,7 +1400,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                       {selected && (
                         <Check
                           size={13}
-                          className="shrink-0 mt-1"
+                          className="shrink-0"
                           style={{ color: 'var(--accent-primary)' }}
                         />
                       )}
@@ -1433,71 +1408,62 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                   );
                 })}
 
-                {/* Custom Model ID — Borderless */}
+                {/* Custom Model ID */}
                 <div
                   style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                  className="p-2.5 rounded-xl space-y-1.5"
+                  className="mt-1 p-2 rounded-xl flex items-center gap-1.5"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10.5px] font-bold" style={{ color: 'var(--text-secondary)' }}>
-                      Custom Model ID
-                    </span>
-                    {settings.modelId === '__custom__' && (
-                      <span className="text-[9.5px] font-bold" style={{ color: 'var(--accent-primary)' }}>
-                        Đang dùng
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={draftCustomModel}
-                      onChange={(e) => setDraftCustomModel(e.target.value)}
-                      placeholder="vd: gemini-4-neon"
-                      style={{
-                        backgroundColor: 'var(--bg-canvas)',
-                        color: 'var(--text-primary)'
-                      }}
-                      className="flex-1 min-w-0 h-7 px-2.5 rounded-lg font-mono text-[10.5px] outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!draftCustomModel.trim()) return;
-                        onUpdateSettings({
-                          modelId: '__custom__',
-                          customModelId: draftCustomModel.trim()
-                        });
-                        setModelMenuOpen(false);
-                      }}
-                      style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
-                      className="h-7 px-2.5 rounded-lg text-[10.5px] font-bold shrink-0"
-                    >
-                      Dùng
-                    </button>
-                  </div>
+                  <input
+                    type="text"
+                    value={draftCustomModel}
+                    onChange={(e) => setDraftCustomModel(e.target.value)}
+                    placeholder={pick('Custom ID (vd: gemini-4-neon)', 'Custom Model ID...')}
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      color: 'var(--text-primary)'
+                    }}
+                    className="flex-1 min-w-0 h-7 px-2.5 rounded-full font-mono text-[10.5px] outline-none select-text"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!draftCustomModel.trim()) return;
+                      onUpdateSettings({
+                        modelId: '__custom__',
+                        customModelId: draftCustomModel.trim()
+                      });
+                      setModelMenuOpen(false);
+                    }}
+                    style={{
+                      backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel))',
+                      color: 'var(--accent-primary)'
+                    }}
+                    className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold shrink-0"
+                  >
+                    {pick('Dùng', 'Use')}
+                  </button>
                 </div>
               </div>
 
-              {/* Thinking Level — Borderless segmented */}
-              <div className="pt-1 px-1 space-y-1.5">
+              {/* Thinking Level */}
+              <div className="pt-1 px-0.5 space-y-1">
                 <span
-                  className="px-1 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1"
+                  className="px-1.5 text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1"
                   style={{ color: 'var(--text-secondary)' }}
                 >
-                  <Brain size={11} />
-                  Mức suy luận
+                  <Brain size={10.5} />
+                  <span>{pick('Suy luận', 'Thinking')}</span>
                 </span>
                 <div
                   style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                  className="p-0.5 rounded-xl grid grid-cols-4 gap-0.5"
+                  className="p-0.5 rounded-full grid grid-cols-4 gap-0.5"
                 >
                   {(
                     [
-                      { id: 'minimal', label: 'Tức thì' },
-                      { id: 'low', label: 'Nhanh' },
-                      { id: 'medium', label: 'Vừa' },
-                      { id: 'high', label: 'Sâu' }
+                      { id: 'minimal', label: pick('Tức thì', 'Instant') },
+                      { id: 'low', label: pick('Nhanh', 'Fast') },
+                      { id: 'medium', label: pick('Vừa', 'Balanced') },
+                      { id: 'high', label: pick('Sâu', 'Deep') }
                     ] as Array<{ id: AiThinkingLevel; label: string }>
                   ).map((lv) => {
                     const active = settings.thinkingLevel === lv.id;
@@ -1509,9 +1475,9 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                         style={{
                           backgroundColor: active ? 'var(--bg-panel)' : 'transparent',
                           color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                          boxShadow: active ? '0 2px 6px -2px rgba(0,0,0,0.14)' : undefined
+                          boxShadow: active ? '0 1px 4px rgba(0,0,0,0.12)' : undefined
                         }}
-                        className="py-1 rounded-lg text-[10.5px] font-semibold transition-all"
+                        className="py-1 rounded-full text-[10.5px] font-semibold transition-all"
                       >
                         {lv.label}
                       </button>
@@ -1523,26 +1489,26 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
           )}
         </div>
 
-        {/* Right Ghost Icon Actions (không đóng khung) */}
+        {/* Right Compact Icon Actions */}
         <div className="flex items-center gap-0.5 shrink-0">
           {messages.length > 0 && (
             <button
               type="button"
               onClick={handleResetChat}
-              className="w-8 h-8 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
+              className="w-7 h-7 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
               title={pick('Cuộc trò chuyện mới', 'New conversation')}
             >
-              <RotateCcw size={14} />
+              <RotateCcw size={13.5} />
             </button>
           )}
 
           <button
             type="button"
             onClick={() => setKeyEditorOpen((v) => !v)}
-            className="relative w-8 h-8 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
+            className="relative w-7 h-7 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
             title={hasApiKey ? pick('Quản lý Gemini API Key (đã lưu)', 'Manage Gemini API Key (saved)') : pick('Nhập Gemini API Key', 'Enter Gemini API Key')}
           >
-            <KeyRound size={14} />
+            <KeyRound size={13.5} />
             <span
               className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
                 hasApiKey ? 'bg-emerald-500' : 'bg-amber-500'
@@ -1553,25 +1519,25 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
+            className="w-7 h-7 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
             title={pick('Đóng Trợ lý AI', 'Close AI Assistant')}
           >
-            <X size={15} />
+            <X size={14.5} />
           </button>
         </div>
       </div>
 
-      {/* ==================== INLINE API KEY DRAWER (BORDERLESS) ==================== */}
+      {/* ==================== INLINE API KEY DRAWER ==================== */}
       {keyEditorOpen && (
         <form
           onSubmit={handleSaveApiKey}
           style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-          className="relative z-10 mx-3.5 mt-1.5 p-3 rounded-2xl space-y-2.5 shrink-0 tab-content-enter"
+          className="relative z-10 mx-3.5 mb-2 p-3 rounded-2xl space-y-2 shrink-0 tab-content-enter"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] font-bold flex items-center gap-1.5">
-              <KeyRound size={13} style={{ color: 'var(--accent-primary)' }} />
-              <span>{pick('Gemini API Key cá nhân', 'Personal Gemini API Key')}</span>
+            <span className="text-[11.5px] font-semibold flex items-center gap-1.5">
+              <KeyRound size={12.5} style={{ color: 'var(--accent-primary)' }} />
+              <span>{pick('Gemini API Key cá nhân', 'Gemini API Key')}</span>
             </span>
             <a
               href="https://aistudio.google.com/apikey"
@@ -1580,7 +1546,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               style={{ color: 'var(--accent-primary)' }}
               className="text-[11px] font-semibold hover:underline flex items-center gap-1"
             >
-              <span>{pick('Lấy miễn phí', 'Get Free Key')}</span>
+              <span>{pick('Lấy miễn phí', 'Get Key')}</span>
               <ExternalLink size={10} />
             </a>
           </div>
@@ -1588,7 +1554,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
           <div className="flex items-center gap-1.5">
             <div
               style={{ backgroundColor: 'var(--bg-panel)' }}
-              className="flex-1 h-9 px-3 rounded-xl flex items-center gap-1.5"
+              className="flex-1 h-8 px-3 rounded-full flex items-center gap-1.5"
             >
               <input
                 type={showKeyText ? 'text' : 'password'}
@@ -1596,111 +1562,93 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                 onChange={(e) => setDraftApiKey(e.target.value)}
                 placeholder={pick('Dán khóa AIzaSy...', 'Paste AIzaSy key...')}
                 style={{ color: 'var(--text-primary)' }}
-                className="flex-1 min-w-0 bg-transparent font-mono text-xs outline-none select-text"
+                className="flex-1 min-w-0 bg-transparent font-mono text-[11.5px] outline-none select-text"
               />
               <button
                 type="button"
                 onClick={() => setShowKeyText((v) => !v)}
                 style={{ color: 'var(--text-secondary)' }}
-                className="p-1 hover:text-[var(--text-primary)]"
+                className="p-0.5 hover:text-[var(--text-primary)]"
               >
-                {showKeyText ? <EyeOff size={13} /> : <Eye size={13} />}
+                {showKeyText ? <EyeOff size={12.5} /> : <Eye size={12.5} />}
               </button>
             </div>
 
             <button
               type="submit"
               style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
-              className="h-9 px-3.5 rounded-xl text-xs font-bold shrink-0 hover:brightness-110 active:scale-95 transition-all"
+              className="h-8 px-3.5 rounded-full text-[11.5px] font-semibold shrink-0 hover:brightness-110 active:scale-95 transition-all"
             >
               {pick('Lưu', 'Save')}
             </button>
           </div>
-          <p className="text-[10.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            {pick('Lưu cục bộ trên máy bạn. Gói miễn phí chạy mượt với', 'Stored locally on your device. Free tier runs smoothly on')}{' '}
-            <strong style={{ color: 'var(--text-primary)' }}>Gemini 4 Hydrogen</strong>.
-          </p>
         </form>
       )}
 
-      {/* ==================== STREAM / MINIMALIST BORDERLESS EMPTY STATE ==================== */}
+      {/* ==================== STREAM / CENTERED SERENE EMPTY STATE ==================== */}
       <div
         ref={scrollRef}
-        className="relative z-10 flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-4 select-text"
+        className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3.5 py-2 space-y-4 select-text"
       >
         {messages.length === 0 ? (
-          <div className="min-h-full flex flex-col justify-between gap-5 py-2">
-            {/* Editorial Hero — Không viền, thoáng sạch */}
-            <div className="pt-4 pb-1 px-1 text-center space-y-3">
-              <div className="relative inline-flex items-center justify-center">
-                <span
-                  aria-hidden="true"
-                  style={{
-                    background:
-                      'radial-gradient(circle, color-mix(in srgb, var(--accent-primary) 30%, transparent) 0%, transparent 72%)'
-                  }}
-                  className="absolute w-20 h-20 rounded-full blur-xl ai-aurora-pulse"
-                />
-                <div
-                  style={{
-                    backgroundColor: 'var(--bg-panel-alt)',
-                    boxShadow: 'var(--shadow-card)'
-                  }}
-                  className="relative w-12 h-12 rounded-2xl flex items-center justify-center"
-                >
-                  <GeminiMark size={24} />
-                </div>
+          <div className="min-h-full flex flex-col justify-center gap-5 py-4 max-w-[420px] mx-auto">
+            {/* Serene Editorial Hero */}
+            <div className="text-center space-y-2.5 px-2">
+              <div
+                style={{
+                  backgroundColor:
+                    'color-mix(in srgb, var(--accent-primary) 12%, var(--bg-panel-alt))'
+                }}
+                className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center"
+              >
+                <GeminiMark size={20} />
               </div>
 
               <div className="space-y-1">
                 <h3
-                  className="text-[16px] font-extrabold tracking-tight"
+                  className="text-[16px] font-bold tracking-tight"
                   style={{ color: 'var(--text-primary)' }}
                 >
                   {activeFile
                     ? pick(`Mình giúp gì cho ${activeFile.name}?`, `How can I help with ${activeFile.name}?`)
-                    : pick(`Trợ lý ${activeModelMeta.label}`, `${activeModelMeta.label} Assistant`)}
+                    : pick('Bạn muốn hỏi gì hôm nay?', 'What can I help you build?')}
                 </h3>
                 <p
-                  className="text-[12px] leading-relaxed max-w-[280px] mx-auto"
+                  className="text-[11.5px] leading-relaxed"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {settings.assistantMode === 'tutor'
                     ? pick(
-                        'Chế độ Gia sư • Gợi ý tư duy & giải thích lỗi để bạn tự code.',
-                        'Tutor Mode • Step-by-step hints & error explanations so you learn.'
+                        'Chế độ Gia sư · Gợi ý từng bước & giải thích dễ hiểu',
+                        'Tutor Mode · Step-by-step guidance & clear explanations'
                       )
                     : pick(
-                        'Chế độ Kỹ sư • Đề xuất mã sạch, tối ưu Big-O & áp dụng 1 chạm.',
-                        'Coder Mode • Clean code proposals, Big-O fixes & 1-tap Diff apply.'
+                        'Chế độ Kỹ sư · Đề xuất code sạch & xem Diff 1 chạm',
+                        'Coder Mode · Clean code proposals & 1-tap Diff preview'
                       )}
                 </p>
               </div>
 
-              {/* Compact Borderless Key Banner (chỉ hiện khi chưa dán API Key) */}
+              {/* Compact Key Banner when API key is missing */}
               {!hasApiKey && !keyEditorOpen && (
                 <div
                   style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                  className="mx-auto max-w-sm p-3 rounded-2xl flex items-center justify-between gap-3 text-left"
+                  className="mt-2 p-2.5 px-3 rounded-2xl flex items-center justify-between gap-2.5 text-left"
                 >
-                  <div className="min-w-0">
-                    <div className="text-[12px] font-bold flex items-center gap-1.5">
-                      <KeyRound size={13} style={{ color: 'var(--accent-primary)' }} />
-                      <span className="truncate">{pick('Kết nối Gemini miễn phí', 'Connect Gemini for Free')}</span>
-                    </div>
-                    <p className="text-[10.5px] mt-0.5 truncate" style={{ color: 'var(--text-secondary)' }}>
-                      {pick('Lấy khóa tại Google AI Studio', 'Get your key at Google AI Studio')}
-                    </p>
+                  <div className="min-w-0 flex items-center gap-2">
+                    <KeyRound size={13} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
+                    <span className="text-[11.5px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                      {pick('Thêm Gemini API Key miễn phí để bắt đầu', 'Add a free Gemini API Key to start')}
+                    </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setKeyEditorOpen(true)}
                     style={{
                       backgroundColor: 'var(--accent-primary)',
-                      color: '#FFFFFF',
-                      boxShadow: '0 6px 16px -6px var(--accent-glow)'
+                      color: '#FFFFFF'
                     }}
-                    className="h-8 px-3.5 rounded-xl text-[11.5px] font-bold shrink-0 hover:brightness-110 active:scale-95 transition-all"
+                    className="h-7 px-3 rounded-full text-[11px] font-semibold shrink-0 hover:brightness-110 active:scale-95 transition-all"
                   >
                     {pick('Nhập Key', 'Add Key')}
                   </button>
@@ -1708,9 +1656,12 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               )}
             </div>
 
-            {/* 4 Gợi ý nhanh — 100% KHÔNG VIỀN, nền tonal mịn màng */}
-            <div className="grid grid-cols-2 gap-2">
-              {quickActions.map((qa) => (
+            {/* Clean Apple Sequoia Grouped Quick Prompts (No rainbow bubbles) */}
+            <div
+              style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+              className="rounded-2xl overflow-hidden"
+            >
+              {quickActions.map((qa, idx) => (
                 <button
                   key={qa.id}
                   type="button"
@@ -1721,41 +1672,45 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                       includeNotes: qa.includeNotes
                     })
                   }
-                  style={{
-                    backgroundColor: qa.highlight
-                      ? 'color-mix(in srgb, #FB7185 11%, var(--bg-panel-alt))'
-                      : 'var(--bg-panel-alt)'
-                  }}
-                  className="p-3 rounded-2xl text-left hover:bg-[var(--bg-elevated)] active:scale-[0.97] transition-all space-y-2"
+                  style={
+                    idx > 0
+                      ? {
+                          borderTop:
+                            '1px solid color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                        }
+                      : undefined
+                  }
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-elevated)] active:scale-[0.99] transition-colors group"
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <span
                       style={{
-                        backgroundColor: `color-mix(in srgb, ${qa.color} 15%, transparent)`,
-                        color: qa.color
+                        color: qa.highlight ? '#F43F5E' : 'var(--text-secondary)'
                       }}
-                      className="w-7 h-7 rounded-xl flex items-center justify-center"
+                      className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 group-hover:text-[var(--accent-primary)] transition-colors"
                     >
                       {qa.icon}
                     </span>
-                    {qa.highlight && (
-                      <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
-                    )}
-                  </div>
-                  <div>
-                    <div
-                      className="text-[12px] font-bold leading-snug"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      {qa.title}
-                    </div>
-                    <div
-                      className="text-[10.5px] leading-snug mt-0.5 truncate"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      {qa.subtitle}
+                    <div className="min-w-0">
+                      <div
+                        className="text-[12.5px] font-medium leading-snug truncate"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {qa.title}
+                      </div>
+                      <div
+                        className="text-[11px] leading-snug truncate opacity-70"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {qa.subtitle}
+                      </div>
                     </div>
                   </div>
+                  <ChevronRight
+                    size={13.5}
+                    style={{ color: 'var(--text-secondary)' }}
+                    className="shrink-0 opacity-35 group-hover:opacity-80 transition-opacity"
+                  />
                 </button>
               ))}
             </div>
@@ -2006,13 +1961,103 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         )}
       </div>
 
-      {/* ==================== UNIFIED BORDERLESS FLOATING COMPOSER (CURSOR / CLAUDE STYLE) ==================== */}
+      {/* ==================== CLEAN 2-TIER COMPOSER (CLAUDE / CURSOR STYLE) ==================== */}
       <div
         style={{
           paddingBottom: isSheet ? 'max(14px, env(safe-area-inset-bottom))' : '12px'
         }}
-        className="relative z-10 px-3 pt-1 shrink-0"
+        className="relative z-10 px-3 pt-1.5 space-y-1.5 shrink-0"
       >
+        {/* Subtle Context Strip ABOVE Composer */}
+        <div className="flex items-center gap-1 px-1 overflow-x-auto no-scrollbar">
+          {activeSelection && (
+            <button
+              type="button"
+              onClick={() => setAttachSelection((v) => !v)}
+              style={{
+                backgroundColor: attachSelection
+                  ? 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))'
+                  : 'var(--bg-panel-alt)',
+                color: attachSelection ? 'var(--accent-primary)' : 'var(--text-secondary)'
+              }}
+              className="h-6 px-2 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors"
+              title={pick(
+                `Đính kèm đoạn đang bôi đen (L${activeSelection.startLine}–L${activeSelection.endLine})`,
+                `Attach selection (L${activeSelection.startLine}–L${activeSelection.endLine})`
+              )}
+            >
+              <Code2 size={11} />
+              <span>
+                L{activeSelection.startLine}–L{activeSelection.endLine}
+              </span>
+            </button>
+          )}
+
+          {activeFile && activeFile.language !== 'asset' && (
+            <button
+              type="button"
+              onClick={() => setAttachFile((v) => !v)}
+              style={{
+                backgroundColor: attachFile
+                  ? 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))'
+                  : 'transparent',
+                color: attachFile ? 'var(--accent-primary)' : 'var(--text-secondary)'
+              }}
+              className="h-6 px-2 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 hover:bg-[var(--bg-panel-alt)] transition-colors"
+              title={pick('Đính kèm tệp đang mở', 'Attach active file')}
+            >
+              <FileCode2 size={11} />
+              <span className="max-w-[96px] truncate">{activeFile.name}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setAttachConsole((v) => !v)}
+            style={{
+              backgroundColor: attachConsole
+                ? hasConsoleError
+                  ? 'rgba(244, 63, 94, 0.13)'
+                  : 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))'
+                : 'transparent',
+              color: attachConsole
+                ? hasConsoleError
+                  ? '#F43F5E'
+                  : 'var(--accent-primary)'
+                : 'var(--text-secondary)'
+            }}
+            className="h-6 px-2 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 hover:bg-[var(--bg-panel-alt)] transition-colors"
+            title={pick('Đính kèm Console & lỗi', 'Attach Console & errors')}
+          >
+            <Terminal size={11} />
+            <span>Console</span>
+            {hasConsoleError && <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAttachNotes((v) => !v)}
+            style={{
+              backgroundColor: attachNotes
+                ? 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))'
+                : 'transparent',
+              color: attachNotes ? 'var(--accent-primary)' : 'var(--text-secondary)'
+            }}
+            className="h-6 px-2 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 hover:bg-[var(--bg-panel-alt)] transition-colors"
+            title={pick('Đính kèm Đề bài / Ghi chú', 'Attach Problem Notes')}
+          >
+            <FileText size={11} />
+            <span>{pick('Đề bài', 'Notes')}</span>
+            {hasNotesContent && !attachNotes && (
+              <span
+                className="w-1.5 h-1.5 rounded-full opacity-70"
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+              />
+            )}
+          </button>
+        </div>
+
+        {/* Main Input Box */}
         <div
           onDragOver={(e) => {
             if (e.dataTransfer?.types?.includes('Files')) {
@@ -2027,18 +2072,19 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
           }}
           style={{
             backgroundColor: 'var(--bg-panel-alt)',
-            boxShadow: 'var(--shadow-card)'
+            boxShadow:
+              '0 1px 2px rgba(0,0,0,0.04), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent)'
           }}
-          className="ai-composer-shell rounded-[22px] p-2.5 flex flex-col gap-2 transition-all"
+          className="ai-composer-shell rounded-[20px] p-2.5 flex flex-col gap-2 transition-all"
         >
-          {/* Preview ảnh vừa dán / chọn — không viền, bo góc mềm */}
+          {/* Pending Images Preview */}
           {pendingImages.length > 0 && (
             <div className="flex items-center gap-2 px-1 pt-0.5 overflow-x-auto no-scrollbar">
               {pendingImages.map((img) => (
                 <div key={img.id} className="relative shrink-0 group">
                   <img
                     src={img.previewUrl}
-                    alt="Ảnh sắp gửi"
+                    alt={pick('Ảnh sắp gửi', 'Attached image')}
                     className="w-14 h-14 rounded-xl object-cover shadow-sm"
                   />
                   <button
@@ -2047,7 +2093,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                       setPendingImages((prev) => prev.filter((item) => item.id !== img.id))
                     }
                     className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black/75 text-white flex items-center justify-center hover:bg-rose-500 transition-colors"
-                    title="Gỡ ảnh này"
+                    title={pick('Gỡ ảnh này', 'Remove image')}
                   >
                     <X size={10} strokeWidth={2.5} />
                   </button>
@@ -2071,16 +2117,15 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               !hasApiKey
                 ? pick('Nhập Gemini API Key để bắt đầu...', 'Enter Gemini API Key to start...')
                 : pendingImages.length > 0
-                  ? pick('Hỏi về ảnh vừa đính kèm (hoặc bấm Gửi ngay)...', 'Ask about the attached image (or press Send)...')
+                  ? pick('Hỏi về ảnh vừa đính kèm...', 'Ask about the attached image...')
                   : activeSelection && attachSelection
-                    ? pick(`Hỏi về đoạn L${activeSelection.startLine}–L${activeSelection.endLine}...`, `Ask about lines L${activeSelection.startLine}–L${activeSelection.endLine}...`)
-                    : pick(`Hỏi ${activeModelMeta.shortLabel} hoặc dán ảnh (Ctrl+V)...`, `Ask ${activeModelMeta.shortLabel} or paste an image (Ctrl+V)...`)
+                    ? pick(`Hỏi về đoạn L${activeSelection.startLine}–L${activeSelection.endLine}...`, `Ask about L${activeSelection.startLine}–L${activeSelection.endLine}...`)
+                    : pick(`Hỏi ${activeModelMeta.shortLabel}...`, `Ask ${activeModelMeta.shortLabel}...`)
             }
             style={{ color: 'var(--text-primary)' }}
-            className="w-full bg-transparent px-1.5 pt-0.5 text-[13px] leading-snug outline-none resize-none max-h-[120px] select-text placeholder:opacity-55"
+            className="w-full bg-transparent px-1.5 pt-0.5 text-[13px] leading-snug outline-none resize-none max-h-[120px] select-text placeholder:opacity-60"
           />
 
-          {/* Hidden File Picker cho ảnh đề bài / ảnh chụp màn hình */}
           <input
             ref={imageInputRef}
             type="file"
@@ -2095,25 +2140,24 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             }}
           />
 
-          {/* Bottom Action Row INSIDE Composer: Image + Mode Pill + Context Pills + Circular Send */}
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
-              {/* Đính kèm ảnh đề bài / ảnh chụp màn hình */}
+          {/* Clean Bottom Action Row: Image + Mode Toggle + Send */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
                 style={{
                   backgroundColor:
                     pendingImages.length > 0
-                      ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel))'
+                      ? 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel))'
                       : 'transparent',
                   color:
                     pendingImages.length > 0 ? 'var(--accent-primary)' : 'var(--text-secondary)'
                 }}
-                className="relative h-7 w-7 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
-                title="Đính kèm ảnh đề bài (hoặc Ctrl+V / Cmd+V dán ảnh trực tiếp)"
+                className="relative h-7 w-7 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
+                title={pick('Đính kèm ảnh (hoặc dán Ctrl+V)', 'Attach image (or paste Ctrl+V)')}
               >
-                <ImagePlus size={13.5} />
+                <ImagePlus size={14} />
                 {pendingImages.length > 0 && (
                   <span
                     style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
@@ -2124,123 +2168,40 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                 )}
               </button>
 
-              {/* Compact Tutor / Coder Switch Chip */}
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({
-                    assistantMode: settings.assistantMode === 'tutor' ? 'coder' : 'tutor'
-                  })
-                }
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-primary)'
-                }}
-                className="h-7 px-2.5 rounded-full text-[10.5px] font-bold flex items-center gap-1 shrink-0 hover:brightness-105 active:scale-95 transition-all"
-                title="Chạm để đổi nhanh giữa chế độ Gia sư và Kỹ sư"
-              >
-                {settings.assistantMode === 'tutor' ? (
-                  <>
-                    <GraduationCap size={12} style={{ color: 'var(--accent-primary)' }} />
-                    <span>{pick('Gia sư', 'Tutor')}</span>
-                  </>
-                ) : (
-                  <>
-                    <Zap size={12} style={{ color: 'var(--accent-primary)' }} />
-                    <span>{pick('Kỹ sư', 'Coder')}</span>
-                  </>
-                )}
-              </button>
-
-              {/* Chip đoạn code đang bôi đen trong Monaco Editor */}
-              {activeSelection && (
+              <div className="ios-segment-track p-0.5 rounded-full inline-flex items-center gap-0.5">
                 <button
                   type="button"
-                  onClick={() => setAttachSelection((v) => !v)}
-                  style={{
-                    backgroundColor: attachSelection
-                      ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel))'
-                      : 'transparent',
-                    color: attachSelection ? 'var(--accent-primary)' : 'var(--text-secondary)'
-                  }}
-                  className="h-7 px-2 rounded-full text-[10.5px] font-bold flex items-center gap-1 shrink-0 hover:bg-[var(--bg-elevated)] transition-colors"
-                  title={`Đính kèm đoạn đang bôi đen (dòng ${activeSelection.startLine}–${activeSelection.endLine})`}
+                  onClick={() => onUpdateSettings({ assistantMode: 'coder' })}
+                  style={settings.assistantMode === 'coder' ? undefined : { color: 'var(--text-secondary)' }}
+                  className={`h-6 px-2 rounded-full text-[10.5px] inline-flex items-center gap-1 transition-all ${
+                    settings.assistantMode === 'coder' ? 'ios-segment-active font-semibold' : 'font-medium'
+                  }`}
                 >
-                  <Code2 size={11.5} />
-                  <span>
-                    L{activeSelection.startLine}–L{activeSelection.endLine}
-                  </span>
+                  <Zap size={10.5} />
+                  <span>{pick('Kỹ sư', 'Coder')}</span>
                 </button>
-              )}
-
-              {activeFile && activeFile.language !== 'asset' && (
                 <button
                   type="button"
-                  onClick={() => setAttachFile((v) => !v)}
-                  style={{
-                    backgroundColor: attachFile ? 'var(--bg-active)' : 'transparent',
-                    color: attachFile ? 'var(--accent-primary)' : 'var(--text-secondary)'
-                  }}
-                  className="h-7 px-2 rounded-full text-[10.5px] font-semibold flex items-center gap-1 shrink-0 hover:bg-[var(--bg-elevated)] transition-colors"
-                  title="Đính kèm nội dung tệp đang mở"
+                  onClick={() => onUpdateSettings({ assistantMode: 'tutor' })}
+                  style={settings.assistantMode === 'tutor' ? undefined : { color: 'var(--text-secondary)' }}
+                  className={`h-6 px-2 rounded-full text-[10.5px] inline-flex items-center gap-1 transition-all ${
+                    settings.assistantMode === 'tutor' ? 'ios-segment-active font-semibold' : 'font-medium'
+                  }`}
                 >
-                  <FileCode2 size={11.5} />
-                  <span className="max-w-[72px] truncate">{activeFile.name}</span>
+                  <GraduationCap size={10.5} />
+                  <span>{pick('Gia sư', 'Tutor')}</span>
                 </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setAttachConsole((v) => !v)}
-                style={{
-                  backgroundColor: attachConsole
-                    ? hasConsoleError
-                      ? 'rgba(244, 63, 94, 0.14)'
-                      : 'var(--bg-active)'
-                    : 'transparent',
-                  color: attachConsole
-                    ? hasConsoleError
-                      ? '#F43F5E'
-                      : 'var(--accent-primary)'
-                    : 'var(--text-secondary)'
-                }}
-                className="h-7 px-2 rounded-full text-[10.5px] font-semibold flex items-center gap-1 shrink-0 hover:bg-[var(--bg-elevated)] transition-colors"
-                title="Đính kèm log Console & lỗi biên dịch"
-              >
-                <Terminal size={11.5} />
-                <span>Console</span>
-                {hasConsoleError && <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setAttachNotes((v) => !v)}
-                style={{
-                  backgroundColor: attachNotes ? 'var(--bg-active)' : 'transparent',
-                  color: attachNotes ? 'var(--accent-primary)' : 'var(--text-secondary)'
-                }}
-                className="h-7 px-2 rounded-full text-[10.5px] font-semibold flex items-center gap-1 shrink-0 hover:bg-[var(--bg-elevated)] transition-colors"
-                title="Đính kèm Ghi chú & Đề bài"
-              >
-                <FileText size={11.5} />
-                <span>{pick('Đề bài', 'Notes')}</span>
-                {hasNotesContent && !attachNotes && (
-                  <span
-                    className="w-1.5 h-1.5 rounded-full opacity-75"
-                    style={{ backgroundColor: 'var(--accent-primary)' }}
-                  />
-                )}
-              </button>
+              </div>
             </div>
 
             {isStreaming ? (
               <button
                 type="button"
                 onClick={handleStopStream}
-                className="w-8 h-8 rounded-full bg-rose-500 text-white flex items-center justify-center shrink-0 hover:brightness-110 active:scale-95 transition-all"
-                title="Dừng phản hồi"
+                className="w-7 h-7 rounded-full bg-rose-500 text-white flex items-center justify-center shrink-0 hover:brightness-110 active:scale-95 transition-all"
+                title={pick('Dừng phản hồi', 'Stop')}
               >
-                <Square size={11} fill="currentColor" />
+                <Square size={10.5} fill="currentColor" />
               </button>
             ) : (
               <button
@@ -2248,14 +2209,13 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                 onClick={() => void sendMessage(input)}
                 disabled={!canSend}
                 style={{
-                  backgroundColor: canSend ? 'var(--accent-primary)' : 'var(--bg-elevated)',
-                  color: canSend ? '#FFFFFF' : 'var(--text-secondary)',
-                  boxShadow: canSend ? '0 6px 14px -4px var(--accent-glow)' : undefined
+                  backgroundColor: canSend ? 'var(--accent-primary)' : 'var(--bg-panel)',
+                  color: canSend ? '#FFFFFF' : 'var(--text-secondary)'
                 }}
-                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 disabled:opacity-45 hover:brightness-110 active:scale-95 transition-all"
-                title="Gửi (Enter)"
+                className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 disabled:opacity-55 hover:brightness-110 active:scale-95 transition-all"
+                title={pick('Gửi (Enter)', 'Send (Enter)')}
               >
-                <ArrowUp size={15} strokeWidth={2.5} />
+                <ArrowUp size={14} strokeWidth={2.5} />
               </button>
             )}
           </div>

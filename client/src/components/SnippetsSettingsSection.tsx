@@ -1,5 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, Copy, Check, ArrowDownToLine, Pencil, X } from 'lucide-react';
+import {
+  Plus,
+  Trash2,
+  Copy,
+  Check,
+  ArrowDownToLine,
+  Pencil,
+  X,
+  Search,
+  ChevronDown
+} from 'lucide-react';
 import {
   CodeSnippet,
   deleteCustomSnippet,
@@ -19,12 +29,14 @@ interface SnippetsSettingsSectionProps {
 
 const LANG_FILTERS: Array<{ id: 'all' | SnippetLanguage; label: string }> = [
   { id: 'all', label: 'All' },
-  { id: 'cpp', label: 'C/C++' },
-  { id: 'python', label: 'Python' },
+  { id: 'cpp', label: 'C++' },
+  { id: 'python', label: 'Py' },
   { id: 'html', label: 'HTML' },
   { id: 'css', label: 'CSS' },
   { id: 'javascript', label: 'JS' }
 ];
+
+const HAIRLINE = 'color-mix(in srgb, var(--text-primary) 6%, transparent)';
 
 export const SnippetsSettingsSection: React.FC<SnippetsSettingsSectionProps> = ({
   onInsertSnippet,
@@ -33,6 +45,8 @@ export const SnippetsSettingsSection: React.FC<SnippetsSettingsSectionProps> = (
   const { pick } = useI18n();
   const [snippets, setSnippets] = useState<CodeSnippet[]>(() => getAllSnippets());
   const [langFilter, setLangFilter] = useState<'all' | SnippetLanguage>('all');
+  const [query, setQuery] = useState('');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
   const [prefix, setPrefix] = useState('');
@@ -49,9 +63,19 @@ export const SnippetsSettingsSection: React.FC<SnippetsSettingsSectionProps> = (
   }, []);
 
   const filtered = useMemo(() => {
-    if (langFilter === 'all') return snippets;
-    return snippets.filter((s) => s.language === 'all' || s.language === langFilter);
-  }, [snippets, langFilter]);
+    const q = query.trim().toLowerCase();
+    return snippets.filter((s) => {
+      if (langFilter !== 'all' && s.language !== 'all' && s.language !== langFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        s.prefix.toLowerCase().includes(q) ||
+        s.title.toLowerCase().includes(q) ||
+        s.description.toLowerCase().includes(q)
+      );
+    });
+  }, [snippets, langFilter, query]);
 
   const resetForm = () => {
     setEditingId(undefined);
@@ -95,10 +119,35 @@ export const SnippetsSettingsSection: React.FC<SnippetsSettingsSectionProps> = (
   };
 
   return (
-    <div className="space-y-4">
-      {/* Filter & Add Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="ios-segment-track p-0.5 rounded-full flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+    <div className="space-y-3.5">
+      {/* Compact Search + Filter + New Snippet Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div
+          style={{ backgroundColor: 'var(--bg-panel)' }}
+          className="flex-1 min-w-[160px] h-8 px-3 rounded-full flex items-center gap-2"
+        >
+          <Search size={12.5} style={{ color: 'var(--text-secondary)' }} className="shrink-0 opacity-70" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={pick('Tìm từ khóa (vd: fastio, html)...', 'Search prefix or title...')}
+            style={{ color: 'var(--text-primary)' }}
+            className="flex-1 min-w-0 bg-transparent text-[12px] outline-none select-text"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              style={{ color: 'var(--text-secondary)' }}
+              className="hover:text-[var(--text-primary)]"
+            >
+              <X size={11.5} />
+            </button>
+          )}
+        </div>
+
+        <div className="ios-segment-track p-0.5 rounded-full flex items-center gap-0.5 shrink-0">
           {LANG_FILTERS.map((f) => {
             const active = langFilter === f.id;
             return (
@@ -107,7 +156,7 @@ export const SnippetsSettingsSection: React.FC<SnippetsSettingsSectionProps> = (
                 type="button"
                 onClick={() => setLangFilter(f.id)}
                 style={active ? undefined : { color: 'var(--text-secondary)' }}
-                className={`h-7 px-2.5 rounded-full text-[11px] transition-all shrink-0 ${
+                className={`h-7 px-2 rounded-full text-[10.5px] transition-all shrink-0 ${
                   active ? 'ios-segment-active font-semibold' : 'font-medium hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -126,235 +175,251 @@ export const SnippetsSettingsSection: React.FC<SnippetsSettingsSectionProps> = (
               setComposerOpen(true);
             }
           }}
-          style={{
-            backgroundColor: composerOpen ? 'var(--bg-panel)' : 'var(--accent-primary)',
-            color: composerOpen ? 'var(--text-secondary)' : '#FFFFFF'
-          }}
-          className="h-8 px-3.5 rounded-full text-[12px] font-semibold flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all shrink-0"
+          style={
+            composerOpen
+              ? { backgroundColor: 'var(--bg-panel)', color: 'var(--text-secondary)' }
+              : {
+                  backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel))',
+                  color: 'var(--accent-primary)'
+                }
+          }
+          className="h-8 px-3 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1 hover:brightness-95 active:scale-95 transition-all shrink-0"
         >
-          {composerOpen ? <X size={13} /> : <Plus size={13.5} />}
-          <span>
-            {composerOpen ? pick('Đóng biểu mẫu', 'Cancel') : pick('Tạo Snippet', 'New Snippet')}
-          </span>
+          {composerOpen ? <X size={12.5} /> : <Plus size={13} />}
+          <span>{composerOpen ? pick('Đóng', 'Cancel') : pick('Tạo mới', 'New')}</span>
         </button>
       </div>
 
-      {/* Tip banner */}
-      <p className="px-1 text-[11.5px] opacity-75" style={{ color: 'var(--text-secondary)' }}>
-        {pick(
-          'Gõ từ khóa (VD: fastio, cptemplate, dijkstra, htmlglass) ngay trong Editor rồi nhấn Tab/Enter để tự bung mã mẫu.',
-          'Type any prefix (e.g. fastio, cptemplate, dijkstra, htmlglass) in the Editor and press Tab/Enter to expand.'
-        )}
-      </p>
-
-      {/* Create / Edit Custom Snippet Card */}
+      {/* Inline Create / Edit Snippet Composer */}
       {composerOpen && (
         <form
           onSubmit={handleSave}
           style={{ backgroundColor: 'var(--bg-panel)' }}
           className="rounded-2xl p-4 space-y-3"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                {pick('Từ khóa gọi nhanh', 'Trigger prefix')}
-              </label>
-              <input
-                type="text"
-                required
-                value={prefix}
-                onChange={(e) => setPrefix(e.target.value)}
-                placeholder="VD: segtree"
-                style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
-                className="w-full h-9 px-3 rounded-xl font-mono text-xs outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/45"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                {pick('Tên mẫu', 'Title')}
-              </label>
-              <input
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={pick('VD: Cây phân đoạn', 'e.g. Segment Tree')}
-                style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
-                className="w-full h-9 px-3 rounded-xl text-xs outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/45"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                {pick('Ngôn ngữ', 'Language')}
-              </label>
-              <CustomSelect
-                value={language}
-                onChange={(v) => setLanguage(v as SnippetLanguage)}
-                options={[
-                  { value: 'cpp', label: 'C / C++' },
-                  { value: 'python', label: 'Python' },
-                  { value: 'html', label: 'HTML' },
-                  { value: 'css', label: 'CSS' },
-                  { value: 'javascript', label: 'JavaScript' },
-                  { value: 'all', label: pick('Mọi ngôn ngữ', 'All languages') }
-                ]}
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-              {pick('Mô tả ngắn (tùy chọn)', 'Short description (optional)')}
-            </label>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <input
               type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={pick('Gợi ý hiển thị khi gõ...', 'Shown in autocomplete...')}
+              required
+              value={prefix}
+              onChange={(e) => setPrefix(e.target.value)}
+              placeholder={pick('Từ khóa (vd: segtree)', 'Prefix (e.g. segtree)')}
               style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
-              className="w-full h-9 px-3 rounded-xl text-xs outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/45"
+              className="h-8 px-3 rounded-full font-mono text-[11.5px] outline-none select-text"
+            />
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={pick('Tên mẫu (vd: Segment Tree)', 'Title (e.g. Segment Tree)')}
+              style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+              className="h-8 px-3 rounded-full text-[11.5px] outline-none select-text"
+            />
+            <CustomSelect
+              value={language}
+              size="xs"
+              onChange={(v) => setLanguage(v as SnippetLanguage)}
+              options={[
+                { value: 'cpp', label: 'C / C++' },
+                { value: 'python', label: 'Python' },
+                { value: 'html', label: 'HTML' },
+                { value: 'css', label: 'CSS' },
+                { value: 'javascript', label: 'JavaScript' },
+                { value: 'all', label: pick('Mọi ngôn ngữ', 'All languages') }
+              ]}
             />
           </div>
 
-          <div className="space-y-1">
-            <label className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-              {pick('Nội dung mã mẫu (hỗ trợ $0 làm điểm dừng con trỏ)', 'Snippet body ($0 marks final cursor)')}
-            </label>
-            <textarea
-              required
-              rows={5}
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              placeholder="void solve() {\n    $0\n}"
-              style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
-              className="w-full p-3 rounded-xl font-mono text-xs leading-relaxed outline-none resize-y focus:ring-2 focus:ring-[var(--accent-primary)]/45"
-            />
-          </div>
+          <input
+            type="text"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder={pick('Mô tả ngắn (tuỳ chọn)...', 'Short description (optional)...')}
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+            className="w-full h-8 px-3 rounded-full text-[11.5px] outline-none select-text"
+          />
+
+          <textarea
+            required
+            rows={4}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            placeholder={pick('Nội dung mã mẫu (dùng $0 đánh dấu con trỏ)...', 'Snippet body ($0 marks cursor)...')}
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+            className="w-full p-3 rounded-xl font-mono text-[11.5px] leading-relaxed outline-none resize-y select-text"
+          />
 
           <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={resetForm}
               style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-              className="h-8 px-3.5 rounded-full text-xs font-semibold hover:text-[var(--text-primary)]"
+              className="h-7 px-3 rounded-full text-[11.5px] font-semibold hover:text-[var(--text-primary)]"
             >
               {pick('Hủy', 'Cancel')}
             </button>
             <button
               type="submit"
-              style={{ backgroundColor: 'var(--accent-primary)' }}
-              className="h-8 px-4 rounded-full text-white text-xs font-semibold hover:brightness-110 active:scale-95 transition-all"
+              style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
+              className="h-7 px-3.5 rounded-full text-[11.5px] font-semibold hover:brightness-110 active:scale-95 transition-all"
             >
-              {editingId ? pick('Cập nhật', 'Update') : pick('Lưu Snippet', 'Save Snippet')}
+              {editingId ? pick('Cập nhật', 'Update') : pick('Lưu', 'Save')}
             </button>
           </div>
         </form>
       )}
 
-      {/* Snippet Cards List */}
-      <div className="space-y-2">
-        {filtered.map((s) => (
-          <div
-            key={s.id}
-            style={{ backgroundColor: 'var(--bg-panel)' }}
-            className="rounded-2xl p-3.5 space-y-2"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <code
-                    style={{
-                      backgroundColor:
-                        'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
-                      color: 'var(--accent-primary)'
-                    }}
-                    className="px-2 py-0.5 rounded-md font-mono text-[11.5px] font-semibold"
-                  >
-                    {s.prefix}
-                  </code>
-                  <span className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                    {s.title}
-                  </span>
-                  <span
-                    style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-                    className="px-1.5 py-0.5 rounded-md text-[10px] font-mono uppercase"
-                  >
-                    {s.language}
-                  </span>
-                </div>
-                {s.description && (
-                  <p className="text-[11px] mt-1 opacity-70" style={{ color: 'var(--text-secondary)' }}>
-                    {s.description}
-                  </p>
-                )}
-              </div>
+      {/* Calm Unified Apple Grouped Snippet List */}
+      <section className="space-y-1.5">
+        <div className="px-1 flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+          <span className="font-semibold">
+            {pick('Thư viện mã mẫu', 'Snippet Library')} ({filtered.length})
+          </span>
+          <span className="opacity-70 hidden sm:inline">
+            {pick('Gõ từ khóa + Tab trong Editor', 'Type prefix + Tab in Editor')}
+          </span>
+        </div>
 
-              <div className="flex items-center gap-1 shrink-0">
-                {onInsertSnippet && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onInsertSnippet(expandSnippetPlainText(s.body));
-                      onCloseSettings?.();
-                    }}
-                    style={{
-                      backgroundColor: 'var(--accent-primary)',
-                      color: '#FFFFFF'
-                    }}
-                    className="h-7 px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all"
-                    title={pick('Chèn vào tệp đang mở', 'Insert into active editor')}
-                  >
-                    <ArrowDownToLine size={11.5} />
-                    <span>{pick('Chèn', 'Insert')}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleCopy(s)}
-                  style={{ backgroundColor: 'var(--bg-panel-alt)', color: copiedId === s.id ? '#10B981' : 'var(--text-secondary)' }}
-                  className="w-7 h-7 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] transition-colors"
-                  title={pick('Sao chép mã mẫu', 'Copy snippet')}
-                >
-                  {copiedId === s.id ? <Check size={12} /> : <Copy size={12} />}
-                </button>
-                {!s.builtIn && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleEdit(s)}
-                      style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-                      className="w-7 h-7 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] transition-colors"
-                      title={pick('Sửa', 'Edit')}
-                    >
-                      <Pencil size={11.5} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteCustomSnippet(s.id)}
-                      style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-rose-400 hover:bg-rose-500/15 transition-colors"
-                      title={pick('Xóa', 'Delete')}
-                    >
-                      <Trash2 size={11.5} />
-                    </button>
-                  </>
-                )}
-              </div>
+        <div
+          style={{ backgroundColor: 'var(--bg-panel)' }}
+          className="rounded-2xl overflow-hidden"
+        >
+          {filtered.length === 0 ? (
+            <div className="py-8 text-center text-xs opacity-65" style={{ color: 'var(--text-secondary)' }}>
+              {pick('Không tìm thấy snippet phù hợp.', 'No matching snippets found.')}
             </div>
+          ) : (
+            filtered.map((s, index) => {
+              const isExpanded = expandedId === s.id;
+              return (
+                <div
+                  key={s.id}
+                  style={index > 0 ? { borderTop: `1px solid ${HAIRLINE}` } : undefined}
+                >
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(isExpanded ? null : s.id)}
+                      className="min-w-0 flex-1 flex items-center gap-2 text-left group"
+                    >
+                      <code
+                        style={{
+                          backgroundColor: 'var(--bg-panel-alt)',
+                          color: 'var(--accent-primary)'
+                        }}
+                        className="px-2 py-0.5 rounded-md font-mono text-[11px] font-semibold shrink-0"
+                      >
+                        {s.prefix}
+                      </code>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="text-[12.5px] font-medium truncate"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {s.title}
+                          </span>
+                          <span
+                            className="text-[9.5px] font-mono uppercase opacity-50 shrink-0"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            {s.language}
+                          </span>
+                        </div>
+                        {s.description && (
+                          <div
+                            className="text-[10.5px] truncate opacity-65"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            {s.description}
+                          </div>
+                        )}
+                      </div>
+                      <ChevronDown
+                        size={13}
+                        style={{ color: 'var(--text-secondary)' }}
+                        className={`shrink-0 opacity-50 group-hover:opacity-90 transition-transform ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
 
-            <pre
-              style={{
-                backgroundColor: 'var(--bg-panel-alt)',
-                color: 'var(--text-primary)'
-              }}
-              className="p-2.5 rounded-xl font-mono text-[11px] leading-relaxed overflow-x-auto no-scrollbar max-h-28 opacity-85"
-            >
-              {expandSnippetPlainText(s.body)}
-            </pre>
-          </div>
-        ))}
-      </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onInsertSnippet && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onInsertSnippet(expandSnippetPlainText(s.body));
+                            onCloseSettings?.();
+                          }}
+                          style={{
+                            backgroundColor:
+                              'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))',
+                            color: 'var(--accent-primary)'
+                          }}
+                          className="h-6 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:brightness-95 active:scale-95 transition-all"
+                          title={pick('Chèn vào tệp đang mở', 'Insert into active editor')}
+                        >
+                          <ArrowDownToLine size={10.5} />
+                          <span>{pick('Chèn', 'Insert')}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(s)}
+                        style={{
+                          backgroundColor: 'var(--bg-panel-alt)',
+                          color: copiedId === s.id ? '#10B981' : 'var(--text-secondary)'
+                        }}
+                        className="w-6 h-6 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] transition-colors"
+                        title={pick('Sao chép', 'Copy')}
+                      >
+                        {copiedId === s.id ? <Check size={11} /> : <Copy size={11} />}
+                      </button>
+                      {!s.builtIn && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleEdit(s)}
+                            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+                            className="w-6 h-6 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] transition-colors"
+                            title={pick('Sửa', 'Edit')}
+                          >
+                            <Pencil size={10.5} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteCustomSnippet(s.id)}
+                            style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                            className="w-6 h-6 rounded-full flex items-center justify-center text-rose-500 hover:bg-rose-500/15 transition-colors"
+                            title={pick('Xóa', 'Delete')}
+                          >
+                            <Trash2 size={10.5} />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="px-3.5 pb-3">
+                      <pre
+                        style={{
+                          backgroundColor: 'var(--bg-panel-alt)',
+                          color: 'var(--text-primary)'
+                        }}
+                        className="p-2.5 rounded-xl font-mono text-[11px] leading-relaxed overflow-x-auto no-scrollbar max-h-40 select-text"
+                      >
+                        {expandSnippetPlainText(s.body)}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
     </div>
   );
 };

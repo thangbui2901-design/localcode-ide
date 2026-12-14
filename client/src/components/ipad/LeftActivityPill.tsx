@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { IpadRightTool } from './IpadFloatingDock';
 import { useI18n } from '../../utils/i18n';
+import { GitHubLogo } from '../GitHubLogo';
 
 interface LeftActivityPillProps {
   sidebarView: 'explorer' | 'search' | 'outline' | null;
@@ -24,6 +25,7 @@ interface LeftActivityPillProps {
   bottomOpen: boolean;
   rightTool: IpadRightTool;
   showAiTool?: boolean;
+  githubChangeCount?: number;
   trackpadOpen: boolean;
   hardwareKeyboardMode: boolean;
   shortcutsHudOpen: boolean;
@@ -47,6 +49,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
   bottomOpen,
   rightTool,
   showAiTool = true,
+  githubChangeCount = 0,
   trackpadOpen,
   hardwareKeyboardMode,
   shortcutsHudOpen,
@@ -93,11 +96,13 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
         ? 1
         : showAiTool && rightTool === 'ai'
           ? 2
-          : rightConsoleActive
+          : rightTool === 'github'
             ? 2 + aiSlotOffset
-            : trackpadOpen
+            : rightConsoleActive
               ? 3 + aiSlotOffset
-              : -1;
+              : trackpadOpen
+                ? 4 + aiSlotOffset
+                : -1;
 
   const bottomActiveIndex = shortcutsHudOpen ? 1 : hardwareKeyboardMode ? 0 : -1;
 
@@ -221,6 +226,37 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
 
             <button
               type="button"
+              onClick={() => onToggleRightTool('github')}
+              title={
+                githubChangeCount > 0
+                  ? pick(
+                      `GitHub Source Control — ${githubChangeCount} thay đổi chưa Push (⌘⇧G)`,
+                      `GitHub Source Control — ${githubChangeCount} pending change${githubChangeCount > 1 ? 's' : ''} (⌘⇧G)`
+                    )
+                  : pick('GitHub Source Control — Push / Pull (⌘⇧G)', 'GitHub Source Control — Push / Pull (⌘⇧G)')
+              }
+              style={{
+                color: rightTool === 'github' ? 'var(--accent-primary)' : 'var(--text-secondary)'
+              }}
+              className="relative z-10 w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] active:scale-90 transition-all duration-200 shrink-0"
+            >
+              <GitHubLogo size={15.5} />
+              {githubChangeCount > 0 && (
+                <span
+                  style={{
+                    backgroundColor: 'var(--accent-primary)',
+                    color: '#FFFFFF',
+                    boxShadow: '0 2px 6px -1px var(--accent-glow)'
+                  }}
+                  className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-bold leading-none flex items-center justify-center tabular-nums"
+                >
+                  {githubChangeCount > 99 ? '99+' : githubChangeCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={onToggleConsoleDock}
               title={
                 consoleDock === 'right'
@@ -242,7 +278,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
               style={{
                 color: trackpadOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
                 backgroundColor:
-                  trackpadOpen && middleActiveIndex !== 3 + aiSlotOffset
+                  trackpadOpen && middleActiveIndex !== 4 + aiSlotOffset
                     ? 'color-mix(in srgb, var(--text-primary) 10%, transparent)'
                     : undefined
               }}

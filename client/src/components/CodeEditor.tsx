@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { EditorSettings, SupportedLanguage, WorkspaceFile } from '../types/ide';
 import { getAllSnippets } from '../services/snippetsStore';
+import { formatCodeAsync } from '../services/codeFormatter';
 
 export interface EditorCodeSelection {
   filePath: string;
@@ -29,6 +30,7 @@ interface CodeEditorProps {
   settings: EditorSettings;
   breakpoint: 'mobile' | 'tablet' | 'desktop';
   editorRef?: React.MutableRefObject<monaco.editor.IStandaloneCodeEditor | null>;
+  initialCursor?: { line: number; column: number } | null;
   typingSound?: boolean;
   onChange: (value: string) => void;
   onSave: () => void;
@@ -126,6 +128,28 @@ function ensureMonacoWebAndCppSupport() {
   } catch {
     // Bỏ qua nếu đã đăng ký
   }
+
+  // Đăng ký bộ Format Code offline (Shift+Alt+F / Format Document) dùng Prettier cho Web & bộ chuẩn cho C++/Python
+  try {
+    const formattableLangs = ['cpp', 'c', 'python', 'html', 'css', 'javascript', 'json'] as const;
+    for (const monacoLang of formattableLangs) {
+      monaco.languages.registerDocumentFormattingEditProvider(monacoLang, {
+        async provideDocumentFormattingEdits(model, options) {
+          const original = model.getValue();
+          const res = await formatCodeAsync(original, monacoLang, options.tabSize || 4);
+          if (res.error || !res.changed) return [];
+          return [
+            {
+              range: model.getFullModelRange(),
+              text: res.formatted
+            }
+          ];
+        }
+      });
+    }
+  } catch {
+    // Bỏ qua nếu đã đăng ký
+  }
 }
 
 function mapToMonacoLanguage(lang: SupportedLanguage): string {
@@ -189,6 +213,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   settings,
   breakpoint,
   editorRef,
+  initialCursor,
   typingSound = true,
   onChange,
   onSave,
@@ -532,6 +557,45 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   }, [file?.path, file?.content, file?.language, isAssetFile]);
 
+  // Restore saved cursor position whenever switching to a different file path
+  const lastRestoredPathRef = useRef<string | null>(null);
+  useEffect(() => {
+    const editor = instanceRef.current;
+    if (!editor || !file || isAssetFile) return;
+    if (lastRestoredPathRef.current === file.path) return;
+    lastRestoredPathRef.current = file.path;
+    if (!initialCursor) return;
+    const model = editor.getModel();
+    if (!model) return;
+    const clampedLine = Math.min(Math.max(1, initialCursor.line), model.getLineCount());
+    const clampedCol = Math.min(Math.max(1, initialCursor.column), model.getLineMaxColumn(clampedLine));
+    editor.setPosition({ lineNumber: clampedLine, column: clampedCol });
+    editor.revealPositionInCenterIfOutsideViewport({ lineNumber: clampedLine, column: clampedCol });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file?.path, isCodeFile, isAssetFile]);
+
+  useEffect(() => {
+    const editor = instanceRef.current;
+    if (!editor) return;
+
+    const applyPerfOptions = () => {
+      const perf = document.documentElement.getAttribute('data-perf-mode') === 'true';
+      editor.updateOptions({
+        smoothScrolling: !perf,
+        cursorSmoothCaretAnimation: perf ? 'off' : 'on',
+        cursorBlinking: perf ? 'solid' : 'smooth'
+      });
+    };
+
+    applyPerfOptions();
+    const obs = new MutationObserver(applyPerfOptions);
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-perf-mode']
+    });
+    return () => obs.disconnect();
+  }, [isCodeFile]);
+
   useEffect(() => {
     const editor = instanceRef.current;
     if (!editor) return;
@@ -552,6 +616,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         : false,
       suggestOnTriggerCharacters: settings.suggestOnTriggerCharacters
     });
+
+    const primaryFont = settings.fontFamily.split(',')[0]?.trim().replace(/^['"]|['"]$/g, '');
+    if (primaryFont && document.fonts?.load) {
+      void document.fonts.load(`${settings.fontSize}px "${primaryFont}"`).then(() => {
+        monaco.editor.remeasureFonts();
+      });
+    }
   }, [settings, breakpoint]);
 
   if (file && isAssetFile) {

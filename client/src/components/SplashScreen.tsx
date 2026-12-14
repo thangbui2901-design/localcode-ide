@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { isNativeMotionAvailable, runNativeWelcomeMagicMove } from '../utils/nativeMotion';
 import { useI18n } from '../utils/i18n';
+import type { ActiveSeason } from '../utils/visualPrefs';
+import { ChristmasSplashScene, TetSplashScene } from './SeasonalSplashScenes';
 
 interface SplashScreenProps {
   themeMode: 'dark' | 'light';
   bgHex?: string;
   accentColor?: string;
+  activeSeason?: ActiveSeason;
   onExitStart?: () => void;
   onFinish: () => void;
 }
@@ -51,6 +54,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   themeMode,
   bgHex,
   accentColor = '#3B82F6',
+  activeSeason = 'none',
   onExitStart,
   onFinish
 }) => {
@@ -79,8 +83,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
     if (exitStartedRef.current) return;
     exitStartedRef.current = true;
 
-    // Ưu tiên Native Swift CoreAnimation trên bản app .ipa iPadOS/iOS
-    if (isNativeMotionAvailable()) {
+    // Ưu tiên Native Swift CoreAnimation trên bản app .ipa iPadOS/iOS (chế độ thường)
+    if (activeSeason === 'none' && isNativeMotionAvailable()) {
       try {
         const srcRect = logoWrapRef.current?.getBoundingClientRect();
         const dstEl = document.querySelector('[data-home-logo="true"]') as HTMLElement | null;
@@ -131,16 +135,17 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   };
 
   useEffect(() => {
+    const holdMs = activeSeason !== 'none' ? 2350 : 1260;
     const timer = schedule(() => {
       triggerWarpZoom(760, true);
-    }, 1260);
+    }, holdMs);
 
     return () => {
       window.clearTimeout(timer);
       timersRef.current.forEach((id) => window.clearTimeout(id));
       timersRef.current = [];
     };
-  }, []);
+  }, [activeSeason]);
 
   const handleSkip = () => {
     triggerWarpZoom(680, false);
@@ -167,6 +172,32 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
     : isWindup
       ? 'transform 0.15s cubic-bezier(0.4, 0, 0.2, 1)'
       : 'none';
+
+  if (activeSeason === 'christmas') {
+    return (
+      <ChristmasSplashScene
+        isWindup={isWindup}
+        isWarping={isWarping}
+        logoWrapRef={logoWrapRef}
+        logoStageTransform={logoStageTransform}
+        logoStageTransition={logoStageTransition}
+        onSkip={handleSkip}
+      />
+    );
+  }
+
+  if (activeSeason === 'tet') {
+    return (
+      <TetSplashScene
+        isWindup={isWindup}
+        isWarping={isWarping}
+        logoWrapRef={logoWrapRef}
+        logoStageTransform={logoStageTransform}
+        logoStageTransition={logoStageTransition}
+        onSkip={handleSkip}
+      />
+    );
+  }
 
   return (
     <div

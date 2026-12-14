@@ -49,7 +49,15 @@ function getNativeMotionPlugin(): NativeMotionCapPlugin | null {
   return plugin;
 }
 
+function isPerfModeReducedMotion(): boolean {
+  return (
+    typeof document !== 'undefined' &&
+    document.documentElement.getAttribute('data-perf-mode') === 'true'
+  );
+}
+
 export function isNativeMotionAvailable(): boolean {
+  if (isPerfModeReducedMotion()) return false;
   return getNativeMotionPlugin() !== null;
 }
 
@@ -108,6 +116,10 @@ export async function runNativePageTransition(
   commitNavigation: () => void,
   durationSec = 0.42
 ): Promise<boolean> {
+  if (isPerfModeReducedMotion()) {
+    commitNavigation();
+    return false;
+  }
   const plugin = getNativeMotionPlugin();
   if (!plugin) return false;
 
@@ -187,6 +199,7 @@ export async function runNativeWelcomeMagicMove(options: {
  * Pháo giấy chúc mừng bằng Apple Metal `CAEmitterLayer` (siêu mượt 120Hz, 0 DOM node).
  */
 export function playNativeConfettiBurst(): boolean {
+  if (isPerfModeReducedMotion()) return false;
   const plugin = getNativeMotionPlugin();
   if (!plugin) return false;
   void plugin.playConfettiBurst().catch(() => {});

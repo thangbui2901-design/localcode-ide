@@ -162,7 +162,8 @@ export function runThemeRippleTransition(
 ): void {
   const prefersReduced =
     typeof window !== 'undefined' &&
-    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
+      document.documentElement.getAttribute('data-perf-mode') === 'true');
 
   if (prefersReduced) {
     applyVisualChange();

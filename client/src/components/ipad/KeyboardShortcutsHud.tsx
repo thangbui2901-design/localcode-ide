@@ -52,6 +52,7 @@ export const KeyboardShortcutsHud: React.FC<KeyboardShortcutsHudProps> = ({
         { keys: ['⌘', '⇧', 'A'], label: pick('Bảng nháp Apple Pencil', 'Apple Pencil Scratchpad') },
         { keys: ['⌘', '⇧', 'N'], label: pick('Đề bài & Ghi chú song song', 'Problem & Notes Side Pane') },
         { keys: ['⌘', '⇧', 'I'], label: pick('Trợ lý AI Gemini 4', 'Gemini 4 AI Assistant') },
+        { keys: ['⌘', '⇧', 'G'], label: pick('GitHub Source Control (Push / Pull)', 'GitHub Source Control (Push / Pull)') },
         { keys: ['Esc'], label: pick('Thoát chế độ Tập trung (Zen)', 'Exit Zen Mode') }
       ]
     }

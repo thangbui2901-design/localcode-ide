@@ -369,19 +369,19 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
         <div className="flex-1 min-h-0 flex flex-col">
           <div
             style={{ backgroundColor: 'var(--bg-panel)' }}
-            className="px-3 pb-1.5 flex items-center justify-between gap-2 text-xs shrink-0"
+            className="px-3.5 pb-2 flex items-center justify-between gap-2 text-xs shrink-0"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <FlaskConical size={13} className="text-sky-400 shrink-0" />
-              <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+              <FlaskConical size={13} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
+              <span className="font-semibold tracking-tight truncate" style={{ color: 'var(--text-primary)' }}>
                 Test Cases
               </span>
               {judgedCount > 0 && (
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums shrink-0 ${
                     passedCount === testCases.length
-                      ? 'bg-emerald-500/20 text-emerald-400'
-                      : 'bg-amber-500/20 text-amber-400'
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-amber-500/15 text-amber-400'
                   }`}
                 >
                   {pick('Đạt', 'Passed')} {passedCount}/{testCases.length}
@@ -393,10 +393,14 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
               <button
                 type="button"
                 onClick={handleAddTestCase}
-                style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-                className="px-2.5 py-1 rounded-lg font-medium flex items-center gap-1 btn-lift"
+                style={{
+                  backgroundColor: 'var(--bg-panel-alt)',
+                  color: 'var(--text-primary)',
+                  boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)'
+                }}
+                className="h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 hover:brightness-105 active:scale-95 transition-all"
               >
-                <Plus size={12} />
+                <Plus size={11.5} />
                 <span>{pick('Thêm', 'Add')}</span>
               </button>
               {onRunAllTests && (
@@ -404,7 +408,11 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                   type="button"
                   onClick={onRunAllTests}
                   disabled={isRunningTests || isRunning || testCases.length === 0}
-                  className="px-3 py-1 rounded-lg run-btn font-bold flex items-center gap-1.5 disabled:opacity-50 btn-lift"
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))',
+                    color: 'var(--accent-primary)'
+                  }}
+                  className="h-7 px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all disabled:opacity-45"
                 >
                   <Play size={10} fill="currentColor" />
                   <span>{isRunningTests ? pick('Đang chấm...', 'Judging...') : 'Run All'}</span>
@@ -413,10 +421,16 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5">
+          <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 pb-3 space-y-2">
             {testCases.length === 0 ? (
-              <div className="py-6 text-center space-y-2">
-                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <div
+                style={{
+                  backgroundColor: 'var(--bg-panel-alt)',
+                  boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                }}
+                className="py-7 px-4 rounded-2xl text-center space-y-2.5"
+              >
+                <p className="text-[12px] leading-relaxed max-w-sm mx-auto" style={{ color: 'var(--text-secondary)' }}>
                   {pick(
                     'Thêm Input & Expected Output để tự động chấm AC / WA cho C++ và Python.',
                     'Add Input & Expected Output to auto-judge AC / WA for C++ and Python.'
@@ -425,9 +439,13 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                 <button
                   type="button"
                   onClick={handleAddTestCase}
-                  className="px-3 py-1.5 rounded-xl accent-btn text-xs font-semibold inline-flex items-center gap-1.5 btn-lift"
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel))',
+                    color: 'var(--accent-primary)'
+                  }}
+                  className="h-7 px-3.5 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all"
                 >
-                  <Plus size={13} />
+                  <Plus size={12.5} />
                   <span>{pick('Tạo Test #1', 'Create Test #1')}</span>
                 </button>
               </div>
@@ -438,33 +456,36 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                 return (
                   <div
                     key={tc.id}
-                    style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                    className="rounded-xl p-2.5 space-y-2"
+                    style={{
+                      backgroundColor: 'var(--bg-panel-alt)',
+                      boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                    }}
+                    className="rounded-2xl p-3 space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                        <span className="text-[12px] font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
                           {tc.name || `Test #${index + 1}`}
                         </span>
                         {status === 'running' && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/20 text-sky-400 animate-pulse">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-400 animate-pulse">
                             {pick('Đang chạy...', 'Running...')}
                           </span>
                         )}
                         {status === 'ac' && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 inline-flex items-center gap-1">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 inline-flex items-center gap-1 tabular-nums">
                             <CheckCircle2 size={11} />
-                            AC {res?.elapsedMs !== undefined ? `• ${res.elapsedMs}ms` : ''}
+                            AC {res?.elapsedMs !== undefined ? `· ${res.elapsedMs}ms` : ''}
                           </span>
                         )}
                         {status === 'wa' && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-400 inline-flex items-center gap-1">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-400 inline-flex items-center gap-1 tabular-nums">
                             <XCircle size={11} />
-                            WA {res?.elapsedMs !== undefined ? `• ${res.elapsedMs}ms` : ''}
+                            WA {res?.elapsedMs !== undefined ? `· ${res.elapsedMs}ms` : ''}
                           </span>
                         )}
                         {status === 'err' && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-400 inline-flex items-center gap-1">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-400 inline-flex items-center gap-1">
                             <AlertTriangle size={11} />
                             ERR
                           </span>
@@ -477,9 +498,13 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                             type="button"
                             onClick={() => onRunSingleTest(tc)}
                             disabled={isRunningTests || isRunning}
-                            className="px-2.5 py-1 rounded-lg accent-btn text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50 btn-lift"
+                            style={{
+                              backgroundColor: 'var(--bg-panel)',
+                              color: 'var(--text-primary)'
+                            }}
+                            className="h-6 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 hover:text-[var(--accent-primary)] active:scale-95 transition-all disabled:opacity-45"
                           >
-                            <Play size={10} fill="currentColor" />
+                            <Play size={9.5} fill="currentColor" />
                             <span>{pick('Chạy', 'Run')}</span>
                           </button>
                         )}
@@ -487,7 +512,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                           type="button"
                           onClick={() => handleDeleteTestCase(tc.id)}
                           style={{ color: 'var(--text-secondary)' }}
-                          className="p-1.5 rounded-lg hover:bg-rose-500/15 hover:text-rose-400"
+                          className="w-6 h-6 rounded-full hover:bg-rose-500/15 hover:text-rose-400 flex items-center justify-center transition-colors"
                           title={pick('Xóa test case', 'Delete test case')}
                         >
                           <Trash2 size={12} />
@@ -498,7 +523,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
                         <label
-                          className="block text-[10px] uppercase tracking-wider mb-1"
+                          className="block text-[10px] font-medium uppercase tracking-wider mb-1 opacity-75"
                           style={{ color: 'var(--text-secondary)' }}
                         >
                           Input (stdin)
@@ -510,14 +535,15 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                           placeholder={pick('VD: 5\n3 1 4 1 5', 'e.g. 5\n3 1 4 1 5')}
                           style={{
                             backgroundColor: 'var(--bg-panel)',
-                            color: 'var(--text-primary)'
+                            color: 'var(--text-primary)',
+                            boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
                           }}
-                          className="w-full p-2 rounded-lg font-mono text-xs resize-y outline-none"
+                          className="w-full px-2.5 py-2 rounded-xl font-mono text-xs resize-y outline-none"
                         />
                       </div>
                       <div>
                         <label
-                          className="block text-[10px] uppercase tracking-wider mb-1"
+                          className="block text-[10px] font-medium uppercase tracking-wider mb-1 opacity-75"
                           style={{ color: 'var(--text-secondary)' }}
                         >
                           Expected Output
@@ -531,26 +557,33 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                           placeholder={pick('VD: 1 1 3 4 5', 'e.g. 1 1 3 4 5')}
                           style={{
                             backgroundColor: 'var(--bg-panel)',
-                            color: 'var(--text-primary)'
+                            color: 'var(--text-primary)',
+                            boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
                           }}
-                          className="w-full p-2 rounded-lg font-mono text-xs resize-y outline-none"
+                          className="w-full px-2.5 py-2 rounded-xl font-mono text-xs resize-y outline-none"
                         />
                       </div>
                     </div>
 
                     {res && res.status !== 'idle' && res.status !== 'running' && (
                       <div
-                        style={{ backgroundColor: 'var(--bg-panel)' }}
-                        className="rounded-lg p-2 text-xs font-mono space-y-1"
+                        style={{
+                          backgroundColor: 'var(--bg-panel)',
+                          boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                        }}
+                        className="rounded-xl px-2.5 py-2 text-xs font-mono space-y-1"
                       >
-                        <div className="text-[10px] uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
-                          Actual Output:
+                        <div className="text-[10px] font-sans font-medium uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>
+                          Actual Output
                         </div>
                         <pre className="whitespace-pre-wrap break-words" style={{ color: 'var(--text-primary)' }}>
                           {res.actualOutput || pick('(trống)', '(empty)')}
                         </pre>
                         {res.stderr && (
-                          <pre className="whitespace-pre-wrap break-words text-rose-400 pt-1 border-t border-white/5">
+                          <pre
+                            style={{ borderTop: '1px solid color-mix(in srgb, var(--text-primary) 6%, transparent)' }}
+                            className="whitespace-pre-wrap break-words text-rose-400 pt-1.5"
+                          >
                             {res.stderr}
                           </pre>
                         )}
@@ -569,84 +602,126 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
         <div className="flex-1 min-h-0 flex flex-col">
           <div
             style={{ backgroundColor: 'var(--bg-panel)' }}
-            className="px-3 pb-1.5 flex items-center justify-between gap-2 text-xs shrink-0"
+            className="px-3.5 pb-2 flex items-center justify-between gap-2 text-xs shrink-0"
           >
             <label
-              className="flex items-center gap-2 cursor-pointer select-none"
+              className="flex items-center gap-2 cursor-pointer select-none text-[11.5px]"
               style={{ color: 'var(--text-secondary)' }}
             >
               <input
                 type="checkbox"
                 checked={autoEof}
                 onChange={(e) => onChangeAutoEof(e.target.checked)}
-                className="accent-sky-500"
+                style={{ accentColor: 'var(--accent-primary)' }}
               />
               <span>{pick('Tự gửi EOF', 'Auto-send EOF')}</span>
             </label>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {hasPresetInput && (
                 <button
+                  type="button"
                   onClick={() => onChangeStdinPreset('')}
                   style={{ color: 'var(--text-secondary)' }}
-                  className="px-2 py-1 rounded-lg hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                  className="h-7 px-2.5 rounded-full text-[11px] font-medium hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] transition-colors"
                 >
                   {pick('Xóa', 'Clear')}
                 </button>
               )}
               <button
+                type="button"
                 onClick={() => {
                   setActiveTab('terminal');
                   onRunWithInput();
                 }}
                 disabled={isRunning}
-                className="px-2.5 py-1 rounded-lg run-btn font-bold flex items-center gap-1 btn-lift"
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))',
+                  color: 'var(--accent-primary)'
+                }}
+                className="h-7 px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all disabled:opacity-45"
               >
-                <Play size={11} fill="currentColor" />
+                <Play size={10} fill="currentColor" />
                 <span>{pick('Chạy với Input', 'Run with Input')}</span>
               </button>
             </div>
           </div>
 
-          <textarea
-            value={stdinPreset}
-            onChange={(e) => onChangeStdinPreset(e.target.value)}
-            placeholder={pick(
-              'Dán dữ liệu đầu vào (stdin) tại đây...\nVí dụ:\n5\n42 17 8 99 23',
-              'Paste program input (stdin) here...\nExample:\n5\n42 17 8 99 23'
-            )}
-            style={{
-              backgroundColor: 'var(--bg-panel)',
-              color: 'var(--text-primary)'
-            }}
-            className="flex-1 w-full p-3 font-mono text-[13px] leading-relaxed resize-none outline-none placeholder:font-sans placeholder:opacity-55"
-          />
+          <div className="flex-1 min-h-0 px-3 pb-3 flex">
+            <textarea
+              value={stdinPreset}
+              onChange={(e) => onChangeStdinPreset(e.target.value)}
+              placeholder={pick(
+                'Dán dữ liệu đầu vào (stdin) tại đây...\nVí dụ:\n5\n42 17 8 99 23',
+                'Paste program input (stdin) here...\nExample:\n5\n42 17 8 99 23'
+              )}
+              style={{
+                backgroundColor: 'var(--bg-panel-alt)',
+                color: 'var(--text-primary)',
+                boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
+              }}
+              className="flex-1 w-full p-3 rounded-2xl font-mono text-[13px] leading-relaxed resize-none outline-none placeholder:font-sans placeholder:opacity-50"
+            />
+          </div>
         </div>
       )}
 
       {/* TAB: PROBLEMS */}
       {activeTab === 'problems' && (
-        <div className="flex-1 overflow-y-auto p-2 space-y-1 text-xs">
+        <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 pb-3 text-xs">
           {diagnostics.length === 0 ? (
-            <div className="p-3" style={{ color: 'var(--text-secondary)' }}>
-              {pick('Không phát hiện lỗi cú pháp hoặc cảnh báo nào.', 'No syntax errors or warnings detected.')}
+            <div className="py-8 px-4 text-center space-y-1.5">
+              <CheckCircle2 size={20} className="mx-auto text-emerald-400 opacity-85" />
+              <div className="text-[12px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {pick('Không có lỗi nào', 'No problems detected')}
+              </div>
+              <p className="text-[11px] opacity-70" style={{ color: 'var(--text-secondary)' }}>
+                {pick('Không phát hiện lỗi cú pháp hoặc cảnh báo trong mã nguồn.', 'Your workspace has no syntax errors or linter warnings.')}
+              </p>
             </div>
           ) : (
-            diagnostics.map((d, idx) => (
-              <div
-                key={idx}
-                onClick={() => onJumpToDiagnostic(d)}
-                className="px-3 py-2 rounded-xl hover:bg-[var(--bg-elevated)] cursor-pointer flex items-start justify-between gap-2 transition-colors"
-              >
-                <div className="flex items-start gap-2">
-                  <span className={d.severity === 'error' ? 'text-rose-400' : 'text-amber-400'}>●</span>
-                  <span style={{ color: 'var(--text-primary)' }}>{d.message}</span>
-                </div>
-                <span className="shrink-0 font-mono" style={{ color: 'var(--text-secondary)' }}>
-                  {d.fileName} [{d.line}:{d.column}]
-                </span>
-              </div>
-            ))
+            <div
+              style={{
+                backgroundColor: 'var(--bg-panel-alt)',
+                boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
+              }}
+              className="rounded-2xl overflow-hidden"
+            >
+              {diagnostics.map((d, idx) => (
+                <button
+                  key={`${d.fileName}:${d.line}:${d.column}:${idx}`}
+                  type="button"
+                  onClick={() => onJumpToDiagnostic(d)}
+                  style={{
+                    borderTop:
+                      idx > 0
+                        ? '1px solid color-mix(in srgb, var(--text-primary) 5%, transparent)'
+                        : undefined
+                  }}
+                  className="w-full text-left px-3 py-2.5 hover:bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] cursor-pointer flex items-start justify-between gap-3 transition-colors"
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    {d.severity === 'error' ? (
+                      <XCircle size={13.5} className="text-rose-400 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertTriangle size={13.5} className="text-amber-400 shrink-0 mt-0.5" />
+                    )}
+                    <span className="text-[12px] leading-snug break-words" style={{ color: 'var(--text-primary)' }}>
+                      {d.message}
+                    </span>
+                  </div>
+                  <span
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      color: 'var(--text-secondary)'
+                    }}
+                    className="shrink-0 px-2 py-0.5 rounded-md font-mono text-[10px] tabular-nums"
+                  >
+                    {d.fileName}:{d.line}:{d.column}
+                  </span>
+                </button>
+              ))}
+            </div>
           )}
         </div>
       )}

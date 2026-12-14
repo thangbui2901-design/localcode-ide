@@ -415,6 +415,75 @@ let activePythonKill: (() => void) | null = null;
 let persistentClangWorker: Worker | null = null;
 let activeClangKill: (() => void) | null = null;
 let activeCppAbort: AbortController | null = null;
+let pythonIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let clangIdleTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Auto-release heavy WASM / Pyodide workers after 4 minutes idle to stay under iPadOS WKWebView RAM ceiling */
+const RUNTIME_IDLE_RELEASE_MS = 4 * 60 * 1000;
+
+function clearIdleTimers(): void {
+  if (pythonIdleTimer !== null) {
+    clearTimeout(pythonIdleTimer);
+    pythonIdleTimer = null;
+  }
+  if (clangIdleTimer !== null) {
+    clearTimeout(clangIdleTimer);
+    clangIdleTimer = null;
+  }
+}
+
+function schedulePythonIdleRelease(): void {
+  if (pythonIdleTimer !== null) clearTimeout(pythonIdleTimer);
+  pythonIdleTimer = setTimeout(() => {
+    pythonIdleTimer = null;
+    if (!activePythonKill && persistentPythonWorker) {
+      persistentPythonWorker.terminate();
+      persistentPythonWorker = null;
+    }
+  }, RUNTIME_IDLE_RELEASE_MS);
+}
+
+function scheduleClangIdleRelease(): void {
+  if (clangIdleTimer !== null) clearTimeout(clangIdleTimer);
+  clangIdleTimer = setTimeout(() => {
+    clangIdleTimer = null;
+    if (!activeClangKill && persistentClangWorker) {
+      persistentClangWorker.terminate();
+      persistentClangWorker = null;
+    }
+  }, RUNTIME_IDLE_RELEASE_MS);
+}
+
+/**
+ * Release idle Python (Pyodide) and C/C++ (Clang WASM) Web Workers to reclaim 150–400 MB RAM on iPad.
+ * Safe to call anytime — never kills a currently running execution; workers auto-respawn on next Run.
+ */
+export function releaseIdleRuntimes(): { releasedPython: boolean; releasedClang: boolean } {
+  let releasedPython = false;
+  let releasedClang = false;
+
+  if (!activePythonKill && persistentPythonWorker) {
+    persistentPythonWorker.terminate();
+    persistentPythonWorker = null;
+    releasedPython = true;
+    if (pythonIdleTimer !== null) {
+      clearTimeout(pythonIdleTimer);
+      pythonIdleTimer = null;
+    }
+  }
+
+  if (!activeClangKill && persistentClangWorker) {
+    persistentClangWorker.terminate();
+    persistentClangWorker = null;
+    releasedClang = true;
+    if (clangIdleTimer !== null) {
+      clearTimeout(clangIdleTimer);
+      clangIdleTimer = null;
+    }
+  }
+
+  return { releasedPython, releasedClang };
+}
 
 function stripAnsi(text: string): string {
   return text.replace(ANSI_REGEX, '');
@@ -440,6 +509,7 @@ function markOfflineCppPreloaded(): void {
  * Dừng khẩn cấp tiến trình Python/Clang Worker (vòng lặp vô hạn) hoặc hủy request C/C++ Cloud
  */
 export function terminateCloudExecution(): void {
+  clearIdleTimers();
   if (activePythonKill) {
     if (persistentPythonWorker) {
       persistentPythonWorker.terminate();
@@ -565,6 +635,7 @@ function runCppInClangWasmWorker(
       if (msg.type === 'done') {
         cleanup();
         markOfflineCppPreloaded();
+        scheduleClangIdleRelease();
         resolve({
           exitCode: Number(msg.exitCode) || 0,
           elapsedMs: Number(msg.elapsedMs) || Math.round(performance.now() - startTime),
@@ -657,6 +728,7 @@ function runPythonInWorker(
 
       if (msg.type === 'done') {
         cleanup();
+        schedulePythonIdleRelease();
         resolve({
           exitCode: Number(msg.exitCode) || 0,
           elapsedMs: Number(msg.elapsedMs) || Math.round(performance.now() - startTime),

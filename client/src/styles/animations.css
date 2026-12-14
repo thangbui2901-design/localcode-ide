@@ -1443,3 +1443,242 @@ input[type='range'].ios-slider::-moz-range-thumb {
     0 6px 16px -6px var(--accent-glow);
 }
 
+/* ==================== SEASONAL HOME AMBIENT (GPU-ONLY, ZERO LAYOUT THRASH) ==================== */
+@keyframes seasonalSnowFall {
+  0% {
+    transform: translate3d(0, -16px, 0) scale(0.9);
+  }
+  50% {
+    transform: translate3d(var(--seasonal-drift, 20px), 52vh, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(calc(var(--seasonal-drift, 20px) * -0.4), 104vh, 0) scale(0.85);
+  }
+}
+
+@keyframes seasonalPetalFall {
+  0% {
+    transform: translate3d(0, -18px, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(var(--seasonal-drift, 24px), 52vh, 0) rotate(140deg);
+  }
+  100% {
+    transform: translate3d(calc(var(--seasonal-drift, 24px) * -0.5), 104vh, 0) rotate(290deg);
+  }
+}
+
+.seasonal-snow-flake {
+  position: absolute;
+  top: -12px;
+  border-radius: 9999px;
+  will-change: transform;
+  animation-name: seasonalSnowFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.seasonal-tet-petal {
+  position: absolute;
+  top: -14px;
+  border-radius: 70% 30% 70% 30% / 60% 40% 60% 40%;
+  will-change: transform;
+  animation-name: seasonalPetalFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+[data-perf-mode='true'] .seasonal-snow-flake,
+[data-perf-mode='true'] .seasonal-tet-petal {
+  display: none !important;
+}
+
+@keyframes seasonalTwinkle {
+  0%,
+  100% {
+    opacity: 0.58;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.seasonal-bulb-twinkle {
+  animation: seasonalTwinkle 3.2s ease-in-out infinite;
+}
+
+[data-perf-mode='true'] .seasonal-bulb-twinkle {
+  animation: none !important;
+  opacity: 0.85;
+}
+
+/* ==================== GRAND HOLIDAY SPLASH SCREEN ANIMATIONS ==================== */
+@keyframes splashAuroraSweep {
+  0% {
+    transform: translate3d(-6%, 0, 0) scale(1.04) rotate(-2deg);
+    opacity: 0.62;
+  }
+  50% {
+    transform: translate3d(6%, -3%, 0) scale(1.1) rotate(2deg);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(-6%, 0, 0) scale(1.04) rotate(-2deg);
+    opacity: 0.62;
+  }
+}
+
+@keyframes splashSleighGlide {
+  0% {
+    transform: translate3d(-18vw, 18px, 0) scale(0.86) rotate(-5deg);
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(112vw, -44px, 0) scale(1.05) rotate(-8deg);
+    opacity: 0;
+  }
+}
+
+@keyframes splashLanternSway {
+  0%,
+  100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes splashMandalaSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes splashFireworkBurst {
+  0% {
+    transform: scale(0.12);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  72% {
+    transform: scale(1.08);
+    opacity: 0.92;
+  }
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+}
+
+@keyframes splashFireworkCore {
+  0% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  20% {
+    transform: scale(1.25);
+    opacity: 1;
+  }
+  60% {
+    transform: scale(0.6);
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(0.1);
+    opacity: 0;
+  }
+}
+
+@keyframes splashFloatBob {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-4deg);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) rotate(4deg);
+  }
+}
+
+@keyframes splashGoldShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes splashBadgeRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.splash-aurora {
+  will-change: transform, opacity;
+  animation: splashAuroraSweep 6s ease-in-out infinite;
+}
+
+.splash-sleigh {
+  will-change: transform, opacity;
+  animation: splashSleighGlide 2.75s cubic-bezier(0.22, 0.61, 0.36, 1) 0.1s forwards;
+}
+
+.splash-lantern-sway {
+  transform-origin: top center;
+  will-change: transform;
+  animation: splashLanternSway 3.4s ease-in-out infinite;
+}
+
+.splash-mandala-spin {
+  will-change: transform;
+  animation: splashMandalaSpin 22s linear infinite;
+}
+
+.splash-firework-burst {
+  will-change: transform, opacity;
+  animation: splashFireworkBurst 1.65s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.splash-firework-core {
+  will-change: transform, opacity;
+  animation: splashFireworkCore 1.65s ease-out infinite;
+}
+
+.splash-float-bob {
+  will-change: transform;
+  animation: splashFloatBob 3s ease-in-out infinite;
+}
+
+.splash-gold-text {
+  background-size: 220% auto;
+  animation: splashGoldShimmer 3.2s linear infinite;
+}
+
+.splash-badge-rise {
+  animation: splashBadgeRise 0.55s var(--ease-ios-spring) 0.35s both;
+}
+
+
+
+

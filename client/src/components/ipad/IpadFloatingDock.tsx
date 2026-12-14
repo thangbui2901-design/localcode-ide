@@ -11,7 +11,7 @@ import {
   KeyboardOff
 } from 'lucide-react';
 
-export type IpadRightTool = 'scratchpad' | 'notes' | 'ai' | null;
+export type IpadRightTool = 'scratchpad' | 'notes' | 'ai' | 'github' | null;
 
 interface IpadFloatingDockProps {
   consoleDock: 'bottom' | 'right';

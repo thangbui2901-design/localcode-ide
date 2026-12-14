@@ -18,6 +18,9 @@ import {
   Search,
   Settings,
   Columns,
+  Columns2,
+  Rows2,
+  ArrowLeftRight,
   Sparkles,
   Wand2,
   Download,
@@ -37,8 +40,11 @@ import {
   Command,
   ListTree,
   ChevronRight,
-  History
+  History,
+  BookOpen
 } from 'lucide-react';
+import { GitHubLogo } from './components/GitHubLogo';
+import { SeasonalHeaderGarland, SeasonalLogoCharm } from './components/SeasonalAmbient';
 import {
   CompilerSettings,
   EditorSettings,
@@ -56,20 +62,34 @@ import { useLocalSnapshots } from './hooks/useLocalSnapshots';
 import type { FileSnapshot } from './services/localSnapshots';
 import { useI18n } from './utils/i18n';
 import {
+  WorkspaceProfile,
+  WorkspaceTemplate,
   createIdbFolder,
+  createWorkspace,
   deleteIdbEntry,
+  deleteWorkspace,
   exportIdbWorkspaceJson,
+  getActiveWorkspace,
   importIdbWorkspaceJson,
+  listWorkspaces,
   loadIdbWorkspace,
   renameIdbEntry,
-  saveIdbFile
+  renameWorkspace,
+  saveIdbFile,
+  setActiveWorkspaceId
 } from './services/indexedDbWorkspace';
 import {
   executeWithPiston,
   isOfflineCppPreloaded,
   preloadOfflineCppCompiler,
+  releaseIdleRuntimes,
   terminateCloudExecution
 } from './services/pistonRunner';
+import {
+  CursorPosition,
+  loadWorkspaceSession,
+  saveWorkspaceSession
+} from './services/sessionPersistence';
 import { ExplorerSidebar } from './components/ExplorerSidebar';
 import { SearchSidebar } from './components/SearchSidebar';
 import { CodeEditor, EditorCodeSelection } from './components/CodeEditor';
@@ -95,6 +115,9 @@ const SettingsModal = lazy(() =>
 const WebPreviewPane = lazy(() =>
   import('./components/WebPreviewPane').then((m) => ({ default: m.WebPreviewPane }))
 );
+const MarkdownPreviewPane = lazy(() =>
+  import('./components/MarkdownPreviewPane').then((m) => ({ default: m.MarkdownPreviewPane }))
+);
 const PencilScratchpad = lazy(() =>
   import('./components/ipad/PencilScratchpad').then((m) => ({ default: m.PencilScratchpad }))
 );
@@ -104,12 +127,25 @@ const ProblemNotesPane = lazy(() =>
 const AiAssistantPane = lazy(() =>
   import('./components/ipad/AiAssistantPane').then((m) => ({ default: m.AiAssistantPane }))
 );
+const GitHubPanel = lazy(() =>
+  import('./components/ipad/GitHubPanel').then((m) => ({ default: m.GitHubPanel }))
+);
 import type { AiAutoPromptRequest } from './components/ipad/AiAssistantPane';
 import { AiSettings, loadAiSettings, saveAiSettings } from './services/geminiAi';
+import {
+  GitHubFileChange,
+  GitHubSettings,
+  computeWorkspaceDiff,
+  loadGitHubSettings,
+  loadRemoteBaseline,
+  saveGitHubSettings
+} from './services/githubSync';
+import { formatCodeAsync } from './services/codeFormatter';
+import { fixJavaScript, lintJavaScript } from './services/jsLinter';
 const DiffViewerModal = lazy(() =>
   import('./components/ipad/DiffViewerModal').then((m) => ({ default: m.DiffViewerModal }))
 );
-import type { AiDiffProposal, DiffModalMode } from './components/ipad/DiffViewerModal';
+import type { AiDiffProposal, DiffModalMode, GitDiffPreview } from './components/ipad/DiffViewerModal';
 const VirtualTrackpad = lazy(() =>
   import('./components/ipad/VirtualTrackpad').then((m) => ({ default: m.VirtualTrackpad }))
 );
@@ -123,6 +159,7 @@ import {
   ACCENT_PRESETS,
   VisualPreferences,
   loadVisualPreferences,
+  resolveActiveSeason,
   resolveWallpaperStyle,
   saveVisualPreferences
 } from './utils/visualPrefs';
@@ -580,10 +617,12 @@ export default function App() {
       root.style.removeProperty('--bg-active');
     }
 
-    root.setAttribute('data-glow-caret', visualPrefs.glowCaret ? 'on' : 'off');
-    root.setAttribute('data-wallpaper-active', wallpaperStyle ? 'true' : 'false');
-    root.style.setProperty('--glass-blur', `${visualPrefs.glassBlur}px`);
-    root.style.setProperty('--glass-opacity', `${visualPrefs.glassOpacity}%`);
+    const perfOn = Boolean(visualPrefs.performanceMode);
+    root.setAttribute('data-perf-mode', perfOn ? 'true' : 'false');
+    root.setAttribute('data-glow-caret', !perfOn && visualPrefs.glowCaret ? 'on' : 'off');
+    root.setAttribute('data-wallpaper-active', !perfOn && wallpaperStyle ? 'true' : 'false');
+    root.style.setProperty('--glass-blur', perfOn ? '0px' : `${visualPrefs.glassBlur}px`);
+    root.style.setProperty('--glass-opacity', perfOn ? '98%' : `${visualPrefs.glassOpacity}%`);
   }, [activeAccentOverride, visualPrefs, wallpaperStyle]);
 
   const [mode, setMode] = useState<ExecutionMode>('standalone');
@@ -594,9 +633,12 @@ export default function App() {
   const [primaryPath, setPrimaryPath] = useState<string | null>(null);
   const [secondaryPath, setSecondaryPath] = useState<string | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
+  const [splitLayoutOverride, setSplitLayoutOverride] = useState<'auto' | 'horizontal' | 'vertical'>('auto');
   const [activePane, setActivePane] = useState<'primary' | 'secondary'>('primary');
 
   const [livePreviewOpen, setLivePreviewOpen] = useState(false);
+  const [markdownPreviewOpen, setMarkdownPreviewOpen] = useState(false);
+  const [eslintFixableCount, setEslintFixableCount] = useState(0);
   const [previewHtmlPath, setPreviewHtmlPath] = useState<string | null>(null);
   const [liveRevision, setLiveRevision] = useState(0);
 
@@ -620,9 +662,9 @@ export default function App() {
   const [renderedSidebarView, setRenderedSidebarView] = useState<'explorer' | 'search' | 'outline'>(
     'explorer'
   );
-  const [renderedRightKind, setRenderedRightKind] = useState<'scratchpad' | 'notes' | 'ai' | 'console'>(
-    'scratchpad'
-  );
+  const [renderedRightKind, setRenderedRightKind] = useState<
+    'scratchpad' | 'notes' | 'ai' | 'github' | 'console'
+  >('scratchpad');
   const [tabletDrawerMounted, setTabletDrawerMounted] = useState(false);
   const [tabletDrawerVisible, setTabletDrawerVisible] = useState(false);
 
@@ -672,6 +714,7 @@ export default function App() {
   const [diffOpen, setDiffOpen] = useState(false);
   const [diffModalMode, setDiffModalMode] = useState<DiffModalMode>('snapshots');
   const [aiDiffProposal, setAiDiffProposal] = useState<AiDiffProposal | null>(null);
+  const [gitDiffPreview, setGitDiffPreview] = useState<GitDiffPreview | null>(null);
   const {
     snapshotsStore,
     saveSnapshot,
@@ -691,6 +734,38 @@ export default function App() {
   const [aiAutoPrompt, setAiAutoPrompt] = useState<AiAutoPromptRequest | null>(null);
   const [editorSelection, setEditorSelection] = useState<EditorCodeSelection | null>(null);
   const aiMounted = useMountOnce(ipadRightTool === 'ai' || mobileAiOpen);
+  const [githubSettings, setGithubSettings] = useState<GitHubSettings>(() => loadGitHubSettings());
+  const [mobileGitHubOpen, setMobileGitHubOpen] = useState(false);
+  const githubMounted = useMountOnce(ipadRightTool === 'github' || mobileGitHubOpen);
+
+  const handleUpdateGitHubSettings = useCallback((patch: Partial<GitHubSettings>) => {
+    setGithubSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveGitHubSettings(next);
+      return next;
+    });
+  }, []);
+
+  const githubPendingCount = useMemo(() => {
+    if (!githubSettings.token.trim() || !githubSettings.owner || !githubSettings.repo) {
+      return 0;
+    }
+    const baseline = loadRemoteBaseline(
+      githubSettings.owner,
+      githubSettings.repo,
+      githubSettings.branch
+    );
+    if (!baseline) return 0;
+    return computeWorkspaceDiff(files, baseline.files, githubSettings.scopeFolder).length;
+  }, [
+    files,
+    githubSettings.token,
+    githubSettings.owner,
+    githubSettings.repo,
+    githubSettings.branch,
+    githubSettings.scopeFolder,
+    githubSettings.lastSyncedAt
+  ]);
 
   const handleUpdateAiSettings = useCallback((patch: Partial<AiSettings>) => {
     setAiSettings((prev) => {
@@ -1026,6 +1101,277 @@ export default function App() {
     }
   }, []);
 
+  /* ==================== MULTI-WORKSPACE (INDEPENDENT INDEXEDDB PER PROJECT) ==================== */
+  const [workspaces, setWorkspaces] = useState<WorkspaceProfile[]>(() => listWorkspaces());
+  const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceProfile>(() => getActiveWorkspace());
+  const cursorByPathRef = useRef<Record<string, CursorPosition>>({});
+  const sessionReadyRef = useRef(false);
+
+  const persistCurrentSession = useCallback(
+    (overrideWorkspaceId?: string) => {
+      if (!sessionReadyRef.current) return;
+      saveWorkspaceSession(overrideWorkspaceId || activeWorkspace.id, {
+        openTabPaths,
+        primaryPath,
+        secondaryPath,
+        activePane,
+        splitOpen,
+        splitRatio,
+        splitLayoutOverride,
+        showHomeScreen,
+        cursors: cursorByPathRef.current
+      });
+    },
+    [
+      activeWorkspace.id,
+      openTabPaths,
+      primaryPath,
+      secondaryPath,
+      activePane,
+      splitOpen,
+      splitRatio,
+      splitLayoutOverride,
+      showHomeScreen
+    ]
+  );
+
+  const persistSessionRef = useRef(persistCurrentSession);
+  persistSessionRef.current = persistCurrentSession;
+
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
+  /** Immediately flush all unsaved edits in memory to IndexedDB (critical on iPad backgrounding/app switch) */
+  const flushAllDirtyFilesToStorage = useCallback(async () => {
+    const currentFiles = filesRef.current;
+    const liveMap = liveContentMapRef.current;
+    const dirtyEntries: Array<{ path: string; content: string }> = [];
+
+    for (const f of currentFiles) {
+      const liveVal = liveMap[f.path];
+      if (liveVal !== undefined && (liveVal !== f.content || f.dirty)) {
+        dirtyEntries.push({ path: f.path, content: liveVal });
+      }
+    }
+
+    persistSessionRef.current();
+
+    if (dirtyEntries.length === 0) return;
+
+    if (modeRef.current !== 'local') {
+      await Promise.allSettled(
+        dirtyEntries.map((entry) => saveIdbFile(entry.path, entry.content, true))
+      );
+      setFiles((prev) =>
+        prev.map((f) => {
+          const saved = dirtyEntries.find((e) => e.path === f.path);
+          return saved ? { ...f, content: saved.content, dirty: false } : f;
+        })
+      );
+    }
+  }, []);
+
+  const applyLoadedWorkspaceTabs = useCallback(
+    (loaded: WorkspaceFile[], workspaceId: string, allowRestoreScreen = false) => {
+      const pathSet = new Set(loaded.map((f) => f.path));
+      const saved = loadWorkspaceSession(workspaceId);
+
+      if (saved) {
+        cursorByPathRef.current = { ...(saved.cursors || {}) };
+        const validTabs = saved.openTabPaths.filter((p) => pathSet.has(p));
+        const validPrimary = saved.primaryPath && pathSet.has(saved.primaryPath)
+          ? saved.primaryPath
+          : validTabs[0] || loaded.find((f) => f.language !== 'asset')?.path || loaded[0]?.path || null;
+        const validSecondary = saved.secondaryPath && pathSet.has(saved.secondaryPath)
+          ? saved.secondaryPath
+          : null;
+
+        setOpenTabPaths(
+          validTabs.length > 0 ? validTabs : validPrimary ? [validPrimary] : []
+        );
+        setPrimaryPath(validPrimary);
+        setSecondaryPath(validSecondary);
+        setSplitOpen(Boolean(saved.splitOpen && validSecondary));
+        setActivePane(saved.splitOpen && validSecondary ? saved.activePane : 'primary');
+        setSplitRatio(saved.splitRatio);
+        setSplitLayoutOverride(saved.splitLayoutOverride);
+
+        // If WebKit killed & reloaded while the user was actively coding (saved < 12h ago),
+        // seamlessly resume straight back into the editor instead of kicking back to Home.
+        if (
+          allowRestoreScreen &&
+          saved.showHomeScreen === false &&
+          validPrimary &&
+          Date.now() - saved.savedAt < 12 * 60 * 60 * 1000
+        ) {
+          setShowHomeScreen(false);
+        }
+        return;
+      }
+
+      cursorByPathRef.current = {};
+      const firstEditable = loaded.find((f) => f.language !== 'asset') || loaded[0];
+      setOpenTabPaths(firstEditable ? [firstEditable.path] : []);
+      setPrimaryPath(firstEditable?.path || null);
+      setSecondaryPath(loaded[1]?.path || null);
+      setSplitOpen(false);
+      setActivePane('primary');
+    },
+    []
+  );
+
+  // Persist workspace session automatically whenever tabs, active file, split, or screen changes
+  useEffect(() => {
+    if (!sessionReadyRef.current) return;
+    const timer = window.setTimeout(() => {
+      persistCurrentSession();
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [persistCurrentSession]);
+
+  // iPadOS / iOS / Browser Data-Loss Protection & Idle Runtime Memory Reclamation
+  useEffect(() => {
+    let hiddenReleaseTimer: number | null = null;
+
+    const handleBackground = () => {
+      void flushAllDirtyFilesToStorage();
+      if (hiddenReleaseTimer !== null) window.clearTimeout(hiddenReleaseTimer);
+      // If user stays out of app > 90s, release idle Clang/Pyodide workers to reclaim WKWebView RAM
+      hiddenReleaseTimer = window.setTimeout(() => {
+        hiddenReleaseTimer = null;
+        if (document.hidden) {
+          releaseIdleRuntimes();
+        }
+      }, 90_000);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        handleBackground();
+      } else if (hiddenReleaseTimer !== null) {
+        window.clearTimeout(hiddenReleaseTimer);
+        hiddenReleaseTimer = null;
+      }
+    };
+
+    const handlePageHide = () => {
+      void flushAllDirtyFilesToStorage();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+
+    // Native Capacitor iOS/iPadOS lifecycle events (from NativeMotionPlugin.swift)
+    let nativeHandles: Array<{ remove?: () => void }> = [];
+    try {
+      const nativePlugin = (window as any).Capacitor?.Plugins?.NativeMotion;
+      if (nativePlugin?.addListener) {
+        Promise.resolve(
+          nativePlugin.addListener('appWillBackground', () => {
+            handleBackground();
+          })
+        ).then((h) => {
+          if (h) nativeHandles.push(h);
+        });
+        Promise.resolve(
+          nativePlugin.addListener('memoryWarning', () => {
+            void flushAllDirtyFilesToStorage();
+            releaseIdleRuntimes();
+          })
+        ).then((h) => {
+          if (h) nativeHandles.push(h);
+        });
+      }
+    } catch {
+      // Running in standard browser
+    }
+
+    return () => {
+      if (hiddenReleaseTimer !== null) window.clearTimeout(hiddenReleaseTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+      nativeHandles.forEach((h) => {
+        try {
+          h.remove?.();
+        } catch {
+          // ignore
+        }
+      });
+      nativeHandles = [];
+    };
+  }, [flushAllDirtyFilesToStorage]);
+
+  const handleSwitchWorkspace = useCallback(
+    async (workspaceId: string) => {
+      if (workspaceId === activeWorkspace.id) return;
+      try {
+        await flushAllDirtyFilesToStorage();
+        const next = setActiveWorkspaceId(workspaceId);
+        setActiveWorkspace(next);
+        setWorkspaces(listWorkspaces());
+        reloadSnapshots();
+        const loaded = await loadWorkspaceForMode('standalone');
+        applyLoadedWorkspaceTabs(loaded, next.id, false);
+        hapticSelection();
+        showToast(pick(`Đã chuyển sang ${next.name}`, `Switched to ${next.name}`), 'success');
+      } catch {
+        showToast(pick('Không thể chuyển Workspace', 'Could not switch workspace'), 'error');
+      }
+    },
+    [activeWorkspace.id, flushAllDirtyFilesToStorage, loadWorkspaceForMode, applyLoadedWorkspaceTabs, showToast, pick]
+  );
+
+  const handleCreateWorkspace = useCallback(
+    async (name: string, template: WorkspaceTemplate, color: string) => {
+      try {
+        await flushAllDirtyFilesToStorage();
+        const created = await createWorkspace(name, template, color);
+        setActiveWorkspace(created);
+        setWorkspaces(listWorkspaces());
+        reloadSnapshots();
+        const loaded = await loadWorkspaceForMode('standalone');
+        applyLoadedWorkspaceTabs(loaded, created.id, false);
+        hapticSuccess();
+        showToast(pick(`Đã tạo Workspace ${created.name}`, `Created workspace ${created.name}`), 'success');
+      } catch {
+        showToast(pick('Không thể tạo Workspace', 'Could not create workspace'), 'error');
+      }
+    },
+    [flushAllDirtyFilesToStorage, loadWorkspaceForMode, applyLoadedWorkspaceTabs, showToast, pick]
+  );
+
+  const handleRenameWorkspace = useCallback(
+    (id: string, nextName: string) => {
+      const list = renameWorkspace(id, nextName);
+      setWorkspaces(list);
+      if (id === activeWorkspace.id) {
+        setActiveWorkspace(list.find((w) => w.id === id) || activeWorkspace);
+      }
+    },
+    [activeWorkspace]
+  );
+
+  const handleDeleteWorkspace = useCallback(
+    async (id: string) => {
+      const wasActive = id === activeWorkspace.id;
+      const list = await deleteWorkspace(id);
+      setWorkspaces(list);
+      if (wasActive) {
+        const fallback = getActiveWorkspace();
+        setActiveWorkspace(fallback);
+        reloadSnapshots();
+        const loaded = await loadWorkspaceForMode('standalone');
+        applyLoadedWorkspaceTabs(loaded, fallback.id, false);
+      }
+      showToast(pick('Đã xóa Workspace', 'Workspace deleted'), 'info');
+    },
+    [activeWorkspace.id, loadWorkspaceForMode, applyLoadedWorkspaceTabs, showToast, pick]
+  );
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -1077,17 +1423,15 @@ export default function App() {
 
       if (cancelled) return;
       if (loaded.length > 0) {
-        const initialTabs = loaded.slice(0, 4).map((f) => f.path);
-        setOpenTabPaths(initialTabs);
-        setPrimaryPath(loaded[0].path);
-        if (loaded[1]) setSecondaryPath(loaded[1].path);
+        applyLoadedWorkspaceTabs(loaded, getActiveWorkspace().id, true);
       }
+      sessionReadyRef.current = true;
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [loadWorkspaceForMode]);
+  }, [loadWorkspaceForMode, applyLoadedWorkspaceTabs]);
 
   useEffect(() => {
     setSidebarView(breakpoint === 'desktop' ? 'explorer' : null);
@@ -1161,22 +1505,121 @@ export default function App() {
 
   const { lspStatus, syncDocument } = useLspClient(mode, activeFile, files, handleDiagnostics, handleNavigate);
 
+  // Lazy Browser ESLint: ONLY loads & runs when the active file is JavaScript (.js/.jsx/.mjs)
+  useEffect(() => {
+    if (!activeFile || activeFile.language !== 'javascript') {
+      setEslintFixableCount(0);
+      const model = activeEditorRef.current?.getModel();
+      if (model) {
+        monaco.editor.setModelMarkers(model, 'eslint', []);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const currentCode =
+        liveContentMapRef.current[activeFile.path] ?? activeFile.content;
+      void lintJavaScript(currentCode, activeFile.uri).then((res) => {
+        if (cancelled) return;
+        setEslintFixableCount(res.fixableCount);
+        setDiagnosticsMap((prev) => ({ ...prev, [activeFile.uri]: res.diagnostics }));
+
+        const editor = activeEditorRef.current;
+        const model = editor?.getModel();
+        if (model) {
+          monaco.editor.setModelMarkers(
+            model,
+            'eslint',
+            res.diagnostics.map((d) => ({
+              startLineNumber: d.line,
+              startColumn: d.column,
+              endLineNumber: d.endLineNumber ?? d.line,
+              endColumn: d.endColumn ?? d.column + 1,
+              message: d.message,
+              severity:
+                d.severity === 'error'
+                  ? monaco.MarkerSeverity.Error
+                  : monaco.MarkerSeverity.Warning,
+              source: 'ESLint'
+            }))
+          );
+        }
+      });
+    }, 360);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeFile?.path, activeFile?.uri, activeFile?.language, activeFile?.content, liveRevision, activeEditorRef]);
+
+  const handleEslintAutoFix = async () => {
+    if (!activeFile || activeFile.language !== 'javascript') return;
+    const editor = activeEditorRef.current;
+    const currentCode =
+      editor?.getValue() ??
+      liveContentMapRef.current[activeFile.path] ??
+      activeFile.content;
+
+    const res = await fixJavaScript(currentCode);
+    if (!res.fixed || res.output === currentCode) {
+      hapticLight();
+      showToast(
+        pick('Không có lỗi ESLint nào có thể tự sửa', 'No auto-fixable ESLint issues'),
+        'info'
+      );
+      return;
+    }
+
+    const model = editor?.getModel();
+    if (editor && model) {
+      const prevPos = editor.getPosition();
+      editor.pushUndoStop();
+      editor.executeEdits('code-with-you-eslint-fix', [
+        {
+          range: model.getFullModelRange(),
+          text: res.output,
+          forceMoveMarkers: true
+        }
+      ]);
+      editor.pushUndoStop();
+      if (prevPos) {
+        const clampedLine = Math.min(prevPos.lineNumber, model.getLineCount());
+        const clampedCol = Math.min(prevPos.column, model.getLineMaxColumn(clampedLine));
+        editor.setPosition({ lineNumber: clampedLine, column: clampedCol });
+      }
+    } else {
+      liveContentMapRef.current[activeFile.path] = res.output;
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.path === activeFile.path ? { ...f, content: res.output, dirty: true } : f
+        )
+      );
+    }
+
+    setLiveRevision((r) => r + 1);
+    hapticSuccess();
+    showToast(
+      pick(`ESLint đã tự sửa lỗi trong ${activeFile.name}`, `ESLint auto-fixed ${activeFile.name}`),
+      'success'
+    );
+  };
+
   const saveFile = useCallback(
     async (fileToSave?: WorkspaceFile, explicitContent?: string, manualTrigger = false) => {
       const target = fileToSave || activeFile;
       if (!target) return;
       let content = explicitContent ?? liveContentMapRef.current[target.path] ?? target.content;
 
-      if (mode === 'local') {
-        if (editorSettings.formatOnSave && target.language !== 'asset') {
-          const res = await fetch('/api/format', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ code: content, language: target.language })
-          }).then((r) => r.json());
-          if (res.formatted) content = res.formatted;
+      if (editorSettings.formatOnSave && target.language !== 'asset') {
+        const fmt = await formatCodeAsync(content, target.language, editorSettings.tabSize);
+        if (!fmt.error && fmt.changed) {
+          content = fmt.formatted;
         }
+      }
 
+      if (mode === 'local') {
         await fetch('/api/files', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1936,6 +2379,23 @@ export default function App() {
     showToast(`Đã tạo Web Starter (${prefix || 'index.html, style.css, app.js'})`, 'success');
   };
 
+  const handleSwapSplitPanes = () => {
+    if (!splitOpen) return;
+    hapticSelection();
+    flushLiveContent();
+    setPrimaryPath(secondaryPath);
+    setSecondaryPath(primaryPath);
+  };
+
+  const handleToggleSplitDirection = () => {
+    hapticSelection();
+    setSplitLayoutOverride((prev) => {
+      const currentlyVertical =
+        prev === 'vertical' || (prev === 'auto' && breakpoint === 'tablet' && width < height);
+      return currentlyVertical ? 'horizontal' : 'vertical';
+    });
+  };
+
   const handleToggleSplit = () => {
     hapticSelection();
     flushLiveContent();
@@ -1960,27 +2420,58 @@ export default function App() {
 
   const handleFormat = async () => {
     if (!activeFile || activeFile.language === 'asset') return;
+    const editor = activeEditorRef.current;
     const currentCode =
-      activeEditorRef.current?.getValue() ??
+      editor?.getValue() ??
       liveContentMapRef.current[activeFile.path] ??
       activeFile.content;
 
-    if (mode === 'local' && !isWebLanguage(activeFile.language)) {
-      const res = await fetch('/api/format', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: currentCode, language: activeFile.language })
-      }).then((r) => r.json());
-      if (res.formatted) {
-        liveContentMapRef.current[activeFile.path] = res.formatted;
-        setFiles((prev) =>
-          prev.map((f) => (f.path === activeFile.path ? { ...f, content: res.formatted, dirty: true } : f))
-        );
+    const result = await formatCodeAsync(currentCode, activeFile.language, editorSettings.tabSize);
+    if (result.error) {
+      hapticError();
+      showToast(
+        pick(`Lỗi cú pháp khi Format: ${result.error}`, `Format syntax error: ${result.error}`),
+        'error'
+      );
+      return;
+    }
+
+    if (!result.changed) {
+      hapticLight();
+      showToast(
+        pick(`${activeFile.name} đã gọn đẹp sẵn rồi`, `${activeFile.name} is already formatted`),
+        'info'
+      );
+      return;
+    }
+
+    const model = editor?.getModel();
+    if (editor && model) {
+      const prevPos = editor.getPosition();
+      editor.pushUndoStop();
+      editor.executeEdits('code-with-you-format', [
+        {
+          range: model.getFullModelRange(),
+          text: result.formatted,
+          forceMoveMarkers: true
+        }
+      ]);
+      editor.pushUndoStop();
+      if (prevPos) {
+        const clampedLine = Math.min(prevPos.lineNumber, model.getLineCount());
+        const clampedCol = Math.min(prevPos.column, model.getLineMaxColumn(clampedLine));
+        editor.setPosition({ lineNumber: clampedLine, column: clampedCol });
       }
     } else {
-      activeEditorRef.current?.getAction('editor.action.formatDocument')?.run();
+      liveContentMapRef.current[activeFile.path] = result.formatted;
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.path === activeFile.path ? { ...f, content: result.formatted, dirty: true } : f
+        )
+      );
     }
-    showToast(`Đã căn chỉnh ${activeFile.name}`, 'success');
+
+    showToast(pick(`Đã căn chỉnh ${activeFile.name}`, `Formatted ${activeFile.name}`), 'success');
     hapticLight();
   };
 
@@ -2514,10 +3005,117 @@ export default function App() {
     setIpadRightTool((prev) => (prev === tool ? null : tool));
   }, []);
 
+  const handleOpenGitHubPanel = useCallback(() => {
+    hapticSelection();
+    setShowHomeScreen(false);
+    if (breakpoint === 'mobile') {
+      setMobileTab('editor');
+      setMobileAiOpen(false);
+      setMobileGitHubOpen(true);
+    } else {
+      setIpadRightTool('github');
+    }
+  }, [breakpoint]);
+
+  const handlePreviewGitDiff = useCallback(
+    (change: GitHubFileChange) => {
+      setAiDiffProposal(null);
+      setGitDiffPreview({
+        remotePath: change.remotePath,
+        status: change.status,
+        remoteContent: change.remoteContent,
+        localContent: change.localContent,
+        language: detectLanguage(change.remotePath),
+        branchLabel: `${githubSettings.repo}@${githubSettings.branch}`
+      });
+      setDiffModalMode('git-diff');
+      setMobileGitHubOpen(false);
+      setDiffOpen(true);
+      hapticSelection();
+    },
+    [githubSettings.repo, githubSettings.branch]
+  );
+
+  const handlePullFromGitHub = useCallback(
+    async (
+      pulledFiles: Array<{ localPath: string; content: string }>,
+      options: { deletedLocalPaths: string[]; scopeFolder: string; repoLabel: string }
+    ) => {
+      flushLiveContent();
+      const existingByPath = new Map(files.map((f) => [f.path, f]));
+
+      // Tự động chụp mốc Snapshot cho các tệp sắp bị ghi đè để luôn khôi phục được
+      for (const item of pulledFiles) {
+        const existing = existingByPath.get(item.localPath);
+        if (existing && existing.language !== 'asset') {
+          const live = liveContentMapRef.current[existing.path] ?? existing.content;
+          if (live !== item.content) {
+            saveSnapshot(
+              existing.path,
+              live,
+              pick('Trước khi GitHub Pull', 'Before GitHub Pull'),
+              'auto'
+            );
+          }
+        }
+        await saveIdbFile(item.localPath, item.content);
+        liveContentMapRef.current[item.localPath] = item.content;
+      }
+
+      for (const delPath of options.deletedLocalPaths) {
+        const existing = existingByPath.get(delPath);
+        if (existing && existing.language !== 'asset') {
+          const live = liveContentMapRef.current[existing.path] ?? existing.content;
+          saveSnapshot(
+            existing.path,
+            live,
+            pick('Trước khi GitHub Pull (xóa)', 'Before GitHub Pull (delete)'),
+            'auto'
+          );
+        }
+        await deleteIdbEntry(delPath);
+        delete liveContentMapRef.current[delPath];
+      }
+
+      const loaded = await loadWorkspaceForMode('standalone');
+      if (loaded.length > 0 && (!activeFile || !loaded.some((f) => f.path === activeFile.path))) {
+        setOpenTabPaths(loaded.slice(0, 4).map((f) => f.path));
+        setPrimaryPath(loaded[0].path);
+      } else if (activeFile) {
+        const updatedActive = loaded.find((f) => f.path === activeFile.path);
+        const ed = activeEditorRef.current;
+        if (updatedActive && ed && ed.getValue() !== updatedActive.content) {
+          const model = ed.getModel();
+          if (model) {
+            ed.executeEdits('github-pull', [
+              {
+                range: model.getFullModelRange(),
+                text: updatedActive.content,
+                forceMoveMarkers: true
+              }
+            ]);
+          } else {
+            ed.setValue(updatedActive.content);
+          }
+        }
+      }
+
+      showToast(
+        pick(
+          `Đã Pull ${pulledFiles.length} tệp từ ${options.repoLabel}`,
+          `Pulled ${pulledFiles.length} file${pulledFiles.length === 1 ? '' : 's'} from ${options.repoLabel}`
+        ),
+        'success'
+      );
+    },
+    [activeFile, activeEditorRef, files, flushLiveContent, loadWorkspaceForMode, pick, saveSnapshot, showToast]
+  );
+
   const handlePreviewAiDiff = useCallback(
     (proposedCode: string) => {
       if (!activeFile || activeFile.language === 'asset') return;
       const current = liveContentMapRef.current[activeFile.path] ?? activeFile.content;
+      setGitDiffPreview(null);
       setAiDiffProposal({
         filePath: activeFile.path,
         fileName: activeFile.name,
@@ -2941,6 +3539,8 @@ export default function App() {
         }
         if (diffOpen) {
           setDiffOpen(false);
+          setAiDiffProposal(null);
+          setGitDiffPreview(null);
           return;
         }
         if (zenMode && !commandPaletteOpen && !settingsOpen) {
@@ -2999,6 +3599,14 @@ export default function App() {
           setMobileAiOpen((v) => !v);
         } else {
           handleToggleRightTool('ai');
+        }
+      } else if (key === 'g' && e.shiftKey) {
+        e.preventDefault();
+        setShowHomeScreen(false);
+        if (breakpoint === 'mobile') {
+          setMobileGitHubOpen((v) => !v);
+        } else {
+          handleToggleRightTool('github');
         }
       } else if (key === 'k' && !e.shiftKey) {
         e.preventDefault();
@@ -3175,6 +3783,16 @@ export default function App() {
       }
     },
     {
+      id: 'toggle-github',
+      title: pick('GitHub Source Control (Commit / Push / Pull)', 'GitHub Source Control (Commit / Push / Pull)'),
+      subtitle: pick('Đẩy nhiều tệp lên GitHub, kéo code đồng bộ & xem Diff', 'Push multi-file commits, pull updates & inspect Git diffs'),
+      shortcut: '⌘⇧G',
+      icon: <GitHubLogo size={15} className="text-[var(--text-primary)]" />,
+      action: () => {
+        handleOpenGitHubPanel();
+      }
+    },
+    {
       id: 'open-snapshots',
       title: pick('Lịch sử mốc & So sánh (Local Snapshots)', 'Local Snapshots & Diff Studio'),
       subtitle: pick('Xem mốc lịch sử từng tệp, so sánh Diff & khôi phục 1 chạm', 'Browse per-file history, compare diffs & restore'),
@@ -3330,6 +3948,7 @@ export default function App() {
         activeFile={activeFile}
         snapshotsStore={snapshotsStore}
         aiProposal={aiDiffProposal}
+        gitDiff={gitDiffPreview}
         monacoTheme={currentThemeObj.monacoTheme}
         fontSize={editorSettings.fontSize}
         onSaveSnapshot={handleSaveDiffSnapshot}
@@ -3339,6 +3958,7 @@ export default function App() {
         onClose={() => {
           setDiffOpen(false);
           setAiDiffProposal(null);
+          setGitDiffPreview(null);
         }}
       />
     </Suspense>
@@ -3369,6 +3989,7 @@ export default function App() {
             themeMode={currentThemeObj.mode}
             bgHex={currentThemeObj.canvasBg}
             accentColor={activeAccentOverride?.primary || currentThemeObj.accentSwatch}
+            activeSeason={resolveActiveSeason(visualPrefs.seasonalTheme)}
             onExitStart={() => {
               setSplashPhase('exiting');
             }}
@@ -3383,6 +4004,12 @@ export default function App() {
           breakpoint={breakpoint}
           tree={tree}
           files={files}
+          workspaces={mode === 'local' ? undefined : workspaces}
+          activeWorkspace={activeWorkspace}
+          onSwitchWorkspace={handleSwitchWorkspace}
+          onCreateWorkspace={handleCreateWorkspace}
+          onRenameWorkspace={handleRenameWorkspace}
+          onDeleteWorkspace={handleDeleteWorkspace}
           pinnedPaths={pinnedPaths}
           themeSwatch={activeAccentOverride?.primary || currentThemeObj.accentSwatch}
           onTogglePin={handleTogglePin}
@@ -3392,11 +4019,13 @@ export default function App() {
           onOpenProjects={() => {
             setShowHomeScreen(false);
             if (breakpoint === 'mobile') {
-              setMobileTab('files');
+              setMobileTab(files.length > 0 ? 'editor' : 'files');
             } else {
               setSidebarView('explorer');
             }
           }}
+          onOpenGitHub={handleOpenGitHubPanel}
+          githubPendingCount={githubPendingCount}
           onOpenFile={(file) => {
             flushLiveContent();
             openFileInActivePane(file);
@@ -3426,6 +4055,12 @@ export default function App() {
             setShowSplash(true);
           }}
           splashPhase={splashPhase}
+          activeSeason={resolveActiveSeason(visualPrefs.seasonalTheme)}
+          performanceMode={Boolean(visualPrefs.performanceMode)}
+          activeWallpaperPreset={visualPrefs.wallpaperPreset}
+          onApplyWallpaperPreset={(preset) =>
+            handleUpdateVisualPrefs({ wallpaperPreset: preset })
+          }
         />
 
         {renderCommandPalette}
@@ -3460,6 +4095,8 @@ export default function App() {
               onUpdateVisualPrefs={handleUpdateVisualPrefs}
               aiSettings={aiSettings}
               onUpdateAiSettings={handleUpdateAiSettings}
+              githubSettings={githubSettings}
+              onOpenGitHubPanel={handleOpenGitHubPanel}
             />
           </Suspense>
         )}
@@ -3498,7 +4135,8 @@ export default function App() {
           }}
           className="glass-surface w-full shrink-0 relative z-20"
         >
-          <div className="h-14 flex items-center justify-between gap-2">
+          <SeasonalHeaderGarland season={resolveActiveSeason(visualPrefs.seasonalTheme)} />
+          <div className="h-14 flex items-center justify-between gap-2 relative z-10">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
@@ -3560,10 +4198,42 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => {
+                hapticSelection();
+                setMobileMoreOpen(false);
+                setMobileAiOpen(false);
+                setMobileGitHubOpen(true);
+              }}
+              style={{
+                backgroundColor: githubSettings.token.trim()
+                  ? 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))'
+                  : 'var(--bg-elevated)',
+                color: githubSettings.token.trim() ? 'var(--accent-primary)' : 'var(--text-primary)'
+              }}
+              className="relative w-9 h-9 flex items-center justify-center rounded-xl btn-lift"
+              title="GitHub Source Control"
+            >
+              <GitHubLogo size={16} />
+              {githubPendingCount > 0 && (
+                <span
+                  style={{
+                    backgroundColor: 'var(--accent-primary)',
+                    color: '#FFFFFF',
+                    boxShadow: '0 2px 6px -1px var(--accent-glow)'
+                  }}
+                  className="pointer-events-none absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full text-[9px] font-bold leading-none flex items-center justify-center tabular-nums"
+                >
+                  {githubPendingCount > 99 ? '99+' : githubPendingCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setMobileMoreOpen((v) => !v)}
               style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
               className="w-9 h-9 flex items-center justify-center rounded-xl btn-lift"
-              title="Tùy chọn khác"
+              title={pick('Tùy chọn khác', 'More options')}
             >
               <MoreHorizontal size={17} />
             </button>
@@ -3657,6 +4327,14 @@ export default function App() {
                   onClose={() => setLivePreviewOpen(false)}
                 />
               </Suspense>
+            ) : markdownPreviewOpen && primaryFile?.language === 'markdown' ? (
+              <Suspense fallback={null}>
+                <MarkdownPreviewPane
+                  file={liveFiles.find((f) => f.path === primaryFile.path) || primaryFile}
+                  files={liveFiles}
+                  onClose={() => setMarkdownPreviewOpen(false)}
+                />
+              </Suspense>
             ) : (
               <>
                 <CodeEditor
@@ -3664,11 +4342,15 @@ export default function App() {
                   settings={editorSettings}
                   breakpoint="mobile"
                   editorRef={primaryEditorRef}
+                  initialCursor={primaryFile ? cursorByPathRef.current[primaryFile.path] || null : null}
                   typingSound={typingSound}
                   onChange={(val) => handleCodeChange(primaryFile, val)}
                   onSave={() => saveFile(primaryFile || undefined, undefined, true)}
                   onRun={handleRun}
-                  onCursorChange={(line, column) => setCursor({ line, column })}
+                  onCursorChange={(line, column) => {
+                    setCursor({ line, column });
+                    if (primaryFile) cursorByPathRef.current[primaryFile.path] = { line, column };
+                  }}
                   onSelectionChange={setEditorSelection}
                   onQuickCreateTemplate={handleCreateTemplateFile}
                   onQuickCreateWebProject={handleCreateWebStarterProject}
@@ -3823,6 +4505,40 @@ export default function App() {
           </div>
         )}
 
+        {mobileGitHubOpen && (
+          <div
+            onClick={() => setMobileGitHubOpen(false)}
+            style={{
+              paddingTop: 'max(28px, env(safe-area-inset-top))'
+            }}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end ios-backdrop-enter"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                boxShadow: '0 -18px 48px -10px rgba(0, 0, 0, 0.55)'
+              }}
+              className="w-full h-[84dvh] max-h-[calc(100dvh-42px)] rounded-t-3xl overflow-hidden flex flex-col ios-sheet-enter"
+            >
+              <Suspense fallback={null}>
+                <GitHubPanel
+                  files={liveFiles}
+                  tree={tree}
+                  settings={githubSettings}
+                  aiSettings={aiSettings}
+                  onUpdateSettings={handleUpdateGitHubSettings}
+                  onPullApply={handlePullFromGitHub}
+                  onPreviewGitDiff={handlePreviewGitDiff}
+                  onNotify={showToast}
+                  onClose={() => setMobileGitHubOpen(false)}
+                  isSheet
+                />
+              </Suspense>
+            </div>
+          </div>
+        )}
+
         {mobileTab === 'settings' && (
           <Suspense fallback={null}>
             <SettingsModal
@@ -3853,6 +4569,8 @@ export default function App() {
               onUpdateVisualPrefs={handleUpdateVisualPrefs}
               aiSettings={aiSettings}
               onUpdateAiSettings={handleUpdateAiSettings}
+              githubSettings={githubSettings}
+              onOpenGitHubPanel={handleOpenGitHubPanel}
               onInsertSnippet={activeFile && activeFile.language !== 'asset' ? handleInsertAiCode : undefined}
             />
           </Suspense>
@@ -3884,7 +4602,14 @@ export default function App() {
   }
 
   /* ===================== DESKTOP & IPAD TABLET VIEW ===================== */
-  const splitDirection = breakpoint === 'tablet' && width < height ? 'flex-col' : 'flex-row';
+  const splitDirection =
+    splitLayoutOverride === 'vertical'
+      ? 'flex-col'
+      : splitLayoutOverride === 'horizontal'
+        ? 'flex-row'
+        : breakpoint === 'tablet' && width < height
+          ? 'flex-col'
+          : 'flex-row';
   const splitIsVertical = splitDirection === 'flex-col';
   const outerGapClass = zenMode
     ? 'p-4 sm:p-8 gap-0'
@@ -3970,16 +4695,24 @@ export default function App() {
       )}
 
       {/* FRAMELESS LIQUID-GLASS TOP CHROME HEADER (GIỐNG ẢNH MẪU) */}
-      {!zenMode && (
+      {!zenMode && (() => {
+        const activeSeason = resolveActiveSeason(visualPrefs.seasonalTheme);
+        return (
       <header className="h-11 px-1 flex items-center justify-between gap-3 shrink-0 relative z-30">
+        {/* Subtle Seasonal Garland along top chrome edge */}
+        <SeasonalHeaderGarland season={activeSeason} />
+
         {/* Left: Minimalist App Logo aligned over Left Pill + Split toggle */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 relative z-10">
           <button
             onClick={() => setShowHomeScreen(true)}
             className="w-11 h-9 rounded-full hover:bg-[var(--bg-panel)] flex items-center justify-center transition-colors btn-lift"
             title={pick('Về Trang chủ (Home)', 'Go to Home')}
           >
-            <img src="/app-logo.png" alt="Home" className="w-6 h-6 rounded-md object-contain" />
+            <span className="relative inline-flex">
+              <img src="/app-logo.png" alt="Home" className="w-6 h-6 rounded-md object-contain" />
+              <SeasonalLogoCharm season={activeSeason} />
+            </span>
           </button>
 
           <button
@@ -4009,10 +4742,15 @@ export default function App() {
           onClick={() => setCommandPaletteOpen(true)}
           style={{
             backgroundColor: 'var(--bg-panel)',
-            boxShadow: 'var(--shadow-card)',
+            boxShadow:
+              activeSeason === 'christmas'
+                ? 'var(--shadow-card), inset 0 1px 0 rgba(186, 230, 253, 0.24)'
+                : activeSeason === 'tet'
+                  ? 'var(--shadow-card), inset 0 1px 0 rgba(251, 191, 36, 0.28)'
+                  : 'var(--shadow-card)',
             color: 'var(--text-secondary)'
           }}
-          className="hidden sm:flex flex-1 max-w-md h-9 px-3.5 rounded-full items-center justify-between gap-2 text-xs hover:bg-[var(--bg-panel-alt)] transition-colors min-w-0"
+          className="relative z-10 hidden sm:flex flex-1 max-w-md h-9 px-3.5 rounded-full items-center justify-between gap-2 text-xs hover:bg-[var(--bg-panel-alt)] transition-colors min-w-0"
           title={pick('Mở Command Palette & tìm tệp nhanh (⌘P)', 'Open Command Palette & Quick Open (⌘P)')}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -4021,16 +4759,31 @@ export default function App() {
               {activeFile?.path || pick('Tìm tệp hoặc lệnh nhanh...', 'Search files or commands...')}
             </span>
           </div>
-          <kbd
-            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-            className="px-2 py-0.5 rounded-full font-mono text-[10px] shrink-0"
-          >
-            {/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent) ? '⌘P' : 'Ctrl+P'}
-          </kbd>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {activeSeason !== 'none' && (
+              <span
+                aria-hidden="true"
+                className="text-[11px] leading-none opacity-85"
+                title={
+                  activeSeason === 'christmas'
+                    ? pick('Chế độ Noel đang bật', 'Christmas mode active')
+                    : pick('Chế độ Tết đang bật', 'Lunar New Year mode active')
+                }
+              >
+                {activeSeason === 'christmas' ? '❄️' : '🌸'}
+              </span>
+            )}
+            <kbd
+              style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+              className="px-2 py-0.5 rounded-full font-mono text-[10px] shrink-0"
+            >
+              {/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent) ? '⌘P' : 'Ctrl+P'}
+            </kbd>
+          </div>
         </button>
 
         {/* Right Controls — Harmonized 3-Capsule Apple Sequoia Toolbar */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 relative z-10">
           <HeaderTimer />
 
           {/* Unified Borderless Utility Capsule: Theme · Zen · Console · Settings */}
@@ -4248,7 +5001,8 @@ export default function App() {
           )}
         </div>
       </header>
-      )}
+        );
+      })()}
 
       {/* MAIN WORKSPACE: LEFT PILL RAIL + ROUNDED EXPLORER + ROUNDED EDITOR + RIGHT PILL RAIL */}
       <div
@@ -4265,6 +5019,7 @@ export default function App() {
             bottomOpen={bottomOpen}
             rightTool={ipadRightTool}
             showAiTool={aiSettings.showDockButton}
+            githubChangeCount={githubPendingCount}
             trackpadOpen={trackpadOpen}
             hardwareKeyboardMode={Boolean(editorSettings.hardwareKeyboardMode)}
             shortcutsHudOpen={shortcutsHudOpen}
@@ -4316,7 +5071,7 @@ export default function App() {
                 className="flex-1 min-h-0 flex flex-col overflow-hidden sidebar-view-swap"
               >
                 {renderedSidebarView !== 'explorer' && (
-                  <div className="px-4 pt-3.5 pb-2 flex items-center justify-between shrink-0">
+                  <div className="px-4 pt-4 pb-2 flex items-center justify-between shrink-0">
                     <span
                       style={{ color: 'var(--text-primary)' }}
                       className="text-[15px] font-medium tracking-tight"
@@ -4458,6 +5213,36 @@ export default function App() {
                   </button>
                 )}
 
+                {primaryFile?.language === 'markdown' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      hapticSelection();
+                      setMarkdownPreviewOpen((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          setSplitOpen(false);
+                          setLivePreviewOpen(false);
+                        }
+                        return next;
+                      });
+                    }}
+                    style={
+                      markdownPreviewOpen
+                        ? {
+                            backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+                            color: 'var(--accent-primary)'
+                          }
+                        : { color: 'var(--text-secondary)' }
+                    }
+                    className="h-7 px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
+                    title={pick('Xem trước Markdown song song', 'Toggle Live Markdown Preview')}
+                  >
+                    <BookOpen size={12.5} />
+                    <span>{pick('Xem trước', 'Preview')}</span>
+                  </button>
+                )}
+
                 {showLiveServerBtn && (
                   <button
                     onClick={handleToggleLiveServer}
@@ -4476,14 +5261,54 @@ export default function App() {
                   </button>
                 )}
 
+                {activeFile?.language === 'javascript' && eslintFixableCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleEslintAutoFix()}
+                    style={{
+                      backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                      color: '#10B981'
+                    }}
+                    className="h-7 px-2.5 rounded-full text-[11px] font-bold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all"
+                    title={pick(
+                      `ESLint tự sửa ${eslintFixableCount} cảnh báo có thể fix tự động`,
+                      `ESLint auto-fix ${eslintFixableCount} fixable issue(s)`
+                    )}
+                  >
+                    <Sparkles size={11.5} />
+                    <span>Fix ({eslintFixableCount})</span>
+                  </button>
+                )}
+
                 <button
                   onClick={handleFormat}
                   style={{ color: 'var(--text-secondary)' }}
-                  className="h-7 px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] transition-colors"
-                  title="Định dạng mã nguồn"
+                  className="h-7 px-2.5 rounded-full text-[11px] font-medium flex items-center gap-1.5 hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
+                  title={pick('Định dạng mã nguồn (Shift+Alt+F)', 'Format Document (Shift+Alt+F)')}
                 >
                   <Wand2 size={13} />
                   <span className="hidden xl:inline">Format</span>
+                </button>
+
+                <button
+                  onClick={handleToggleSplit}
+                  style={
+                    splitOpen
+                      ? {
+                          backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+                          color: 'var(--accent-primary)'
+                        }
+                      : { color: 'var(--text-secondary)' }
+                  }
+                  className="h-7 px-2.5 rounded-full text-[11px] font-medium flex items-center gap-1.5 hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
+                  title={
+                    splitOpen
+                      ? pick('Đóng chia đôi màn hình (⌘\\)', 'Close Split Editor (⌘\\)')
+                      : pick('Chia đôi màn hình soạn code (⌘\\)', 'Split Editor Side-by-Side (⌘\\)')
+                  }
+                >
+                  <Columns2 size={13} />
+                  <span className="hidden xl:inline">{pick('Chia đôi', 'Split')}</span>
                 </button>
               </div>
             </div>
@@ -4495,25 +5320,43 @@ export default function App() {
               <div
                 onClick={() => setActivePane('primary')}
                 style={splitOpen ? { flexBasis: `${splitRatio}%`, flexGrow: 0, flexShrink: 0 } : undefined}
-                className={`${splitOpen ? '' : 'flex-1'} min-w-0 min-h-0 flex flex-col relative ${
-                  splitOpen && activePane === 'primary' ? 'ring-2 ring-inset ring-[var(--accent-primary)]/40 rounded-b-2xl' : ''
-                }`}
+                className={`${splitOpen ? '' : 'flex-1'} min-w-0 min-h-0 flex flex-col relative`}
               >
                 {splitOpen && (
-                  <div className="h-8 px-3 bg-[var(--bg-panel-alt)] flex items-center justify-between text-[11px]">
-                    <CustomSelect
-                      value={primaryPath || ''}
-                      onChange={(val) => {
-                        flushLiveContent();
-                        setPrimaryPath(val);
+                  <div
+                    style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                    className="h-8 px-2.5 flex items-center justify-between gap-2 text-[11px] shrink-0"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 transition-opacity ${
+                          activePane === 'primary' ? 'opacity-100' : 'opacity-25'
+                        }`}
+                        style={{ backgroundColor: 'var(--accent-primary)' }}
+                      />
+                      <CustomSelect
+                        value={primaryPath || ''}
+                        onChange={(val) => {
+                          flushLiveContent();
+                          setPrimaryPath(val);
+                        }}
+                        size="xs"
+                        variant="ghost"
+                        align="left"
+                        className="max-w-[88%]"
+                        options={files.map((f) => ({ value: f.path, label: f.path }))}
+                      />
+                    </div>
+                    <span
+                      style={{
+                        backgroundColor:
+                          activePane === 'primary'
+                            ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel))'
+                            : 'var(--bg-panel)',
+                        color: activePane === 'primary' ? 'var(--accent-primary)' : 'var(--text-secondary)'
                       }}
-                      size="xs"
-                      variant="ghost"
-                      align="left"
-                      className="max-w-[85%]"
-                      options={files.map((f) => ({ value: f.path, label: f.path }))}
-                    />
-                    <span className="px-2 py-0.5 rounded-md bg-[var(--bg-active)] text-[10px] font-semibold">
+                      className="px-2 py-0.5 rounded-full text-[9.5px] font-bold shrink-0"
+                    >
                       PANE 1
                     </span>
                   </div>
@@ -4524,12 +5367,14 @@ export default function App() {
                   settings={editorSettings}
                   breakpoint={breakpoint}
                   editorRef={primaryEditorRef}
+                  initialCursor={primaryFile ? cursorByPathRef.current[primaryFile.path] || null : null}
                   typingSound={typingSound}
                   onChange={(val) => handleCodeChange(primaryFile, val)}
                   onSave={() => saveFile(primaryFile || undefined, undefined, true)}
                   onRun={handleRun}
                   onFocusEditor={() => setActivePane('primary')}
                   onCursorChange={(line, column) => {
+                    if (primaryFile) cursorByPathRef.current[primaryFile.path] = { line, column };
                     if (activePane === 'primary') setCursor({ line, column });
                   }}
                   onSelectionChange={(sel) => {
@@ -4540,6 +5385,21 @@ export default function App() {
                   onQuickCreateWebProject={handleCreateWebStarterProject}
                 />
               </div>
+
+              {markdownPreviewOpen && primaryFile?.language === 'markdown' && !splitOpen && !livePreviewOpen && (
+                <div
+                  style={{ borderColor: 'color-mix(in srgb, var(--text-primary) 7%, transparent)' }}
+                  className="flex-1 min-w-0 min-h-0 flex flex-col border-t md:border-t-0 md:border-l"
+                >
+                  <Suspense fallback={null}>
+                    <MarkdownPreviewPane
+                      file={liveFiles.find((f) => f.path === primaryFile.path) || primaryFile}
+                      files={liveFiles}
+                      onClose={() => setMarkdownPreviewOpen(false)}
+                    />
+                  </Suspense>
+                </div>
+              )}
 
               {livePreviewOpen && !splitOpen && (
                 <div
@@ -4564,57 +5424,104 @@ export default function App() {
 
               {splitOpen && (
                 <>
-                  {/* RESIZABLE SPLIT EDITOR HANDLE */}
+                  {/* RESIZABLE BORDERLESS SPLIT EDITOR HANDLE */}
                   <div
                     onPointerDown={(e) => startResizeSplit(e, splitIsVertical)}
-                    title="Kéo để thay đổi tỷ lệ Split Editor"
-                    style={{ backgroundColor: 'var(--border-subtle)' }}
+                    onDoubleClick={() => setSplitRatio(50)}
+                    title={pick('Kéo để chỉnh tỷ lệ (Nháy đúp về 50/50)', 'Drag to resize (Double-click for 50/50)')}
+                    style={{ backgroundColor: 'var(--bg-panel-alt)' }}
                     className={`${
                       splitIsVertical
                         ? 'h-2 w-full cursor-row-resize'
                         : 'w-2 h-full cursor-col-resize'
-                    } touch-none flex items-center justify-center group shrink-0 hover:bg-[var(--accent-primary)]/40 transition-colors`}
+                    } touch-none flex items-center justify-center group shrink-0 hover:bg-[var(--accent-primary)]/20 transition-colors`}
                   >
                     <span
                       className={`${
                         splitIsVertical ? 'w-10 h-0.5' : 'w-0.5 h-10'
-                      } rounded-full bg-[var(--text-secondary)]/40 group-hover:bg-[var(--accent-primary)] transition-colors`}
+                      } rounded-full bg-[var(--text-secondary)]/30 group-hover:bg-[var(--accent-primary)] transition-colors`}
                     />
                   </div>
 
                   <div
                     onClick={() => setActivePane('secondary')}
-                    className={`flex-1 min-w-0 min-h-0 flex flex-col relative ${
-                      activePane === 'secondary' ? 'ring-2 ring-inset ring-[var(--accent-primary)]/40 rounded-b-2xl' : ''
-                    }`}
+                    className="flex-1 min-w-0 min-h-0 flex flex-col relative"
                   >
-                    <div className="h-8 px-3 bg-[var(--bg-panel-alt)] flex items-center justify-between text-[11px]">
-                      <CustomSelect
-                        value={secondaryPath || ''}
-                        onChange={(val) => {
-                          flushLiveContent();
-                          setSecondaryPath(val);
-                        }}
-                        size="xs"
-                        variant="ghost"
-                        align="left"
-                        className="max-w-[80%]"
-                        options={files.map((f) => ({ value: f.path, label: f.path }))}
-                      />
-                      <div className="flex items-center gap-1.5">
-                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-500 text-[10px] font-semibold">
+                    <div
+                      style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                      className="h-8 px-2.5 flex items-center justify-between gap-1.5 text-[11px] shrink-0"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 transition-opacity ${
+                            activePane === 'secondary' ? 'opacity-100' : 'opacity-25'
+                          }`}
+                          style={{ backgroundColor: '#10B981' }}
+                        />
+                        <CustomSelect
+                          value={secondaryPath || ''}
+                          onChange={(val) => {
+                            flushLiveContent();
+                            setSecondaryPath(val);
+                          }}
+                          size="xs"
+                          variant="ghost"
+                          align="left"
+                          className="max-w-[88%]"
+                          options={files.map((f) => ({ value: f.path, label: f.path }))}
+                        />
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSwapSplitPanes();
+                          }}
+                          className="w-6 h-6 rounded-full hover:bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+                          title={pick('Đổi chỗ 2 khung code', 'Swap Pane 1 & Pane 2')}
+                        >
+                          <ArrowLeftRight size={11.5} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleSplitDirection();
+                          }}
+                          className="w-6 h-6 rounded-full hover:bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+                          title={
+                            splitIsVertical
+                              ? pick('Chuyển chia ngang (Trái / Phải)', 'Switch to Side-by-Side')
+                              : pick('Chuyển chia dọc (Trên / Dưới)', 'Switch to Top / Bottom')
+                          }
+                        >
+                          {splitIsVertical ? <Columns2 size={11.5} /> : <Rows2 size={11.5} />}
+                        </button>
+                        <span
+                          style={{
+                            backgroundColor:
+                              activePane === 'secondary'
+                                ? 'rgba(16, 185, 129, 0.16)'
+                                : 'var(--bg-panel)',
+                            color: activePane === 'secondary' ? '#10B981' : 'var(--text-secondary)'
+                          }}
+                          className="px-2 py-0.5 rounded-full text-[9.5px] font-bold"
+                        >
                           PANE 2
                         </span>
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             flushLiveContent();
                             setSplitOpen(false);
                             setActivePane('primary');
                           }}
-                          className="p-1 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                          className="w-6 h-6 rounded-full hover:bg-[var(--bg-panel)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+                          title={pick('Đóng khung chia đôi', 'Close split pane')}
                         >
-                          <X size={13} />
+                          <X size={12.5} />
                         </button>
                       </div>
                     </div>
@@ -4624,12 +5531,14 @@ export default function App() {
                       settings={editorSettings}
                       breakpoint={breakpoint}
                       editorRef={secondaryEditorRef}
+                      initialCursor={secondaryFile ? cursorByPathRef.current[secondaryFile.path] || null : null}
                       typingSound={typingSound}
                       onChange={(val) => handleCodeChange(secondaryFile, val)}
                       onSave={() => saveFile(secondaryFile || undefined, undefined, true)}
                       onRun={handleRun}
                       onFocusEditor={() => setActivePane('secondary')}
                       onCursorChange={(line, column) => {
+                        if (secondaryFile) cursorByPathRef.current[secondaryFile.path] = { line, column };
                         if (activePane === 'secondary') setCursor({ line, column });
                       }}
                       onSelectionChange={(sel) => {
@@ -4852,6 +5761,22 @@ export default function App() {
                       />
                     </Suspense>
                   ) : null
+                ) : renderedRightKind === 'github' ? (
+                  githubMounted ? (
+                    <Suspense fallback={null}>
+                      <GitHubPanel
+                        files={liveFiles}
+                        tree={tree}
+                        settings={githubSettings}
+                        aiSettings={aiSettings}
+                        onUpdateSettings={handleUpdateGitHubSettings}
+                        onPullApply={handlePullFromGitHub}
+                        onPreviewGitDiff={handlePreviewGitDiff}
+                        onNotify={showToast}
+                        onClose={() => setIpadRightTool(null)}
+                      />
+                    </Suspense>
+                  ) : null
                 ) : (
                   <BottomPanel
                     mode={mode}
@@ -4954,7 +5879,7 @@ export default function App() {
               className="flex-1 min-h-0 flex flex-col overflow-hidden sidebar-view-swap"
             >
               {renderedSidebarView !== 'explorer' && (
-                <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between shrink-0">
+                <div className="px-4 pt-4 pb-2 flex items-center justify-between shrink-0">
                   <span
                     style={{ color: 'var(--text-primary)' }}
                     className="text-[15px] font-semibold tracking-tight"
@@ -5166,6 +6091,8 @@ export default function App() {
             onUpdateVisualPrefs={handleUpdateVisualPrefs}
             aiSettings={aiSettings}
             onUpdateAiSettings={handleUpdateAiSettings}
+            githubSettings={githubSettings}
+            onOpenGitHubPanel={handleOpenGitHubPanel}
             onInsertSnippet={activeFile && activeFile.language !== 'asset' ? handleInsertAiCode : undefined}
           />
         </Suspense>

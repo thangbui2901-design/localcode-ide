@@ -8,11 +8,102 @@ import {
 import { loadCustomSnippets, replaceCustomSnippets } from './snippetsStore';
 import { loadSnapshotsStore, replaceSnapshotsStore } from './localSnapshots';
 
-const DB_NAME = 'LocalCodeIDE_Workspace_DB';
+const DEFAULT_DB_NAME = 'LocalCodeIDE_Workspace_DB';
 const DB_VERSION = 1;
 const STORE_FILES = 'files';
 const STORE_FOLDERS = 'folders';
 const SEED_FLAG = 'localcode_idb_seeded_v1';
+const WORKSPACES_KEY = 'codeide_workspaces_v1';
+const ACTIVE_WORKSPACE_KEY = 'codeide_active_workspace_v1';
+export const DEFAULT_WORKSPACE_ID = 'default';
+
+export type WorkspaceTemplate = 'empty' | 'cpp' | 'python' | 'web';
+
+export interface WorkspaceProfile {
+  id: string;
+  name: string;
+  color: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const DEFAULT_WORKSPACE_PROFILE: WorkspaceProfile = {
+  id: DEFAULT_WORKSPACE_ID,
+  name: 'Main Workspace',
+  color: '#0A84FF',
+  createdAt: 0,
+  updatedAt: Date.now()
+};
+
+export function listWorkspaces(): WorkspaceProfile[] {
+  try {
+    const raw = localStorage.getItem(WORKSPACES_KEY);
+    if (!raw) return [{ ...DEFAULT_WORKSPACE_PROFILE }];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return [{ ...DEFAULT_WORKSPACE_PROFILE }];
+    }
+    const cleaned: WorkspaceProfile[] = parsed
+      .filter((w: any) => w && typeof w.id === 'string' && typeof w.name === 'string')
+      .map((w: any) => ({
+        id: w.id,
+        name: w.name.trim() || 'Workspace',
+        color: typeof w.color === 'string' ? w.color : '#0A84FF',
+        createdAt: Number(w.createdAt || Date.now()),
+        updatedAt: Number(w.updatedAt || Date.now())
+      }));
+    if (!cleaned.some((w) => w.id === DEFAULT_WORKSPACE_ID)) {
+      cleaned.unshift({ ...DEFAULT_WORKSPACE_PROFILE });
+    }
+    return cleaned;
+  } catch {
+    return [{ ...DEFAULT_WORKSPACE_PROFILE }];
+  }
+}
+
+function saveWorkspacesList(list: WorkspaceProfile[]): void {
+  try {
+    localStorage.setItem(WORKSPACES_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
+export function getActiveWorkspaceId(): string {
+  try {
+    const saved = localStorage.getItem(ACTIVE_WORKSPACE_KEY);
+    if (saved && listWorkspaces().some((w) => w.id === saved)) {
+      return saved;
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_WORKSPACE_ID;
+}
+
+export function getActiveWorkspace(): WorkspaceProfile {
+  const id = getActiveWorkspaceId();
+  return listWorkspaces().find((w) => w.id === id) || { ...DEFAULT_WORKSPACE_PROFILE };
+}
+
+export function setActiveWorkspaceId(id: string): WorkspaceProfile {
+  const list = listWorkspaces();
+  const found = list.find((w) => w.id === id) || list[0];
+  try {
+    localStorage.setItem(ACTIVE_WORKSPACE_KEY, found.id);
+  } catch {
+    // ignore
+  }
+  const updated = list.map((w) => (w.id === found.id ? { ...w, updatedAt: Date.now() } : w));
+  saveWorkspacesList(updated);
+  return found;
+}
+
+function getDatabaseNameForWorkspace(workspaceId = getActiveWorkspaceId()): string {
+  return workspaceId === DEFAULT_WORKSPACE_ID
+    ? DEFAULT_DB_NAME
+    : `${DEFAULT_DB_NAME}__${workspaceId}`;
+}
 
 interface StoredFileRecord {
   path: string;
@@ -39,9 +130,10 @@ export function detectLanguageFromName(fileName: string): SupportedLanguage {
   return 'cpp';
 }
 
-function openDatabase(): Promise<IDBDatabase> {
+function openDatabase(workspaceId = getActiveWorkspaceId()): Promise<IDBDatabase> {
+  const dbName = getDatabaseNameForWorkspace(workspaceId);
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    const request = indexedDB.open(dbName, DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_FILES)) {
@@ -54,6 +146,155 @@ function openDatabase(): Promise<IDBDatabase> {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+
+const WORKSPACE_TEMPLATE_FILES: Record<WorkspaceTemplate, Record<string, string>> = {
+  empty: {},
+  cpp: {
+    'main.cpp': `#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+    cout << "Hello from new C++ Workspace!\\n";
+    return 0;
+}
+`
+  },
+  python: {
+    'main.py': `def main():
+    print("Hello from new Python Workspace!")
+
+
+if __name__ == "__main__":
+    main()
+`
+  },
+  web: {
+    'index.html': `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Web Project</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="card">
+    <h1>Hello, Web Workspace!</h1>
+    <p>Edit <code>index.html</code>, <code>style.css</code>, and <code>app.js</code>.</p>
+    <button id="btn">Click me</button>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
+`,
+    'style.css': `body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  font-family: system-ui, sans-serif;
+  background: #0f172a;
+  color: #f8fafc;
+}
+
+.card {
+  padding: 2rem;
+  border-radius: 1.25rem;
+  background: rgba(30, 41, 59, 0.85);
+  text-align: center;
+}
+
+button {
+  margin-top: 1rem;
+  padding: 0.6rem 1.25rem;
+  border: none;
+  border-radius: 999px;
+  background: #0a84ff;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+`,
+    'app.js': `let count = 0;
+const btn = document.getElementById('btn');
+btn?.addEventListener('click', () => {
+  count += 1;
+  btn.textContent = \`Clicked \${count}x\`;
+});
+`
+  }
+};
+
+export async function createWorkspace(
+  name: string,
+  template: WorkspaceTemplate = 'cpp',
+  color = '#0A84FF'
+): Promise<WorkspaceProfile> {
+  const cleanName = name.trim() || 'New Workspace';
+  const id = `ws_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const profile: WorkspaceProfile = {
+    id,
+    name: cleanName,
+    color,
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  };
+
+  const list = listWorkspaces();
+  saveWorkspacesList([...list, profile]);
+
+  const templateFiles = WORKSPACE_TEMPLATE_FILES[template] || {};
+  const db = await openDatabase(id);
+  const entries = Object.entries(templateFiles);
+  if (entries.length > 0) {
+    const tx = db.transaction([STORE_FILES, STORE_FOLDERS], 'readwrite');
+    const fileStore = tx.objectStore(STORE_FILES);
+    for (const [relPath, content] of entries) {
+      const fileName = relPath.split('/').pop() || relPath;
+      fileStore.put({ path: relPath, name: fileName, content, updatedAt: Date.now() });
+    }
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+  db.close();
+
+  setActiveWorkspaceId(id);
+  return profile;
+}
+
+export function renameWorkspace(id: string, nextName: string): WorkspaceProfile[] {
+  const clean = nextName.trim();
+  if (!clean) return listWorkspaces();
+  const nextList = listWorkspaces().map((w) =>
+    w.id === id ? { ...w, name: clean, updatedAt: Date.now() } : w
+  );
+  saveWorkspacesList(nextList);
+  return nextList;
+}
+
+export async function deleteWorkspace(id: string): Promise<WorkspaceProfile[]> {
+  if (id === DEFAULT_WORKSPACE_ID) return listWorkspaces();
+  const nextList = listWorkspaces().filter((w) => w.id !== id);
+  saveWorkspacesList(nextList);
+
+  if (getActiveWorkspaceId() === id) {
+    setActiveWorkspaceId(DEFAULT_WORKSPACE_ID);
+  }
+
+  const dbName = getDatabaseNameForWorkspace(id);
+  await new Promise<void>((resolve) => {
+    const req = indexedDB.deleteDatabase(dbName);
+    req.onsuccess = () => resolve();
+    req.onerror = () => resolve();
+    req.onblocked = () => resolve();
+  });
+
+  return nextList;
 }
 
 const DEFAULT_SEED_FOLDERS = ['dsa_sorting', 'oop_demo', 'searching'];
@@ -166,6 +407,10 @@ print(f"Found {target} at index {idx}")
 };
 
 export async function ensureIdbSeeded(): Promise<void> {
+  // Only seed default sample exercises inside the default workspace (not custom user workspaces)
+  if (getActiveWorkspaceId() !== DEFAULT_WORKSPACE_ID) {
+    return;
+  }
   const db = await openDatabase();
   const existingFiles = await getAllRecords<StoredFileRecord>(db, STORE_FILES);
   if (existingFiles.length > 0 || localStorage.getItem(SEED_FLAG)) {

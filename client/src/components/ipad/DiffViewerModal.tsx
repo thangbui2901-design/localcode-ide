@@ -12,7 +12,8 @@ import {
   Trash2,
   Sparkles,
   Check,
-  Clock
+  Clock,
+  GitBranch
 } from 'lucide-react';
 import { SupportedLanguage, WorkspaceFile } from '../../types/ide';
 import { FileSnapshot, SnapshotsStoreMap } from '../../services/localSnapshots';
@@ -27,7 +28,16 @@ export interface AiDiffProposal {
   language?: SupportedLanguage;
 }
 
-export type DiffModalMode = 'snapshots' | 'files' | 'ai-proposal';
+export interface GitDiffPreview {
+  remotePath: string;
+  status: 'added' | 'modified' | 'deleted';
+  remoteContent: string;
+  localContent: string;
+  language?: SupportedLanguage;
+  branchLabel?: string;
+}
+
+export type DiffModalMode = 'snapshots' | 'files' | 'ai-proposal' | 'git-diff';
 
 interface DiffViewerModalProps {
   open: boolean;
@@ -36,6 +46,7 @@ interface DiffViewerModalProps {
   activeFile: WorkspaceFile | null;
   snapshotsStore: SnapshotsStoreMap;
   aiProposal?: AiDiffProposal | null;
+  gitDiff?: GitDiffPreview | null;
   monacoTheme: string;
   fontSize: number;
   onSaveSnapshot: (file: WorkspaceFile, label?: string) => void;
@@ -88,6 +99,7 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
   activeFile,
   snapshotsStore,
   aiProposal = null,
+  gitDiff = null,
   monacoTheme,
   fontSize,
   onSaveSnapshot,
@@ -138,11 +150,15 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
     return snapshotsStore[targetFile.path] || [];
   }, [snapshotsStore, targetFile]);
 
-  // Sync defaults whenever modal opens or aiProposal changes
+  // Sync defaults whenever modal opens or aiProposal / gitDiff changes
   useEffect(() => {
     if (!open) return;
     if (aiProposal) {
       setMode('ai-proposal');
+      return;
+    }
+    if (gitDiff) {
+      setMode('git-diff');
       return;
     }
     const current = activeFile && activeFile.language !== 'asset' ? activeFile : editableFiles[0];
@@ -156,7 +172,7 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
     } else {
       setMode('files');
     }
-  }, [open, aiProposal, activeFile?.path, initialMode]);
+  }, [open, aiProposal, gitDiff, activeFile?.path, initialMode]);
 
   // Keep selectedSnapshotId valid when snapshots update
   useEffect(() => {
@@ -175,6 +191,13 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
   );
 
   const { leftContent, rightContent, lang } = useMemo(() => {
+    if (mode === 'git-diff' && gitDiff) {
+      return {
+        leftContent: gitDiff.remoteContent,
+        rightContent: gitDiff.localContent,
+        lang: mapLang(gitDiff.language || targetFile?.language)
+      };
+    }
     if (mode === 'ai-proposal' && aiProposal) {
       return {
         leftContent: aiProposal.originalContent,
@@ -195,7 +218,7 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
       rightContent: targetFile?.content || '',
       lang: mapLang(targetFile?.language || leftFile?.language)
     };
-  }, [mode, aiProposal, activeSnapshot, targetFile, editableFiles, leftPath]);
+  }, [mode, gitDiff, aiProposal, activeSnapshot, targetFile, editableFiles, leftPath]);
 
   useEffect(() => {
     if (!mounted || !hostRef.current) return;
@@ -275,6 +298,7 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
   if (!mounted) return null;
 
   const isAiMode = mode === 'ai-proposal' && Boolean(aiProposal);
+  const isGitMode = mode === 'git-diff' && Boolean(gitDiff);
   const isSnapshotsMode = mode === 'snapshots';
 
   return (
@@ -325,6 +349,8 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
             >
               {isAiMode ? (
                 <Sparkles size={15} />
+              ) : isGitMode ? (
+                <GitBranch size={15} />
               ) : isSnapshotsMode ? (
                 <History size={15} />
               ) : (
@@ -335,9 +361,11 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
               <div className="text-[14px] font-bold tracking-tight truncate">
                 {isAiMode
                   ? pick(`Xem trước bản sửa AI · ${aiProposal?.fileName}`, `AI Diff Preview · ${aiProposal?.fileName}`)
-                  : isSnapshotsMode
-                    ? pick('Lịch sử mốc (Local Snapshots)', 'Local Snapshots History')
-                    : pick('So sánh mã nguồn (Diff)', 'Compare Files (Diff)')}
+                  : isGitMode
+                    ? pick(`GitHub Diff · ${gitDiff?.remotePath}`, `GitHub Diff · ${gitDiff?.remotePath}`)
+                    : isSnapshotsMode
+                      ? pick('Lịch sử mốc (Local Snapshots)', 'Local Snapshots History')
+                      : pick('So sánh mã nguồn (Diff)', 'Compare Files (Diff)')}
               </div>
               {isAiMode && (
                 <div className="text-[11px] opacity-70 truncate" style={{ color: 'var(--text-secondary)' }}>
@@ -347,11 +375,19 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
                   )}
                 </div>
               )}
+              {isGitMode && gitDiff && (
+                <div className="text-[11px] opacity-70 truncate" style={{ color: 'var(--text-secondary)' }}>
+                  {pick(
+                    `Trái: GitHub (${gitDiff.branchLabel || 'remote'}) · Phải: Workspace hiện tại`,
+                    `Left: GitHub (${gitDiff.branchLabel || 'remote'}) · Right: Local Workspace`
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Mode Switcher (when not reviewing an AI proposal) */}
-          {!isAiMode && (
+          {/* Mode Switcher (when not reviewing an AI proposal or Git Diff) */}
+          {!isAiMode && !isGitMode && (
             <div className="flex items-center gap-2 flex-wrap">
               <div className="ios-segment-track p-0.5 rounded-full flex items-center gap-0.5">
                 <button

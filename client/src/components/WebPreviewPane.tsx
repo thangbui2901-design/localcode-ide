@@ -6,6 +6,7 @@ import {
   Monitor,
   Tablet,
   Smartphone,
+  RotateCw,
   Radio,
   ImagePlus,
   Zap,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { WorkspaceFile } from '../types/ide';
 import { CustomSelect } from './CustomSelect';
+import { useI18n } from '../utils/i18n';
 
 export type PreviewViewport = 'desktop' | 'tablet' | 'mobile';
 
@@ -486,7 +488,9 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
   onExportSuccess,
   onClose
 }) => {
+  const { pick } = useI18n();
   const [viewport, setViewport] = useState<PreviewViewport>('desktop');
+  const [isLandscape, setIsLandscape] = useState(false);
   const [manualReloadKey, setManualReloadKey] = useState(0);
   const [debouncedHtml, setDebouncedHtml] = useState<string>('');
   const [cssHotFlashed, setCssHotFlashed] = useState(false);
@@ -699,12 +703,16 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
     onExportSuccess?.(fileName);
   };
 
-  const frameWidthClass =
+  const deviceDimensions =
     viewport === 'mobile'
-      ? 'w-[375px] max-w-full rounded-2xl shadow-2xl my-2'
+      ? isLandscape
+        ? { width: 844, height: 390, label: 'Mobile' }
+        : { width: 390, height: 844, label: 'Mobile' }
       : viewport === 'tablet'
-        ? 'w-[768px] max-w-full rounded-2xl shadow-2xl my-2'
-        : 'w-full h-full';
+        ? isLandscape
+          ? { width: 1024, height: 768, label: 'Tablet' }
+          : { width: 768, height: 1024, label: 'Tablet' }
+        : null;
 
   return (
     <div
@@ -778,15 +786,18 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
           }}
         />
 
-        <div className="ios-segment-track hidden sm:flex items-center p-0.5 rounded-full gap-0.5 shrink-0">
+        <div className="ios-segment-track flex items-center p-0.5 rounded-full gap-0.5 shrink-0">
           <button
             type="button"
-            onClick={() => setViewport('desktop')}
+            onClick={() => {
+              setViewport('desktop');
+              setIsLandscape(false);
+            }}
             style={viewport === 'desktop' ? undefined : { color: 'var(--text-secondary)' }}
             className={`w-6 h-6 rounded-full flex items-center justify-center transition-all ${
               viewport === 'desktop' ? 'ios-segment-active' : 'hover:text-[var(--text-primary)]'
             }`}
-            title="Desktop (100%)"
+            title={pick('Máy tính (100%)', 'Desktop (100%)')}
           >
             <Monitor size={12} />
           </button>
@@ -797,7 +808,7 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
             className={`w-6 h-6 rounded-full flex items-center justify-center transition-all ${
               viewport === 'tablet' ? 'ios-segment-active' : 'hover:text-[var(--text-primary)]'
             }`}
-            title="iPad / Tablet (768px)"
+            title={pick('Máy tính bảng (768×1024)', 'Tablet (768×1024)')}
           >
             <Tablet size={12} />
           </button>
@@ -808,10 +819,23 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
             className={`w-6 h-6 rounded-full flex items-center justify-center transition-all ${
               viewport === 'mobile' ? 'ios-segment-active' : 'hover:text-[var(--text-primary)]'
             }`}
-            title="iPhone / Mobile (375px)"
+            title={pick('Điện thoại (390×844)', 'Mobile (390×844)')}
           >
             <Smartphone size={12} />
           </button>
+          {viewport !== 'desktop' && (
+            <button
+              type="button"
+              onClick={() => setIsLandscape((v) => !v)}
+              style={{
+                color: isLandscape ? 'var(--accent-primary)' : 'var(--text-secondary)'
+              }}
+              className="w-6 h-6 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] transition-all"
+              title={pick('Xoay ngang / dọc', 'Rotate Portrait / Landscape')}
+            >
+              <RotateCw size={11.5} className={isLandscape ? 'rotate-90 transition-transform' : 'transition-transform'} />
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
@@ -857,16 +881,48 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 w-full flex justify-center overflow-auto bg-[#141418]/30">
-        <iframe
-          ref={iframeRef}
-          key={`${targetHtmlFile?.path || 'virtual'}-${manualReloadKey}`}
-          title="Live Server Preview"
-          srcDoc={debouncedHtml}
-          onLoad={handleIframeLoad}
-          sandbox="allow-scripts allow-forms allow-modals allow-popups allow-same-origin"
-          className={`bg-white border-0 flex-1 ${frameWidthClass}`}
-        />
+      <div className="flex-1 min-h-0 w-full flex flex-col items-center overflow-auto bg-[#141418]/30 p-0">
+        {deviceDimensions && (
+          <div className="pt-2 pb-1 flex items-center gap-2 text-[10.5px] font-mono shrink-0" style={{ color: 'var(--text-secondary)' }}>
+            <span
+              style={{ backgroundColor: 'var(--bg-panel)' }}
+              className="px-2.5 py-0.5 rounded-full font-semibold"
+            >
+              {deviceDimensions.label} · {deviceDimensions.width} × {deviceDimensions.height}px
+            </span>
+          </div>
+        )}
+        <div
+          className={
+            deviceDimensions
+              ? 'flex-1 w-full flex items-start justify-center overflow-auto px-3 pb-4'
+              : 'flex-1 w-full h-full flex'
+          }
+        >
+          <iframe
+            ref={iframeRef}
+            key={`${targetHtmlFile?.path || 'virtual'}-${manualReloadKey}`}
+            title="Live Server Preview"
+            srcDoc={debouncedHtml}
+            onLoad={handleIframeLoad}
+            sandbox="allow-scripts allow-forms allow-modals allow-popups allow-same-origin"
+            style={
+              deviceDimensions
+                ? {
+                    width: `${deviceDimensions.width}px`,
+                    height: `${deviceDimensions.height}px`,
+                    maxWidth: 'none',
+                    flexShrink: 0
+                  }
+                : undefined
+            }
+            className={
+              deviceDimensions
+                ? 'bg-white border-0 rounded-[24px] shadow-2xl transition-all duration-200'
+                : 'bg-white border-0 w-full h-full flex-1'
+            }
+          />
+        </div>
       </div>
     </div>
   );

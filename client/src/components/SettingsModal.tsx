@@ -25,10 +25,21 @@ import {
   Zap,
   Brain,
   Globe,
-  Braces
+  Braces,
+  Cloud,
+  CloudUpload,
+  CloudDownload
 } from 'lucide-react';
 import { CompilerSettings, CppCompilerEngine, EditorSettings, ExecutionMode } from '../types/ide';
 import { AiSettings, AiThinkingLevel, GEMINI_MODELS } from '../services/geminiAi';
+import { GitHubSettings } from '../services/githubSync';
+import { GitHubLogo } from './GitHubLogo';
+import {
+  CloudSyncMeta,
+  loadCloudSyncMeta,
+  pullCloudSettings,
+  pushCloudSettings
+} from '../services/cloudSettingsSync';
 import {
   playSoftKeyClick,
   KeySoundProfile,
@@ -85,6 +96,8 @@ interface SettingsModalProps {
   onUpdateVisualPrefs?: (patch: Partial<VisualPreferences>) => void;
   aiSettings?: AiSettings;
   onUpdateAiSettings?: (patch: Partial<AiSettings>) => void;
+  githubSettings?: GitHubSettings;
+  onOpenGitHubPanel?: () => void;
   onInsertSnippet?: (code: string) => void;
 }
 
@@ -255,6 +268,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateVisualPrefs,
   aiSettings,
   onUpdateAiSettings,
+  githubSettings,
+  onOpenGitHubPanel,
   onInsertSnippet
 }) => {
   const { lang, setLang, pick } = useI18n();
@@ -265,6 +280,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [soundProfile, setSoundProfile] = useState<KeySoundProfile>(() => getSavedSoundProfile());
   const [soundVolume, setSoundVolume] = useState<number>(() => getSavedSoundVolume());
   const [iosAutoMirror, setIosAutoMirror] = useState<boolean>(() => isIosFilesAutoMirrorEnabled());
+  const [cloudMeta, setCloudMeta] = useState<CloudSyncMeta | null>(() => loadCloudSyncMeta());
+  const [cloudBusy, setCloudBusy] = useState<'idle' | 'push' | 'pull'>('idle');
+  const [cloudNotice, setCloudNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [themeFilter, setThemeFilter] = useState<'all' | 'dark' | 'light'>('all');
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -596,7 +614,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </nav>
 
             <div className="mt-auto pt-4 px-2.5 flex items-center justify-between text-[10.5px] opacity-65">
-              <span style={{ color: 'var(--text-secondary)' }}>v2.8</span>
+              <span style={{ color: 'var(--text-secondary)' }}>v2.10</span>
               <span style={{ color: 'var(--text-secondary)' }}>
                 {pick('Tự động lưu', 'Auto-saved')}
               </span>
@@ -669,33 +687,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </SettingsGroup>
 
-                  {/* Visual Studio Theme Gallery */}
-                  <section className="space-y-2.5">
-                    <div className="px-1 flex items-center justify-between gap-2 flex-wrap">
-                      <h4
-                        className="text-[11.5px] font-semibold tracking-tight"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        {pick('Chủ đề màu sắc', 'Color Themes')}
-                      </h4>
+                  {/* Compact Apple Sequoia Theme Gallery */}
+                  <SettingsGroup
+                    title={pick('Chủ đề màu sắc', 'Color Themes')}
+                    action={
                       <SegmentedControl
                         value={themeFilter}
                         onChange={setThemeFilter}
                         options={[
-                          { id: 'all', label: `${pick('Tất cả', 'All')} (${UI_THEMES.length})` },
-                          {
-                            id: 'dark',
-                            label: `${pick('Tối', 'Dark')} (${UI_THEMES.filter((t) => t.mode === 'dark').length})`
-                          },
-                          {
-                            id: 'light',
-                            label: `${pick('Sáng', 'Light')} (${UI_THEMES.filter((t) => t.mode === 'light').length})`
-                          }
+                          { id: 'all', label: pick('Tất cả', 'All') },
+                          { id: 'dark', label: pick('Tối', 'Dark') },
+                          { id: 'light', label: pick('Sáng', 'Light') }
                         ]}
                       />
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    }
+                  >
+                    <div className="p-3 grid grid-cols-3 sm:grid-cols-4 gap-2">
                       {UI_THEMES.filter(
                         (item) => themeFilter === 'all' || item.mode === themeFilter
                       ).map((item) => {
@@ -706,70 +713,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             type="button"
                             onClick={() => onChangeUiTheme?.(item.id)}
                             style={{
-                              backgroundColor: 'var(--bg-panel)',
+                              backgroundColor: 'var(--bg-panel-alt)',
                               boxShadow: isSelected
-                                ? `0 0 0 2px ${item.accentSwatch}`
-                                : 'var(--shadow-card)'
+                                ? `0 0 0 1.75px ${item.accentSwatch}`
+                                : undefined
                             }}
-                            className="group p-2 rounded-2xl text-left hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all space-y-2"
+                            className="group p-1.5 rounded-xl text-left hover:brightness-95 active:scale-[0.98] transition-all space-y-1.5"
                           >
-                            {/* Authentic Mini IDE Bento Preview */}
                             <div
                               style={{ backgroundColor: item.canvasBg }}
-                              className="h-[62px] rounded-xl p-1.5 flex gap-1.5 relative overflow-hidden"
+                              className="h-[42px] rounded-lg p-1 flex gap-1 relative overflow-hidden"
                             >
-                              {/* Mini Sidebar */}
                               <div
                                 style={{ backgroundColor: item.bgSwatch }}
-                                className="w-7 rounded-md p-1 flex flex-col gap-1 shrink-0"
+                                className="w-5 rounded-[5px] p-0.5 flex flex-col gap-0.5 shrink-0"
                               >
                                 <span
-                                  className="block h-1 w-full rounded-full opacity-60"
+                                  className="block h-0.5 w-full rounded-full opacity-65"
                                   style={{ backgroundColor: item.accentSwatch }}
                                 />
                                 <span
-                                  className="block h-1 w-3/4 rounded-full opacity-25"
-                                  style={{ backgroundColor: item.syntax.foreground }}
-                                />
-                                <span
-                                  className="block h-1 w-4/5 rounded-full opacity-25"
+                                  className="block h-0.5 w-3/4 rounded-full opacity-25"
                                   style={{ backgroundColor: item.syntax.foreground }}
                                 />
                               </div>
 
-                              {/* Mini Code Canvas */}
                               <div
                                 style={{ backgroundColor: item.bgSwatch }}
-                                className="flex-1 rounded-md p-1.5 flex flex-col justify-center gap-1.5"
+                                className="flex-1 rounded-[5px] p-1 flex flex-col justify-center gap-1"
                               >
                                 <div className="flex items-center gap-1">
                                   <span
-                                    className="block h-1.5 w-5 rounded-full"
+                                    className="block h-1 w-4 rounded-full"
                                     style={{ backgroundColor: `#${item.syntax.keyword}` }}
                                   />
                                   <span
-                                    className="block h-1.5 w-8 rounded-full"
+                                    className="block h-1 w-6 rounded-full"
                                     style={{ backgroundColor: `#${item.syntax.type}` }}
                                   />
                                 </div>
-                                <div className="flex items-center gap-1 pl-2">
+                                <div className="flex items-center gap-1 pl-1.5">
                                   <span
-                                    className="block h-1 w-9 rounded-full"
+                                    className="block h-1 w-7 rounded-full"
                                     style={{ backgroundColor: `#${item.syntax.string}` }}
-                                  />
-                                  <span
-                                    className="block h-1 w-4 rounded-full"
-                                    style={{ backgroundColor: `#${item.syntax.number}` }}
-                                  />
-                                </div>
-                                <div className="flex items-center gap-1 pl-2">
-                                  <span
-                                    className="block h-1 w-6 rounded-full opacity-45"
-                                    style={{ backgroundColor: `#${item.syntax.comment}` }}
-                                  />
-                                  <span
-                                    className="block h-1 w-5 rounded-full"
-                                    style={{ backgroundColor: `#${item.syntax.keyword}` }}
                                   />
                                 </div>
                               </div>
@@ -777,22 +763,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               {isSelected && (
                                 <span
                                   style={{ backgroundColor: item.accentSwatch }}
-                                  className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full flex items-center justify-center text-white shadow-sm"
+                                  className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full flex items-center justify-center text-white"
                                 >
-                                  <Check size={9.5} strokeWidth={3} />
+                                  <Check size={8.5} strokeWidth={3} />
                                 </span>
                               )}
                             </div>
 
-                            <div className="px-1 flex items-center justify-between gap-1.5">
+                            <div className="px-0.5 flex items-center justify-between gap-1">
                               <span
-                                className="text-[12px] font-semibold truncate"
-                                style={{ color: 'var(--text-primary)' }}
+                                className="text-[11px] font-medium truncate"
+                                style={{
+                                  color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)'
+                                }}
                               >
                                 {item.name}
                               </span>
                               <span
-                                className="w-2 h-2 rounded-full shrink-0"
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
                                 style={{ backgroundColor: item.accentSwatch }}
                               />
                             </div>
@@ -800,67 +788,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         );
                       })}
                     </div>
-                  </section>
+                  </SettingsGroup>
 
-                  {/* Accent Color Picker */}
+                  {/* Unified Color & Surface Group (Accent + Wallpaper + Glass) */}
                   {visualPrefs && onUpdateVisualPrefs && (
-                    <SettingsGroup title={pick('Màu nhấn (Accent Color)', 'Accent Color')}>
-                      <div className="px-4 py-3.5 flex items-center justify-between gap-2 flex-wrap">
-                        {ACCENT_PRESETS.map((ac) => {
-                          const selected = visualPrefs.accentColor === ac.id;
-                          return (
-                            <button
-                              key={ac.id}
-                              type="button"
-                              onClick={() => onUpdateVisualPrefs({ accentColor: ac.id })}
-                              className="flex flex-col items-center gap-1.5 group active:scale-95 transition-transform"
-                              title={ac.label}
-                            >
-                              <span
+                    <SettingsGroup title={pick('Màu nhấn & Hình nền', 'Color & Wallpaper')}>
+                      {/* Row 1: Calm macOS Accent Color Row */}
+                      <div className="min-h-[48px] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+                        <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                          {pick('Màu nhấn', 'Accent Color')}
+                        </span>
+                        <div className="flex items-center gap-2.5">
+                          {ACCENT_PRESETS.map((ac) => {
+                            const selected = visualPrefs.accentColor === ac.id;
+                            return (
+                              <button
+                                key={ac.id}
+                                type="button"
+                                onClick={() => onUpdateVisualPrefs({ accentColor: ac.id })}
                                 style={{
                                   background:
                                     ac.id === 'auto'
                                       ? 'conic-gradient(#3B82F6, #10B981, #8B5CF6, #EC4899, #F59E0B, #3B82F6)'
                                       : ac.primary,
                                   boxShadow: selected
-                                    ? `0 0 0 2.5px var(--bg-panel), 0 0 0 4.5px ${ac.primary}`
+                                    ? `0 0 0 2px var(--bg-panel), 0 0 0 3.75px ${ac.primary}`
                                     : undefined
                                 }}
-                                className="w-6 h-6 rounded-full flex items-center justify-center transition-all group-hover:scale-110"
+                                className="w-5 h-5 rounded-full flex items-center justify-center hover:scale-110 active:scale-95 transition-transform"
+                                title={ac.id === 'auto' ? pick('Tự động theo Theme', 'Auto (Theme Accent)') : ac.label}
                               >
                                 {selected && (
-                                  <Check size={12} strokeWidth={3} className="text-white drop-shadow-xs" />
+                                  <Check size={10.5} strokeWidth={3} className="text-white drop-shadow-xs" />
                                 )}
-                              </span>
-                              <span
-                                className="text-[10px] font-medium"
-                                style={{
-                                  color: selected ? 'var(--text-primary)' : 'var(--text-secondary)'
-                                }}
-                              >
-                                {ac.id === 'auto' ? pick('Tự động', 'Auto') : ac.label.split(' ')[0]}
-                              </span>
-                            </button>
-                          );
-                        })}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </SettingsGroup>
-                  )}
 
-                  {/* Custom Wallpaper & Frosted Glass */}
-                  {visualPrefs && onUpdateVisualPrefs && (
-                    <SettingsGroup
-                      title={pick('Hình nền & Kính mờ', 'Wallpaper & Glass')}
-                      action={
-                        <>
+                      <RowDivider />
+
+                      {/* Row 2: Wallpaper & Glass */}
+                      <div className="px-4 py-3 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                            {pick('Hình nền', 'Wallpaper')}
+                          </span>
                           <button
                             type="button"
                             onClick={() => wallpaperInputRef.current?.click()}
-                            style={{ color: 'var(--accent-primary)' }}
-                            className="text-[11.5px] font-semibold hover:opacity-80 flex items-center gap-1 transition-opacity"
+                            style={{
+                              backgroundColor: 'var(--bg-panel-alt)',
+                              color: 'var(--text-primary)'
+                            }}
+                            className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:brightness-95 active:scale-95 transition-all"
                           >
-                            <ImagePlus size={12.5} />
-                            <span>{pick('Chọn ảnh từ máy', 'Choose Image')}</span>
+                            <ImagePlus size={11.5} style={{ color: 'var(--accent-primary)' }} />
+                            <span>{pick('Ảnh từ máy', 'Custom Image')}</span>
                           </button>
                           <input
                             ref={wallpaperInputRef}
@@ -873,135 +858,174 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               e.target.value = '';
                             }}
                           />
-                        </>
-                      }
-                    >
-                      <div className="p-3.5 space-y-3">
-                        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                           {WALLPAPER_PRESETS.map((wp) => {
                             const active = visualPrefs.wallpaperPreset === wp.id;
+                            const wpLabel = pick(wp.label, wp.labelEn);
                             return (
                               <button
                                 key={wp.id}
                                 type="button"
                                 onClick={() => onUpdateVisualPrefs({ wallpaperPreset: wp.id })}
-                                className="flex flex-col items-center gap-1.5 active:scale-95 transition-transform"
+                                className="group flex flex-col items-center gap-1.5 active:scale-95 transition-transform"
+                                title={wpLabel}
                               >
                                 <div
                                   style={{
-                                    background:
-                                      wp.id === 'none' ? 'var(--bg-panel-alt)' : wp.background,
+                                    backgroundColor: 'var(--bg-panel-alt)',
                                     boxShadow: active
                                       ? '0 0 0 2px var(--accent-primary)'
-                                      : undefined
+                                      : 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent)'
                                   }}
                                   className="w-full h-11 rounded-xl flex items-center justify-center relative overflow-hidden"
                                 >
-                                  {wp.id === 'none' && (
-                                      <span
-                                        className="text-[10px] font-semibold"
-                                        style={{ color: 'var(--text-secondary)' }}
-                                      >
-                                        {pick('Tắt', 'Off')}
-                                      </span>
-                                    )}
-                                    {active && (
-                                      <span
-                                        style={{ backgroundColor: 'var(--accent-primary)' }}
-                                        className="w-4 h-4 rounded-full text-white flex items-center justify-center shadow-sm"
-                                      >
-                                        <Check size={10} strokeWidth={3} />
-                                      </span>
-                                    )}
-                                  </div>
-                                  <span
-                                    className="text-[10px] truncate max-w-full font-medium"
-                                    style={{
-                                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)'
-                                    }}
-                                  >
-                                    {wp.label}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          {visualPrefs.wallpaperPreset === 'custom' && visualPrefs.customWallpaper && (
-                            <div
-                              style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                              className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs"
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <img
-                                  src={visualPrefs.customWallpaper}
-                                  alt="Custom wallpaper"
-                                  className="w-8 h-8 rounded-lg object-cover shrink-0"
-                                />
-                                <span className="truncate font-medium">
-                                  {pick('Ảnh nền cá nhân đang bật', 'Custom wallpaper active')}
+                                  {wp.imageUrl && (
+                                    <img
+                                      src={wp.imageUrl}
+                                      alt={wpLabel}
+                                      loading="lazy"
+                                      className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                                    />
+                                  )}
+                                  {wp.id === 'none' && !active && (
+                                    <span
+                                      className="text-[10.5px] font-medium"
+                                      style={{ color: 'var(--text-secondary)' }}
+                                    >
+                                      {pick('Tắt', 'Off')}
+                                    </span>
+                                  )}
+                                  {active && (
+                                    <span
+                                      style={{
+                                        backgroundColor: 'var(--accent-primary)',
+                                        boxShadow: '0 2px 8px rgba(0,0,0,0.35)'
+                                      }}
+                                      className="relative z-10 w-5 h-5 rounded-full text-white flex items-center justify-center"
+                                    >
+                                      <Check size={10.5} strokeWidth={3} />
+                                    </span>
+                                  )}
+                                </div>
+                                <span
+                                  className="text-[10.5px] truncate max-w-full"
+                                  style={{
+                                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                                    fontWeight: active ? 600 : 400
+                                  }}
+                                >
+                                  {wpLabel}
                                 </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => onUpdateVisualPrefs({ wallpaperPreset: 'none' })}
-                                className="text-[11px] font-semibold text-rose-400 shrink-0 px-2 hover:text-rose-300"
-                              >
-                                {pick('Gỡ', 'Remove')}
                               </button>
-                            </div>
-                          )}
-
-                          {visualPrefs.wallpaperPreset !== 'none' && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1.5">
-                              <div className="space-y-2">
-                                <div className="flex justify-between text-[11px]">
-                                  <span style={{ color: 'var(--text-secondary)' }}>
-                                    {pick('Độ mờ kính', 'Glass Blur')}
-                                  </span>
-                                  <span className="font-mono font-semibold">{visualPrefs.glassBlur}px</span>
-                                </div>
-                                <AppleSlider
-                                  min={0}
-                                  max={28}
-                                  step={2}
-                                  value={visualPrefs.glassBlur}
-                                  onChange={(val) => onUpdateVisualPrefs({ glassBlur: val })}
-                                />
-                              </div>
-                              <div className="space-y-2">
-                                <div className="flex justify-between text-[11px]">
-                                  <span style={{ color: 'var(--text-secondary)' }}>
-                                    {pick('Độ phủ nền', 'Surface Opacity')}
-                                  </span>
-                                  <span className="font-mono font-semibold">{visualPrefs.glassOpacity}%</span>
-                                </div>
-                                <AppleSlider
-                                  min={52}
-                                  max={96}
-                                  step={2}
-                                  value={visualPrefs.glassOpacity}
-                                  onChange={(val) => onUpdateVisualPrefs({ glassOpacity: val })}
-                                />
-                              </div>
-                            </div>
-                          )}
+                            );
+                          })}
                         </div>
-                      </SettingsGroup>
-                    )}
 
-                    {/* Layout & Sensory Feedback */}
-                    <SettingsGroup title={pick('Bố cục & Cảm giác gõ', 'Layout & Sensory Feedback')}>
-                      {visualPrefs && onUpdateVisualPrefs && (
-                        <>
-                          <IOSSwitchRow
-                            label={pick('Phát sáng dòng đang gõ', 'Highlight Active Line Glow')}
-                            checked={visualPrefs.glowCaret}
-                            onChange={(v) => onUpdateVisualPrefs({ glowCaret: v })}
+                        {visualPrefs.wallpaperPreset === 'custom' && visualPrefs.customWallpaper && (
+                          <div
+                            style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <img
+                                src={visualPrefs.customWallpaper}
+                                alt="Custom wallpaper"
+                                className="w-7 h-7 rounded-lg object-cover shrink-0"
+                              />
+                              <span className="truncate text-[12px] font-medium">
+                                {pick('Ảnh nền cá nhân', 'Custom wallpaper')}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateVisualPrefs({ wallpaperPreset: 'none' })}
+                              className="text-[11px] font-semibold text-rose-500 shrink-0 px-2 hover:opacity-80"
+                            >
+                              {pick('Gỡ', 'Remove')}
+                            </button>
+                          </div>
+                        )}
+
+                        {visualPrefs.wallpaperPreset !== 'none' && !visualPrefs.performanceMode && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                            <div className="space-y-1.5">
+                              <div className="flex justify-between text-[11px]">
+                                <span style={{ color: 'var(--text-secondary)' }}>
+                                  {pick('Độ mờ kính', 'Glass Blur')}
+                                </span>
+                                <span className="font-mono font-semibold">{visualPrefs.glassBlur}px</span>
+                              </div>
+                              <AppleSlider
+                                min={0}
+                                max={28}
+                                step={2}
+                                value={visualPrefs.glassBlur}
+                                onChange={(val) => onUpdateVisualPrefs({ glassBlur: val })}
+                              />
+                            </div>
+                            <div className="space-y-1.5">
+                              <div className="flex justify-between text-[11px]">
+                                <span style={{ color: 'var(--text-secondary)' }}>
+                                  {pick('Độ phủ nền', 'Surface Opacity')}
+                                </span>
+                                <span className="font-mono font-semibold">{visualPrefs.glassOpacity}%</span>
+                              </div>
+                              <AppleSlider
+                                min={52}
+                                max={96}
+                                step={2}
+                                value={visualPrefs.glassOpacity}
+                                onChange={(val) => onUpdateVisualPrefs({ glassOpacity: val })}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </SettingsGroup>
+                  )}
+
+                  {/* Display & Sensory Feedback */}
+                  <SettingsGroup title={pick('Hiển thị & Phản hồi', 'Display & Feedback')}>
+                    {visualPrefs && onUpdateVisualPrefs && (
+                      <>
+                        <div className="min-h-[44px] px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                              {pick('Trang trí lễ hội', 'Seasonal Theme')}
+                            </div>
+                            <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                              {pick('Chỉ hiện nhẹ ngoài Home, không ảnh hưởng Editor', 'Subtle Home ambiance only, clean Editor')}
+                            </div>
+                          </div>
+                          <SegmentedControl
+                            value={visualPrefs.seasonalTheme || 'auto'}
+                            onChange={(val) => onUpdateVisualPrefs({ seasonalTheme: val })}
+                            options={[
+                              { id: 'off', label: pick('Tắt', 'Off') },
+                              { id: 'auto', label: pick('Tự động', 'Auto') },
+                              { id: 'christmas', label: '🎄 Noel' },
+                              { id: 'tet', label: '🧧 Tết' }
+                            ]}
                           />
-                          <RowDivider />
-                        </>
-                      )}
+                        </div>
+                        <RowDivider />
+                        <IOSSwitchRow
+                          label={pick('Chế độ hiệu năng', 'Performance Mode')}
+                          description={pick('Tắt kính mờ & giảm animation', 'Disable blur & animations')}
+                          checked={Boolean(visualPrefs.performanceMode)}
+                          onChange={(v) => onUpdateVisualPrefs({ performanceMode: v })}
+                        />
+                        <RowDivider />
+                        <IOSSwitchRow
+                          label={pick('Phát sáng dòng đang gõ', 'Active Line Glow')}
+                          checked={visualPrefs.glowCaret}
+                          onChange={(v) => onUpdateVisualPrefs({ glowCaret: v })}
+                        />
+                        <RowDivider />
+                      </>
+                    )}
 
                       {onChangeUiDensity && (
                         <>
@@ -1174,6 +1198,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           className="min-w-[152px]"
                           options={[
                             { value: 'JetBrains Mono', label: 'JetBrains Mono', fontFamily: "'JetBrains Mono', monospace" },
+                            { value: 'Geist Mono', label: 'Geist Mono', fontFamily: "'Geist Mono', monospace" },
+                            { value: 'IBM Plex Mono', label: 'IBM Plex Mono', fontFamily: "'IBM Plex Mono', monospace" },
                             { value: 'Fira Code', label: 'Fira Code', fontFamily: "'Fira Code', monospace" },
                             { value: 'Cascadia Code', label: 'Cascadia Code', fontFamily: "'Cascadia Code', monospace" },
                             { value: 'Consolas, monospace', label: 'Consolas', fontFamily: 'Consolas, monospace' }
@@ -1339,35 +1365,79 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   {onPreloadOfflineCpp && (
                     <SettingsGroup title={pick('Ngoại tuyến', 'Offline Runtime')}>
-                      <div className="p-4 space-y-3">
+                      <div className="px-4 py-3 space-y-2.5">
                         <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2 text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                            <WifiOff size={14} className="text-emerald-500 shrink-0" />
-                            <span>LLVM Clang WASM</span>
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              style={{
+                                backgroundColor:
+                                  offlineCppState === 'ready'
+                                    ? 'rgba(16, 185, 129, 0.13)'
+                                    : 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))',
+                                color: offlineCppState === 'ready' ? '#10B981' : 'var(--accent-primary)'
+                              }}
+                              className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                            >
+                              <WifiOff size={15} />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                                  LLVM Clang WASM
+                                </span>
+                                {offlineCppState === 'ready' && (
+                                  <span
+                                    style={{ backgroundColor: 'rgba(16, 185, 129, 0.14)', color: '#10B981' }}
+                                    className="px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0"
+                                  >
+                                    {pick('Sẵn sàng', 'Ready')}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                                {offlineCppState === 'loading'
+                                  ? pick(`Đang tải bộ biên dịch (${offlineCppPercent}%)...`, `Downloading compiler (${offlineCppPercent}%)...`)
+                                  : offlineCppState === 'ready'
+                                    ? pick('Biên dịch C/C++ không cần Internet', 'Compile C/C++ completely offline')
+                                    : pick('Chưa tải bộ nhớ đệm offline', 'Offline cache not downloaded yet')}
+                              </div>
+                            </div>
                           </div>
-                          <span
-                            style={{
-                              backgroundColor:
-                                offlineCppState === 'ready'
-                                  ? 'rgba(16, 185, 129, 0.14)'
-                                  : offlineCppState === 'loading'
-                                    ? 'var(--bg-active)'
-                                    : 'var(--bg-panel-alt)',
-                              color:
-                                offlineCppState === 'ready'
-                                  ? '#10B981'
-                                  : offlineCppState === 'loading'
-                                    ? 'var(--accent-primary)'
-                                    : 'var(--text-secondary)'
-                            }}
-                            className="px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold shrink-0"
+
+                          <button
+                            type="button"
+                            disabled={offlineCppState === 'loading'}
+                            onClick={onPreloadOfflineCpp}
+                            style={
+                              offlineCppState === 'ready'
+                                ? {
+                                    backgroundColor: 'var(--bg-panel-alt)',
+                                    color: 'var(--text-primary)'
+                                  }
+                                : {
+                                    backgroundColor: 'var(--accent-primary)',
+                                    color: '#FFFFFF'
+                                  }
+                            }
+                            className="h-7 px-3 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 hover:brightness-105 active:scale-95 transition-all disabled:opacity-55 shrink-0"
                           >
-                            {offlineCppState === 'ready'
-                              ? pick('Sẵn sàng', 'Ready')
-                              : offlineCppState === 'loading'
-                                ? `${offlineCppPercent}%`
-                                : pick('Chưa tải', 'Not cached')}
-                          </span>
+                            {offlineCppState === 'loading' ? (
+                              <>
+                                <RefreshCw size={11.5} className="animate-spin" />
+                                <span>{offlineCppPercent}%</span>
+                              </>
+                            ) : offlineCppState === 'ready' ? (
+                              <>
+                                <RefreshCw size={11.5} />
+                                <span>{pick('Kiểm tra', 'Verify')}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Download size={11.5} />
+                                <span>{pick('Tải về', 'Download')}</span>
+                              </>
+                            )}
+                          </button>
                         </div>
 
                         {offlineCppState === 'loading' && (
@@ -1384,34 +1454,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             />
                           </div>
                         )}
-
-                        <button
-                          type="button"
-                          disabled={offlineCppState === 'loading'}
-                          onClick={onPreloadOfflineCpp}
-                          style={{
-                            backgroundColor: 'var(--accent-primary)',
-                            color: '#FFFFFF'
-                          }}
-                          className="w-full h-9 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.99] transition-all disabled:opacity-60"
-                        >
-                          {offlineCppState === 'loading' ? (
-                            <>
-                              <RefreshCw size={13.5} className="animate-spin" />
-                              <span>{pick(`Đang tải (${offlineCppPercent}%)...`, `Downloading (${offlineCppPercent}%)...`)}</span>
-                            </>
-                          ) : offlineCppState === 'ready' ? (
-                            <>
-                              <Sparkles size={13.5} />
-                              <span>{pick('Kiểm tra lại bộ nhớ đệm', 'Verify Offline Cache')}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Download size={13.5} />
-                              <span>{pick('Tải trình biên dịch Offline', 'Download Offline Compiler')}</span>
-                            </>
-                          )}
-                        </button>
                       </div>
                     </SettingsGroup>
                   )}
@@ -1421,37 +1463,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* ==================== TAB 4: TRỢ LÝ AI (GEMINI 4) ==================== */}
               {activeTab === 'ai' && aiSettings && onUpdateAiSettings && (
                 <>
+                  {/* GROUP 1: CONNECTION & MODEL (UNIFIED SEQUOIA CARD) */}
                   <SettingsGroup
-                    title="Gemini API Key"
+                    title={pick('Kết nối & Mô hình', 'Connection & Model')}
                     action={
                       <a
                         href="https://aistudio.google.com/apikey"
                         target="_blank"
                         rel="noreferrer"
                         style={{ color: 'var(--accent-primary)' }}
-                        className="text-[11px] font-semibold hover:underline flex items-center gap-1"
+                        className="text-[11px] font-semibold hover:underline inline-flex items-center gap-1"
                       >
-                        <span>{pick('Lấy miễn phí', 'Get Free Key')}</span>
-                        <ExternalLink size={10.5} />
+                        <span>{pick('Lấy API Key', 'Get API Key')}</span>
+                        <ExternalLink size={10} />
                       </a>
                     }
                   >
-                    <div className="p-3.5 space-y-2">
+                    {/* Row 1: Gemini API Key */}
+                    <div className="px-4 py-3 flex items-center gap-3 flex-wrap sm:flex-nowrap">
+                      <div className="flex items-center gap-2.5 shrink-0 min-w-[115px]">
+                        <span
+                          style={{
+                            backgroundColor:
+                              'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))',
+                            color: 'var(--accent-primary)'
+                          }}
+                          className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                        >
+                          <KeyRound size={13.5} />
+                        </span>
+                        <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                          API Key
+                        </span>
+                      </div>
+
                       <div
                         style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                        className="h-9 px-3 rounded-xl flex items-center gap-2"
+                        className="flex-1 min-w-[180px] h-8 px-3 rounded-full flex items-center gap-2"
                       >
-                        <KeyRound size={13.5} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
                         <input
                           type={showAiApiKey ? 'text' : 'password'}
                           value={aiSettings.apiKey}
                           onChange={(e) => onUpdateAiSettings({ apiKey: e.target.value })}
                           placeholder={pick('Dán khóa AIzaSy...', 'Paste AIzaSy key...')}
                           style={{ color: 'var(--text-primary)' }}
-                          className="flex-1 min-w-0 bg-transparent font-mono text-xs outline-none select-text"
+                          className="flex-1 min-w-0 bg-transparent font-mono text-[11.5px] outline-none select-text"
                         />
                         <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                             aiSettings.apiKey.trim() ? 'bg-emerald-500' : 'bg-amber-500'
                           }`}
                         />
@@ -1459,114 +1518,118 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           type="button"
                           onClick={() => setShowAiApiKey((v) => !v)}
                           style={{ color: 'var(--text-secondary)' }}
-                          className="p-1 hover:text-[var(--text-primary)]"
+                          className="p-0.5 hover:text-[var(--text-primary)]"
                         >
-                          {showAiApiKey ? <EyeOff size={13.5} /> : <Eye size={13.5} />}
+                          {showAiApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
                         </button>
+                      </div>
+                    </div>
+
+                    <RowDivider />
+
+                    {/* Row 2: Model Selection List */}
+                    <div className="px-4 py-3 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[12px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                          {pick('Mô hình Gemini', 'Gemini Model')}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {GEMINI_MODELS.map((m) => {
+                          const selected = aiSettings.modelId === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => onUpdateAiSettings({ modelId: m.id })}
+                              style={{
+                                backgroundColor: selected
+                                  ? 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))'
+                                  : 'var(--bg-panel-alt)'
+                              }}
+                              className="px-3 py-2 rounded-xl text-left hover:brightness-95 active:scale-[0.99] transition-all flex items-center justify-between gap-2"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  style={{
+                                    backgroundColor: selected ? 'var(--accent-primary)' : 'transparent',
+                                    color: '#FFFFFF',
+                                    boxShadow: selected
+                                      ? undefined
+                                      : 'inset 0 0 0 1.5px color-mix(in srgb, var(--text-secondary) 35%, transparent)'
+                                  }}
+                                  className="w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0"
+                                >
+                                  {selected && <Check size={9} strokeWidth={3} />}
+                                </span>
+                                <span
+                                  className="text-[12px] font-medium truncate"
+                                  style={{
+                                    color: selected ? 'var(--text-primary)' : 'var(--text-secondary)'
+                                  }}
+                                >
+                                  {m.label}
+                                </span>
+                              </div>
+                              <span
+                                className="text-[10px] font-medium shrink-0 opacity-70"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {m.tierLabel}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Subtle Custom Model Row */}
+                      <div className="flex items-center gap-1.5 pt-0.5">
+                        <input
+                          type="text"
+                          value={aiSettings.customModelId}
+                          onChange={(e) =>
+                            onUpdateAiSettings({
+                              customModelId: e.target.value,
+                              modelId: e.target.value.trim() ? '__custom__' : aiSettings.modelId
+                            })
+                          }
+                          placeholder={pick('Hoặc nhập Custom Model ID...', 'Or custom Model ID...')}
+                          style={{
+                            backgroundColor: 'var(--bg-panel-alt)',
+                            color: 'var(--text-primary)'
+                          }}
+                          className="flex-1 min-w-0 h-8 px-3 rounded-full font-mono text-[11.5px] outline-none select-text"
+                        />
+                        {aiSettings.customModelId.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateAiSettings({ modelId: '__custom__' })}
+                            style={{
+                              backgroundColor:
+                                aiSettings.modelId === '__custom__'
+                                  ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
+                                  : 'var(--bg-panel-alt)',
+                              color:
+                                aiSettings.modelId === '__custom__'
+                                  ? 'var(--accent-primary)'
+                                  : 'var(--text-secondary)'
+                            }}
+                            className="h-8 px-3 rounded-full text-[11px] font-semibold shrink-0 transition-colors"
+                          >
+                            {aiSettings.modelId === '__custom__' ? pick('Đang dùng', 'Active') : pick('Dùng', 'Use')}
+                          </button>
+                        )}
                       </div>
                     </div>
                   </SettingsGroup>
 
-                  <section className="space-y-2">
-                    <h4
-                      className="px-1 text-[11.5px] font-semibold tracking-tight"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      {pick('Mô hình', 'Model')}
-                    </h4>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {GEMINI_MODELS.map((m) => {
-                        const selected = aiSettings.modelId === m.id;
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => onUpdateAiSettings({ modelId: m.id })}
-                            style={{
-                              backgroundColor: selected ? 'var(--bg-active)' : 'var(--bg-panel)',
-                              boxShadow: selected ? `0 0 0 1.5px ${m.accent}` : undefined
-                            }}
-                            className="px-3.5 py-2.5 rounded-2xl text-left hover:bg-[var(--bg-panel-alt)] active:scale-[0.985] transition-all flex items-center justify-between gap-2"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: m.accent }}
-                              />
-                              <span className="text-[12.5px] font-semibold truncate">{m.label}</span>
-                            </div>
-                            <span
-                              style={{
-                                backgroundColor:
-                                  m.tier === 'free'
-                                    ? 'rgba(16, 185, 129, 0.14)'
-                                    : m.tier === 'fast'
-                                      ? 'rgba(56, 189, 248, 0.14)'
-                                      : 'rgba(168, 85, 247, 0.14)',
-                                color:
-                                  m.tier === 'free'
-                                    ? '#10B981'
-                                    : m.tier === 'fast'
-                                      ? '#0EA5E9'
-                                      : '#A855F7'
-                              }}
-                              className="px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold shrink-0"
-                            >
-                              {m.tierLabel}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div
-                      style={{
-                        backgroundColor: 'var(--bg-panel)',
-                        boxShadow:
-                          aiSettings.modelId === '__custom__'
-                            ? '0 0 0 1.5px var(--accent-primary)'
-                            : undefined
-                      }}
-                      className="rounded-2xl p-2.5 flex items-center gap-2"
-                    >
-                      <input
-                        type="text"
-                        value={aiSettings.customModelId}
-                        onChange={(e) =>
-                          onUpdateAiSettings({
-                            customModelId: e.target.value,
-                            modelId: e.target.value.trim() ? '__custom__' : aiSettings.modelId
-                          })
-                        }
-                        placeholder={pick('Custom Model ID (vd: gemini-4-neon)...', 'Custom Model ID (e.g. gemini-4-neon)...')}
-                        style={{
-                          backgroundColor: 'var(--bg-panel-alt)',
-                          color: 'var(--text-primary)'
-                        }}
-                        className="flex-1 min-w-0 h-8 px-3 rounded-[10px] font-mono text-xs outline-none select-text"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => onUpdateAiSettings({ modelId: '__custom__' })}
-                        style={{
-                          backgroundColor:
-                            aiSettings.modelId === '__custom__'
-                              ? 'var(--accent-primary)'
-                              : 'var(--bg-panel-alt)',
-                          color:
-                            aiSettings.modelId === '__custom__' ? '#FFFFFF' : 'var(--text-secondary)'
-                        }}
-                        className="h-8 px-3 rounded-[10px] text-[11px] font-semibold shrink-0 transition-colors"
-                      >
-                        {aiSettings.modelId === '__custom__' ? pick('Đang dùng', 'Active') : pick('Dùng', 'Use')}
-                      </button>
-                    </div>
-                  </section>
-
+                  {/* GROUP 2: BEHAVIOR */}
                   <SettingsGroup title={pick('Hành vi', 'Behavior')}>
                     <div className="min-h-[44px] px-4 py-2 flex items-center justify-between gap-3">
-                      <span className="text-[13px] font-medium">{pick('Chế độ', 'Mode')}</span>
+                      <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {pick('Phong cách', 'Mode')}
+                      </span>
                       <SegmentedControl
                         value={aiSettings.assistantMode}
                         onChange={(m) => onUpdateAiSettings({ assistantMode: m })}
@@ -1580,9 +1643,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <RowDivider />
 
                     <div className="min-h-[44px] px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
-                      <span className="text-[13px] font-medium flex items-center gap-1.5">
-                        <Brain size={13.5} style={{ color: 'var(--accent-primary)' }} />
-                        <span>{pick('Suy luận', 'Thinking')}</span>
+                      <span className="text-[13px] font-medium flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                        <Brain size={13.5} style={{ color: 'var(--text-secondary)' }} />
+                        <span>{pick('Mức suy luận', 'Thinking')}</span>
                       </span>
                       <SegmentedControl
                         value={aiSettings.thinkingLevel}
@@ -1612,77 +1675,348 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* ==================== TAB 5: DỮ LIỆU & THÔNG TIN ==================== */}
               {activeTab === 'data' && (
                 <>
-                  {onSyncDeviceFiles && (
-                    <SettingsGroup title={pick('Ứng dụng Tệp (Files)', 'Files App Sync')}>
-                      <IOSSwitchRow
-                        label={pick('Tự động lưu sang app Tệp', 'Auto-mirror to Files app')}
-                        description="iPadOS / iOS"
-                        checked={iosAutoMirror}
-                        onChange={(v) => {
-                          setIosAutoMirror(v);
-                          setIosFilesAutoMirrorEnabled(v);
-                          hapticLight();
-                        }}
-                      />
-                      <RowDivider />
-                      <div className="p-3.5">
+                  {/* GROUP 1: CLOUD & GITHUB (CALM SEQUOIA ROW LIST) */}
+                  <SettingsGroup
+                    title={pick('Cloud & GitHub', 'Cloud & GitHub')}
+                    action={
+                      cloudMeta?.htmlUrl ? (
+                        <a
+                          href={cloudMeta.htmlUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ color: 'var(--accent-primary)' }}
+                          className="text-[11px] font-semibold inline-flex items-center gap-1 hover:underline"
+                        >
+                          <span>{cloudMeta.provider === 'gist' ? 'Secret Gist' : 'Private Repo'}</span>
+                          <ExternalLink size={10} />
+                        </a>
+                      ) : undefined
+                    }
+                  >
+                    {onOpenGitHubPanel && (
+                      <>
+                        <div className="px-4 py-3 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              style={{
+                                backgroundColor:
+                                  'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))',
+                                color: 'var(--accent-primary)'
+                              }}
+                              className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                            >
+                              <GitHubLogo size={16} />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                                GitHub
+                              </div>
+                              <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                                {githubSettings?.token?.trim()
+                                  ? githubSettings.owner && githubSettings.repo
+                                    ? `${githubSettings.owner}/${githubSettings.repo} · ${githubSettings.branch}`
+                                    : githubSettings.userLogin
+                                      ? `@${githubSettings.userLogin}`
+                                      : pick('Đã kết nối', 'Connected')
+                                  : pick('Chưa kết nối', 'Not connected')}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              requestAnimatedClose();
+                              window.setTimeout(() => onOpenGitHubPanel(), 160);
+                            }}
+                            style={
+                              githubSettings?.token?.trim()
+                                ? {
+                                    backgroundColor: 'var(--bg-panel-alt)',
+                                    color: 'var(--text-primary)'
+                                  }
+                                : {
+                                    backgroundColor: 'var(--accent-primary)',
+                                    color: '#FFFFFF'
+                                  }
+                            }
+                            className="h-7 px-3 rounded-full text-[11.5px] font-semibold hover:brightness-95 active:scale-95 transition-all shrink-0"
+                          >
+                            {githubSettings?.token?.trim()
+                              ? pick('Mở', 'Open')
+                              : pick('Kết nối', 'Connect')}
+                          </button>
+                        </div>
+                        <RowDivider />
+                      </>
+                    )}
+
+                    {/* Row 2: Cloud Settings & Snippets Sync */}
+                    <div className="px-4 py-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-3 flex-wrap">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <span
+                            style={{
+                              backgroundColor:
+                                'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))',
+                              color: 'var(--accent-primary)'
+                            }}
+                            className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                          >
+                            <Cloud size={15} />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                              {pick('Đồng bộ Cài đặt & Snippets', 'Settings & Snippets Sync')}
+                            </div>
+                            <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                              {cloudMeta?.lastSyncedAt
+                                ? pick(
+                                    `Cập nhật ${new Date(cloudMeta.lastSyncedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`,
+                                    `Synced ${new Date(cloudMeta.lastSyncedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`
+                                  )
+                                : pick('Theme, font & snippets giữa PC ↔ iPad', 'Theme, fonts & snippets · PC ↔ iPad')}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={cloudBusy !== 'idle' || !githubSettings?.token?.trim()}
+                            onClick={async () => {
+                              if (!githubSettings?.token?.trim() || !visualPrefs) return;
+                              setCloudBusy('push');
+                              setCloudNotice(null);
+                              try {
+                                const { meta, snippetCount } = await pushCloudSettings(
+                                  githubSettings.token,
+                                  {
+                                    uiTheme,
+                                    visualPrefs,
+                                    editorSettings,
+                                    lang,
+                                    typingSound
+                                  }
+                                );
+                                setCloudMeta(meta);
+                                setCloudNotice({
+                                  tone: 'success',
+                                  text: pick(
+                                    `Đã đẩy cài đặt & ${snippetCount} snippet (${meta.provider === 'gist' ? 'Gist' : meta.repoFullName})`,
+                                    `Pushed settings & ${snippetCount} snippets (${meta.provider === 'gist' ? 'Gist' : meta.repoFullName})`
+                                  )
+                                });
+                                hapticLight();
+                              } catch (err) {
+                                setCloudNotice({
+                                  tone: 'error',
+                                  text: err instanceof Error ? err.message : String(err)
+                                });
+                              } finally {
+                                setCloudBusy('idle');
+                              }
+                            }}
+                            style={{
+                              backgroundColor:
+                                'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))',
+                              color: 'var(--accent-primary)'
+                            }}
+                            className="h-7 px-3 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1 hover:brightness-95 active:scale-95 transition-all disabled:opacity-40"
+                          >
+                            {cloudBusy === 'push' ? (
+                              <RefreshCw size={11.5} className="animate-spin" />
+                            ) : (
+                              <CloudUpload size={12} />
+                            )}
+                            <span>{pick('Đẩy lên', 'Push')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={cloudBusy !== 'idle' || !githubSettings?.token?.trim()}
+                            onClick={async () => {
+                              if (!githubSettings?.token?.trim()) return;
+                              setCloudBusy('pull');
+                              setCloudNotice(null);
+                              try {
+                                const { payload, meta, restoredSnippets } = await pullCloudSettings(
+                                  githubSettings.token,
+                                  lang
+                                );
+                                if (payload.uiTheme && onChangeUiTheme) {
+                                  onChangeUiTheme(payload.uiTheme);
+                                }
+                                if (payload.visualPrefs && onUpdateVisualPrefs) {
+                                  onUpdateVisualPrefs(payload.visualPrefs);
+                                }
+                                if (payload.editorSettings) {
+                                  onUpdateEditor((prev) => ({ ...prev, ...payload.editorSettings }));
+                                }
+                                if (typeof payload.typingSound === 'boolean' && onChangeTypingSound) {
+                                  onChangeTypingSound(payload.typingSound);
+                                }
+                                if (payload.lang === 'vi' || payload.lang === 'en') {
+                                  setLang(payload.lang);
+                                }
+                                setCloudMeta(meta);
+                                setCloudNotice({
+                                  tone: 'success',
+                                  text: pick(
+                                    `Đã tải cài đặt & ${restoredSnippets} snippet từ ${payload.deviceLabel || 'Cloud'}`,
+                                    `Restored settings & ${restoredSnippets} snippets from ${payload.deviceLabel || 'Cloud'}`
+                                  )
+                                });
+                                hapticLight();
+                              } catch (err) {
+                                setCloudNotice({
+                                  tone: 'error',
+                                  text: err instanceof Error ? err.message : String(err)
+                                });
+                              } finally {
+                                setCloudBusy('idle');
+                              }
+                            }}
+                            style={{
+                              backgroundColor: 'var(--bg-panel-alt)',
+                              color: 'var(--text-primary)'
+                            }}
+                            className="h-7 px-3 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1 hover:brightness-95 active:scale-95 transition-all disabled:opacity-40"
+                          >
+                            {cloudBusy === 'pull' ? (
+                              <RefreshCw size={11.5} className="animate-spin" />
+                            ) : (
+                              <CloudDownload size={12} />
+                            )}
+                            <span>{pick('Tải về', 'Pull')}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {cloudNotice && (
+                        <div
+                          style={{
+                            backgroundColor:
+                              cloudNotice.tone === 'success'
+                                ? 'rgba(16, 185, 129, 0.12)'
+                                : 'rgba(244, 63, 94, 0.12)'
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-medium ${
+                            cloudNotice.tone === 'success' ? 'text-emerald-500' : 'text-rose-500'
+                          }`}
+                        >
+                          {cloudNotice.text}
+                        </div>
+                      )}
+                    </div>
+                  </SettingsGroup>
+
+                  {/* GROUP 2: LOCAL STORAGE & BACKUP (UNIFIED CLEAN ROWS) */}
+                  <SettingsGroup title={pick('Lưu trữ & Sao lưu', 'Storage & Backup')}>
+                    {onSyncDeviceFiles && (
+                      <>
+                        <IOSSwitchRow
+                          label={pick('Tự lưu sang app Tệp', 'Auto-mirror to Files app')}
+                          description="iPadOS / iOS"
+                          checked={iosAutoMirror}
+                          onChange={(v) => {
+                            setIosAutoMirror(v);
+                            setIosFilesAutoMirrorEnabled(v);
+                            hapticLight();
+                          }}
+                        />
+                        <RowDivider />
+                        <div className="px-4 py-3 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              style={{
+                                backgroundColor: 'var(--bg-panel-alt)',
+                                color: 'var(--text-secondary)'
+                              }}
+                              className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                            >
+                              <FolderSync size={15} />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                                {isNativeIosFilesSyncAvailable()
+                                  ? pick('Đồng bộ app Tệp', 'Files App Sync')
+                                  : pick('Thư mục trên máy', 'Local Folder Sync')}
+                              </div>
+                              <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                                {pick('Đồng bộ 2 chiều với bộ nhớ thiết bị', 'Two-way sync with device storage')}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isSyncingFiles}
+                            onClick={onSyncDeviceFiles}
+                            style={{
+                              backgroundColor: 'var(--bg-panel-alt)',
+                              color: 'var(--text-primary)'
+                            }}
+                            className="h-7 px-3 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 hover:brightness-95 active:scale-95 transition-all disabled:opacity-50 shrink-0"
+                          >
+                            <RefreshCw size={11.5} className={isSyncingFiles ? 'animate-spin' : ''} />
+                            <span>{isSyncingFiles ? pick('Đang chạy...', 'Syncing...') : pick('Đồng bộ', 'Sync')}</span>
+                          </button>
+                        </div>
+                        <RowDivider />
+                      </>
+                    )}
+
+                    {/* Row: Workspace Backup (.json) */}
+                    <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <span
+                          style={{
+                            backgroundColor: 'var(--bg-panel-alt)',
+                            color: 'var(--text-secondary)'
+                          }}
+                          className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                        >
+                          <Database size={15} />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                            {pick('Sao lưu Workspace (.json)', 'Workspace Backup (.json)')}
+                          </div>
+                          <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                            {pick('Tệp dự án, Snippets & Local Snapshots', 'Files, snippets & local snapshots')}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          disabled={isSyncingFiles}
-                          onClick={onSyncDeviceFiles}
+                          onClick={onExportBackup}
                           style={{
-                            backgroundColor: 'var(--accent-primary)',
-                            color: '#FFFFFF'
+                            backgroundColor:
+                              'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))',
+                            color: 'var(--accent-primary)'
                           }}
-                          className="w-full h-9 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.99] transition-all disabled:opacity-60"
+                          className="h-7 px-3 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1 hover:brightness-95 active:scale-95 transition-all"
                         >
-                          {isSyncingFiles ? (
-                            <>
-                              <RefreshCw size={14} className="animate-spin" />
-                              <span>{pick('Đang đồng bộ...', 'Syncing...')}</span>
-                            </>
-                          ) : (
-                            <>
-                              <FolderSync size={14} />
-                              <span>
-                                {isNativeIosFilesSyncAvailable()
-                                  ? pick('Đồng bộ 2 chiều với app Tệp', 'Two-way sync with Files app')
-                                  : pick('Đồng bộ với thư mục trên máy', 'Sync with local folder')}
-                              </span>
-                            </>
-                          )}
+                          <Download size={12} />
+                          <span>{pick('Xuất', 'Export')}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          style={{
+                            backgroundColor: 'var(--bg-panel-alt)',
+                            color: 'var(--text-primary)'
+                          }}
+                          className="h-7 px-3 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1 hover:brightness-95 active:scale-95 transition-all"
+                        >
+                          <Upload size={12} className="text-emerald-500" />
+                          <span>{pick('Nhập', 'Import')}</span>
                         </button>
                       </div>
-                    </SettingsGroup>
-                  )}
-
-                  <SettingsGroup title={pick('Sao lưu Workspace', 'Workspace Backup')}>
-                    <div className="p-3.5 grid grid-cols-2 gap-2.5">
-                      <button
-                        type="button"
-                        onClick={onExportBackup}
-                        style={{
-                          backgroundColor: 'var(--accent-primary)',
-                          color: '#FFFFFF'
-                        }}
-                        className="h-9 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.99] transition-all"
-                      >
-                        <Download size={14} />
-                        <span>{pick('Xuất (.json)', 'Export (.json)')}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        style={{
-                          backgroundColor: 'var(--bg-panel-alt)',
-                          color: 'var(--text-primary)'
-                        }}
-                        className="h-9 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 hover:bg-[var(--bg-elevated)] active:scale-[0.99] transition-all"
-                      >
-                        <Upload size={14} className="text-emerald-500" />
-                        <span>{pick('Nhập (.json)', 'Import (.json)')}</span>
-                      </button>
                       <input
                         ref={fileInputRef}
                         type="file"
@@ -1712,7 +2046,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </span>
                     </div>
                     <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--text-secondary)' }}>
-                      v2.8
+                      v2.10
                     </span>
                   </div>
                 </>
