@@ -27,7 +27,13 @@ import {
   Wand2,
   ImagePlus,
   Code2,
-  ScanText
+  ScanText,
+  ShieldAlert,
+  FolderKanban,
+  Sparkles,
+  CheckCircle2,
+  Play,
+  Globe
 } from 'lucide-react';
 import {
   authenticateNativeBiometric,
@@ -35,19 +41,41 @@ import {
   isNativeIpadBridgeAvailable,
   scanNativeDocumentText
 } from '../../utils/nativeIpadBridge';
-import { hapticSuccess } from '../../utils/iosNative';
+import { hapticLight, hapticSuccess } from '../../utils/iosNative';
 import {
+  AI_PROVIDERS,
   AiAssistantMode,
+  AiProviderId,
   AiSettings,
   AiThinkingLevel,
-  GEMINI_MODELS,
+  CodeExecutionLogEntry,
   GeminiImageAttachment,
+  GeminiModelInfo,
   buildIdeSystemInstruction,
+  fetchLiveOpenRouterFreeModels,
   getModelMeta,
+  getProviderPreset,
+  hasConfiguredAiKey,
+  resolveActiveProvider,
+  resolveEffectiveApiKey,
   resolveEffectiveModelId,
-  streamGeminiInteraction
+  streamAiWithSettings
 } from '../../services/geminiAi';
-import { IdeDiagnostic, WorkspaceFile } from '../../types/ide';
+import {
+  AiBigOAnalysis,
+  AiEdgeCaseTest,
+  analyzeCppComplexityAndRisks,
+  buildAutoVizPrompt,
+  generateAiEdgeCaseTests
+} from '../../services/aiDsaCoach';
+import {
+  AutoFixJudgeSummary,
+  AutoFixLoopResult,
+  AutoFixRoundLog,
+  runCppAutoFixToAcLoop
+} from '../../services/aiAutoFixLoop';
+import { IdeDiagnostic, TestCaseItem, TestCaseResult, WorkspaceFile } from '../../types/ide';
+import type { ActiveSeason } from '../../utils/visualPrefs';
 import { TerminalChunk } from '../BottomPanel';
 import type { EditorCodeSelection } from '../CodeEditor';
 import { useI18n } from '../../utils/i18n';
@@ -55,9 +83,11 @@ import { useI18n } from '../../utils/i18n';
 export interface AiAutoPromptRequest {
   id: number;
   prompt: string;
+  coachAction?: 'big-o' | 'edge-tests' | 'auto-viz' | 'auto-fix';
   includeCode?: boolean;
   includeConsole?: boolean;
   includeNotes?: boolean;
+  includeTests?: boolean;
   forceMode?: AiAssistantMode;
   attachedImage?: {
     mimeType: string;
@@ -75,6 +105,10 @@ interface AiAssistantPaneProps {
   projectKey: string;
   logs: TerminalChunk[];
   diagnostics: IdeDiagnostic[];
+  testCases?: TestCaseItem[];
+  testResults?: Record<string, TestCaseResult>;
+  workspaceFiles?: WorkspaceFile[];
+  activeSeason?: ActiveSeason;
   settings: AiSettings;
   onUpdateSettings: (patch: Partial<AiSettings>) => void;
   onApplyCodeToFile: (code: string, openDiffAfter?: boolean) => void;
@@ -84,6 +118,12 @@ interface AiAssistantPaneProps {
   onClose: () => void;
   autoPrompt?: AiAutoPromptRequest | null;
   onConsumeAutoPrompt?: (id: number) => void;
+  onImportAiTests?: (
+    tests: Array<{ name: string; input: string; expectedOutput: string }>,
+    runAfter?: boolean
+  ) => void;
+  onEvaluateCandidateCode?: (code: string) => Promise<AutoFixJudgeSummary>;
+  onApplyVerifiedFix?: (code: string, results: Record<string, TestCaseResult>) => void;
   isSheet?: boolean;
 }
 
@@ -101,7 +141,9 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   text: string;
   thought?: string;
+  codeExecLogs?: CodeExecutionLogEntry[];
   modelId?: string;
+  providerId?: AiProviderId;
   fallbackNotice?: string;
   retryPrompt?: string;
   contextTags?: string[];
@@ -156,7 +198,6 @@ function savePersistedChat(projectKey: string, session: PersistedChatSession): v
       .map((m) => ({
         ...m,
         streaming: false,
-        // Giới hạn tối đa 2 thumbnail nhỏ mỗi tin nhắn để localStorage luôn nhẹ
         imageThumbs: m.imageThumbs?.slice(0, 2)
       }));
     localStorage.setItem(
@@ -168,7 +209,6 @@ function savePersistedChat(projectKey: string, session: PersistedChatSession): v
       })
     );
   } catch {
-    // Nếu bộ nhớ đầy thì lưu phiên bản không kèm thumbnail
     try {
       const lite = session.messages
         .filter((m) => !m.streaming && (m.text.trim() || m.error))
@@ -183,7 +223,7 @@ function savePersistedChat(projectKey: string, session: PersistedChatSession): v
         })
       );
     } catch {
-      // Bỏ qua nếu vượt hạn mức storage
+      // Ignore storage quota
     }
   }
 }
@@ -195,10 +235,18 @@ function buildRecentHistoryContext(messages: ChatMessage[]): string {
   if (recent.length === 0) return '';
   const lines = recent.map((m) => {
     const speaker = m.role === 'user' ? 'Người dùng' : 'Trợ lý';
-    const body = m.text.length > 900 ? `${m.text.slice(0, 900)}...` : m.text;
+    const body = m.text.length > 1000 ? `${m.text.slice(0, 1000)}...` : m.text;
     return `${speaker}: ${body}`;
   });
   return `[TÓM TẮT NGỮ CẢNH HỘI THOẠI TRƯỚC ĐÓ]\n${lines.join('\n\n')}`;
+}
+
+/** Add exact 1-based line numbers so AI cites exact line numbers without guessing */
+function formatCodeWithLineNumbers(code: string, maxChars = 14000): string {
+  const truncated = code.length > maxChars ? `${code.slice(0, maxChars)}\n// ... (đã rút gọn)` : code;
+  const lines = truncated.split('\n');
+  const padWidth = String(lines.length).length;
+  return lines.map((line, i) => `${String(i + 1).padStart(padWidth, ' ')} | ${line}`).join('\n');
 }
 
 function compressImageFileForGemini(file: File): Promise<PendingImageItem | null> {
@@ -213,7 +261,6 @@ function compressImageFileForGemini(file: File): Promise<PendingImageItem | null
       const img = new Image();
       img.onload = () => {
         try {
-          // Ảnh chất lượng rõ (tối đa 1280px) để Gemini đọc mượt chữ & công thức toán trên bảng/giấy
           const maxDim = 1280;
           const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
           const w = Math.max(1, Math.round(img.width * scale));
@@ -232,7 +279,6 @@ function compressImageFileForGemini(file: File): Promise<PendingImageItem | null
           const jpegUrl = canvas.toDataURL('image/jpeg', 0.84);
           const base64Data = jpegUrl.replace(/^data:image\/jpeg;base64,/, '');
 
-          // Thumbnail siêu nhỏ (~180px) để lưu lịch sử chat không tốn bộ nhớ
           const thumbMax = 180;
           const tScale = Math.min(1, thumbMax / Math.max(img.width, img.height));
           const tCanvas = document.createElement('canvas');
@@ -266,9 +312,7 @@ function compressImageFileForGemini(file: File): Promise<PendingImageItem | null
   });
 }
 
-/**
- * Biểu tượng Ngôi sao 4 cánh tối giản đồng bộ trực tiếp theo màu nhấn của Theme hiện tại
- */
+/** 4-point Gemini Star Mark harmonized with active theme */
 const GeminiMark: React.FC<{ size?: number; className?: string }> = ({
   size = 18,
   className = ''
@@ -286,6 +330,101 @@ const GeminiMark: React.FC<{ size?: number; className?: string }> = ({
     />
   </svg>
 );
+
+/** Animated Tech-Cartoon AI Companion Mascot (Matches HomeScreen Streak Cyber-Bot!) */
+const AiCompanionMascot: React.FC<{ mode: AiAssistantMode }> = ({ mode }) => {
+  const c1 = mode === 'critic' ? '#FB7185' : mode === 'coder' ? '#38BDF8' : '#34D399';
+  const c2 = mode === 'critic' ? '#F59E0B' : mode === 'coder' ? '#818CF8' : '#0EA5E9';
+
+  return (
+    <svg viewBox="0 0 88 88" className="w-[74px] h-[74px] mx-auto overflow-visible" aria-hidden="true">
+      <defs>
+        <linearGradient id="aiBotBodyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor={c1} />
+          <stop offset="100%" stopColor={c2} />
+        </linearGradient>
+        <radialGradient id="aiBotAuraGrad" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor={c1} stopOpacity="0.45" />
+          <stop offset="100%" stopColor={c2} stopOpacity="0" />
+        </radialGradient>
+      </defs>
+
+      {/* Breathing Cyber Aura */}
+      <circle cx="44" cy="46" r="35" fill="url(#aiBotAuraGrad)" className="arena-glow-pulse" />
+
+      {/* Orbiting Hologram Ring */}
+      <g className="arena-orbit-spin">
+        <circle
+          cx="44"
+          cy="46"
+          r="34"
+          fill="none"
+          stroke={c1}
+          strokeWidth="1.4"
+          strokeDasharray="6 6 2 6"
+          opacity="0.52"
+        />
+        <circle cx="78" cy="46" r="3" fill={c1} />
+        <circle cx="16" cy="26" r="2.2" fill={c2} />
+      </g>
+
+      {/* Floating Tech-Cartoon Gemini Companion */}
+      <g className="arena-mascot-float">
+        {/* Gemini 4-point Star Crest Antenna */}
+        <path
+          d="M44 7 C44.7 10.6 47.4 13.3 51 14 C47.4 14.7 44.7 17.4 44 21 C43.3 17.4 40.6 14.7 37 14 C40.6 13.3 43.3 10.6 44 7 Z"
+          fill={c1}
+        />
+
+        {/* Rounded Glossy Head */}
+        <rect x="22" y="23" width="44" height="39" rx="18" fill="url(#aiBotBodyGrad)" />
+        {/* Specular Cartoon Shine */}
+        <ellipse
+          cx="34"
+          cy="29.5"
+          rx="6"
+          ry="2.5"
+          transform="rotate(-18 34 29.5)"
+          fill="#FFFFFF"
+          opacity="0.46"
+        />
+
+        {/* Cyber Ear Pods */}
+        <rect x="17.5" y="37" width="5" height="12" rx="2.5" fill="#0F172A" opacity="0.72" />
+        <rect x="65.5" y="37" width="5" height="12" rx="2.5" fill="#0F172A" opacity="0.72" />
+
+        {/* Dark Glass Visor */}
+        <rect x="27.5" y="33" width="33" height="21" rx="10" fill="#091319" />
+
+        {/* Blinking Neon Eyes */}
+        <g className="arena-mascot-blink">
+          <rect x="34" y="38.5" width="5" height="7" rx="2.5" fill={c1} />
+          <rect x="49" y="38.5" width="5" height="7" rx="2.5" fill={c1} />
+          <circle cx="35.6" cy="40.3" r="1.2" fill="#FFFFFF" />
+          <circle cx="50.6" cy="40.3" r="1.2" fill="#FFFFFF" />
+        </g>
+
+        {/* Cute Smile / Focused Visor Line */}
+        {mode === 'critic' ? (
+          <path
+            d="M40.5 48.2 L47.5 48.2"
+            stroke="#FDA4AF"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+        ) : (
+          <path
+            d="M40.2 47.4 Q 44 50.8, 47.8 47.4"
+            fill="none"
+            stroke="#A7F3D0"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+        )}
+      </g>
+    </svg>
+  );
+};
 
 function readProblemNotesText(projectKey: string): string {
   try {
@@ -350,7 +489,6 @@ function formatMathText(raw: string): React.ReactNode {
     .replace(/\\([{}[\]_])/g, '$1')
     .replace(/\s+/g, ' ');
 
-  // Chuyển số mũ ^ và chỉ số dưới _ sang <sup> / <sub> đẹp mắt
   const nodes: React.ReactNode[] = [];
   const subSupRegex = /(\^(?:\{[^}]+\}|[a-zA-Z0-9+-])|_(?:\{[^}]+\}|[a-zA-Z0-9+-]))/g;
   let last = 0;
@@ -396,10 +534,10 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
         <code
           key={`c-${keyIdx++}`}
           style={{
-            backgroundColor: 'var(--bg-elevated)',
-            color: 'var(--text-primary)'
+            backgroundColor: 'color-mix(in srgb, var(--accent-primary) 11%, transparent)',
+            color: 'var(--accent-primary)'
           }}
-          className="px-1.5 py-0.5 rounded-md font-mono text-[11px] font-medium"
+          className="px-1.5 py-[1px] rounded-md font-mono text-[11.5px] font-medium"
         >
           {token.slice(1, -1)}
         </code>
@@ -446,6 +584,111 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
     parts.push(text.slice(lastIndex));
   }
   return parts;
+}
+
+/** Fast zero-dependency syntax highlighter for AI code blocks (C++, Python, JS/TS, HTML/CSS) */
+const CODE_KW = new Set([
+  'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'break', 'continue', 'return',
+  'struct', 'class', 'public', 'private', 'namespace', 'using', 'template', 'typename',
+  'const', 'static', 'inline', 'auto', 'sizeof', 'new', 'delete', 'true', 'false', 'nullptr',
+  'def', 'elif', 'import', 'from', 'as', 'pass', 'yield', 'lambda', 'with', 'try', 'except', 'in', 'not', 'and', 'or', 'None', 'True', 'False',
+  'function', 'let', 'var', 'async', 'await', 'export', 'default', 'interface', 'type', 'extends', 'implements'
+]);
+
+const CODE_TYPES = new Set([
+  'int', 'long', 'short', 'char', 'bool', 'void', 'double', 'float', 'size_t', 'uint64_t', 'int64_t', 'll',
+  'vector', 'string', 'pair', 'map', 'unordered_map', 'set', 'multiset', 'unordered_set', 'queue', 'deque',
+  'stack', 'priority_queue', 'array', 'tuple', 'bitset', 'std', 'cin', 'cout', 'endl', 'dbg', 'dbg_arr',
+  'viz_array', 'viz_arr', 'viz_matrix', 'viz_graph', 'viz_wgraph', 'document', 'window', 'console', 'Array', 'Promise'
+]);
+
+function highlightCodeLine(line: string, lang: string): React.ReactNode[] {
+  const lower = lang.toLowerCase();
+  const isPy = lower === 'py' || lower === 'python';
+  const trimmed = line.trimStart();
+
+  // Preprocessor directives in C/C++
+  if (!isPy && trimmed.startsWith('#')) {
+    return [<span key="pp" style={{ color: '#C084FC' }}>{line}</span>];
+  }
+
+  // Comment detection (// for C++/JS, # for Python)
+  let codePart = line;
+  let commentPart = '';
+  const commentRegex = isPy ? /(#.*)$/ : /(\/\/.*)$/;
+  let inStr: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inStr) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === inStr) {
+        inStr = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inStr = ch;
+    } else if (isPy && ch === '#') {
+      codePart = line.slice(0, i);
+      commentPart = line.slice(i);
+      break;
+    } else if (!isPy && ch === '/' && line[i + 1] === '/') {
+      codePart = line.slice(0, i);
+      commentPart = line.slice(i);
+      break;
+    }
+  }
+  void commentRegex;
+
+  const tokens: React.ReactNode[] = [];
+  const tokRe = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?(?:LL|ULL|ll|u|f)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let k = 0;
+
+  while ((m = tokRe.exec(codePart)) !== null) {
+    if (m.index > last) {
+      tokens.push(codePart.slice(last, m.index));
+    }
+    const val = m[0];
+    if (val.startsWith('"') || val.startsWith("'") || val.startsWith('`')) {
+      tokens.push(<span key={`s-${k++}`} style={{ color: '#34D399' }}>{val}</span>);
+    } else if (/^\d/.test(val)) {
+      tokens.push(<span key={`n-${k++}`} style={{ color: '#FBBF24' }}>{val}</span>);
+    } else if (CODE_KW.has(val)) {
+      tokens.push(<span key={`k-${k++}`} style={{ color: '#C084FC', fontWeight: 600 }}>{val}</span>);
+    } else if (CODE_TYPES.has(val)) {
+      tokens.push(<span key={`t-${k++}`} style={{ color: '#38BDF8' }}>{val}</span>);
+    } else {
+      tokens.push(val);
+    }
+    last = m.index + val.length;
+  }
+
+  if (last < codePart.length) {
+    tokens.push(codePart.slice(last));
+  }
+  if (commentPart) {
+    tokens.push(
+      <span key="cm" style={{ color: 'var(--text-secondary)', opacity: 0.62, fontStyle: 'italic' }}>
+        {commentPart}
+      </span>
+    );
+  }
+  return tokens;
+}
+
+function parseTableRowCells(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|')) s = s.slice(0, -1);
+  return s.split('|').map((c) => c.trim());
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const cells = parseTableRowCells(line);
+  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c));
 }
 
 interface MarkdownBlockProps {
@@ -515,19 +758,97 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
         setCopiedIdx(idx);
         window.setTimeout(() => setCopiedIdx((cur) => (cur === idx ? null : cur)), 1600);
       } catch {
-        // Ignore clipboard denial
+        // Ignore
       }
     };
 
     const renderTextSegment = (segment: string, segIdx: number) => {
       const lines = segment.split('\n');
-      return lines.map((line, i) => {
-        const key = `${segIdx}-${i}`;
+      const nodes: React.ReactNode[] = [];
+      let i = 0;
+
+      while (i < lines.length) {
+        const line = lines[i];
         const trimmed = line.trim();
-        if (!trimmed) return <div key={key} className="h-1.5" />;
+        const key = `${segIdx}-${i}`;
+
+        // Detect Markdown Table (header | separator | rows...)
+        if (
+          trimmed.includes('|') &&
+          i + 1 < lines.length &&
+          isTableSeparatorLine(lines[i + 1])
+        ) {
+          const headers = parseTableRowCells(line);
+          const bodyRows: string[][] = [];
+          let j = i + 2;
+          while (j < lines.length && lines[j].trim().includes('|') && lines[j].trim() !== '') {
+            bodyRows.push(parseTableRowCells(lines[j]));
+            j++;
+          }
+          nodes.push(
+            <div
+              key={`tbl-${key}`}
+              style={{
+                backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 55%, var(--bg-panel-alt))'
+              }}
+              className="my-2.5 rounded-2xl overflow-x-auto no-scrollbar"
+            >
+              <table className="w-full text-left border-collapse text-[11.5px]">
+                <thead>
+                  <tr
+                    style={{
+                      backgroundColor: 'color-mix(in srgb, var(--accent-primary) 11%, var(--bg-panel-alt))'
+                    }}
+                  >
+                    {headers.map((h, hi) => (
+                      <th
+                        key={hi}
+                        className="px-3 py-2 font-semibold whitespace-nowrap"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {renderInlineMarkdown(h)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {bodyRows.map((row, ri) => (
+                    <tr
+                      key={ri}
+                      style={{
+                        backgroundColor:
+                          ri % 2 === 1
+                            ? 'color-mix(in srgb, var(--text-primary) 3%, transparent)'
+                            : 'transparent'
+                      }}
+                    >
+                      {headers.map((_, ci) => (
+                        <td
+                          key={ci}
+                          className="px-3 py-1.5 font-mono text-[11px] whitespace-nowrap"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {renderInlineMarkdown(row[ci] ?? '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+          i = j;
+          continue;
+        }
+
+        if (!trimmed) {
+          nodes.push(<div key={key} className="h-1.5" />);
+          i++;
+          continue;
+        }
 
         if (trimmed.startsWith('### ')) {
-          return (
+          nodes.push(
             <h4
               key={key}
               className="text-[12.5px] font-bold mt-3 mb-1 tracking-tight"
@@ -536,9 +857,8 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
               {renderInlineMarkdown(trimmed.slice(4))}
             </h4>
           );
-        }
-        if (trimmed.startsWith('## ')) {
-          return (
+        } else if (trimmed.startsWith('## ')) {
+          nodes.push(
             <h3
               key={key}
               className="text-[13.5px] font-extrabold mt-3 mb-1 tracking-tight"
@@ -547,9 +867,8 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
               {renderInlineMarkdown(trimmed.slice(3))}
             </h3>
           );
-        }
-        if (trimmed.startsWith('# ')) {
-          return (
+        } else if (trimmed.startsWith('# ')) {
+          nodes.push(
             <h2
               key={key}
               className="text-sm font-extrabold mt-2.5 mb-1 tracking-tight"
@@ -558,52 +877,55 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
               {renderInlineMarkdown(trimmed.slice(2))}
             </h2>
           );
-        }
-        if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-          return (
+        } else if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+          nodes.push(
             <div key={key} className="flex items-start gap-2 text-[13px] leading-relaxed my-0.5 pl-0.5">
               <span
-                className="mt-2 w-1.5 h-1.5 rounded-full shrink-0 opacity-75"
+                className="mt-2 w-1.5 h-1.5 rounded-full shrink-0 opacity-80"
                 style={{ backgroundColor: 'var(--accent-primary)' }}
               />
               <span className="min-w-0 flex-1">{renderInlineMarkdown(trimmed.slice(2))}</span>
             </div>
           );
-        }
-        const numMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
-        if (numMatch) {
-          return (
-            <div key={key} className="flex items-start gap-2 text-[13px] leading-relaxed my-0.5 pl-0.5">
-              <span
-                className="text-[11.5px] font-bold shrink-0 mt-0.5 min-w-[16px]"
-                style={{ color: 'var(--accent-primary)' }}
+        } else {
+          const numMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
+          if (numMatch) {
+            nodes.push(
+              <div key={key} className="flex items-start gap-2 text-[13px] leading-relaxed my-0.5 pl-0.5">
+                <span
+                  className="text-[11.5px] font-bold shrink-0 mt-0.5 min-w-[16px]"
+                  style={{ color: 'var(--accent-primary)' }}
+                >
+                  {numMatch[1]}.
+                </span>
+                <span className="min-w-0 flex-1">{renderInlineMarkdown(numMatch[2])}</span>
+              </div>
+            );
+          } else if (trimmed.startsWith('> ')) {
+            nodes.push(
+              <blockquote
+                key={key}
+                style={{
+                  backgroundColor: 'var(--bg-panel-alt)',
+                  color: 'var(--text-secondary)'
+                }}
+                className="my-2 px-3.5 py-2.5 rounded-2xl text-[12px] leading-relaxed"
               >
-                {numMatch[1]}.
-              </span>
-              <span className="min-w-0 flex-1">{renderInlineMarkdown(numMatch[2])}</span>
-            </div>
-          );
+                {renderInlineMarkdown(trimmed.slice(2))}
+              </blockquote>
+            );
+          } else {
+            nodes.push(
+              <p key={key} className="text-[13px] leading-relaxed my-0.5">
+                {renderInlineMarkdown(line)}
+              </p>
+            );
+          }
         }
-        if (trimmed.startsWith('> ')) {
-          return (
-            <blockquote
-              key={key}
-              style={{
-                backgroundColor: 'var(--bg-panel-alt)',
-                color: 'var(--text-secondary)'
-              }}
-              className="my-2 px-3 py-2 rounded-xl text-[12px] leading-relaxed"
-            >
-              {renderInlineMarkdown(trimmed.slice(2))}
-            </blockquote>
-          );
-        }
-        return (
-          <p key={key} className="text-[13px] leading-relaxed my-0.5">
-            {renderInlineMarkdown(line)}
-          </p>
-        );
-      });
+        i++;
+      }
+
+      return nodes;
     };
 
     return (
@@ -616,23 +938,24 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
           const isCopied = copiedIdx === idx;
           const isApplied = appliedIdx === idx;
           const isRealCode = block.code.trim().length > 0 && block.lang.toLowerCase() !== 'text';
+          const codeLines = block.code.split('\n');
 
           return (
             <div
               key={`c-${idx}`}
               style={{
-                backgroundColor: 'var(--bg-canvas)'
+                backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 72%, var(--bg-panel-alt))'
               }}
-              className="my-2.5 rounded-2xl overflow-hidden"
+              className="my-2.5 rounded-[18px] overflow-hidden"
             >
               <div
                 style={{
-                  backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 55%, transparent)'
+                  backgroundColor: 'color-mix(in srgb, var(--bg-panel-alt) 82%, transparent)'
                 }}
                 className="px-3 py-1.5 flex items-center justify-between gap-2"
               >
                 <span
-                  className="text-[10px] font-mono font-bold uppercase tracking-wider"
+                  className="text-[10px] font-mono font-bold uppercase tracking-wider opacity-70"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {block.lang || 'code'}
@@ -646,10 +969,10 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
                       backgroundColor: 'var(--bg-panel)',
                       color: isCopied ? '#10B981' : 'var(--text-secondary)'
                     }}
-                    className="h-6 px-2 rounded-lg text-[10px] font-semibold flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors"
+                    className="h-6 px-2 rounded-full text-[10px] font-semibold flex items-center gap-1 hover:text-[var(--text-primary)] active:scale-95 transition-all"
                     title={pick('Sao chép đoạn code', 'Copy code')}
                   >
-                    {isCopied ? <Check size={11} /> : <Copy size={11} />}
+                    {isCopied ? <Check size={10.5} /> : <Copy size={10.5} />}
                     <span>{isCopied ? pick('Đã chép', 'Copied') : pick('Chép', 'Copy')}</span>
                   </button>
 
@@ -662,10 +985,10 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
                           backgroundColor: 'var(--bg-panel)',
                           color: 'var(--text-secondary)'
                         }}
-                        className="h-6 px-2 rounded-lg text-[10px] font-semibold flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors"
+                        className="h-6 px-2 rounded-full text-[10px] font-semibold flex items-center gap-1 hover:text-[var(--text-primary)] active:scale-95 transition-all"
                         title={pick('Chèn vào vị trí con trỏ hiện tại', 'Insert at cursor')}
                       >
-                        <ArrowDownToLine size={11} />
+                        <ArrowDownToLine size={10.5} />
                         <span className="hidden sm:inline">{pick('Chèn', 'Insert')}</span>
                       </button>
 
@@ -677,10 +1000,10 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
                             backgroundColor: 'var(--bg-panel)',
                             color: 'var(--accent-primary)'
                           }}
-                          className="h-6 px-2 rounded-lg text-[10px] font-semibold flex items-center gap-1 hover:brightness-110 transition-all"
-                          title={pick('Xem trước Diff xanh/đỏ trước khi áp dụng (như Cursor)', 'Preview side-by-side Diff before applying')}
+                          className="h-6 px-2 rounded-full text-[10px] font-semibold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all"
+                          title={pick('Xem trước Diff xanh/đỏ trước khi áp dụng', 'Preview side-by-side Diff')}
                         >
-                          <GitCompare size={11} />
+                          <GitCompare size={10.5} />
                           <span>Diff</span>
                         </button>
                       )}
@@ -697,10 +1020,10 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
                             : 'var(--accent-primary)',
                           color: isApplied ? '#10B981' : '#FFFFFF'
                         }}
-                        className="h-6 px-2.5 rounded-lg text-[10px] font-bold flex items-center gap-1 hover:brightness-110 transition-all"
-                        title={pick('Tự động lưu bản gốc Snapshot rồi áp dụng vào tệp hiện tại', 'Auto-save Snapshot & apply to active file')}
+                        className="h-6 px-2.5 rounded-full text-[10px] font-bold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all"
+                        title={pick('Lưu Snapshot rồi áp dụng vào tệp hiện tại', 'Auto-save Snapshot & apply')}
                       >
-                        {isApplied ? <Check size={11} /> : <Wand2 size={11} />}
+                        {isApplied ? <Check size={10.5} /> : <Wand2 size={10.5} />}
                         <span>{isApplied ? pick('Đã áp dụng', 'Applied') : pick('Áp dụng', 'Apply')}</span>
                       </button>
 
@@ -712,10 +1035,9 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
                             backgroundColor: 'var(--bg-panel)',
                             color: 'var(--accent-primary)'
                           }}
-                          className="h-6 px-2 rounded-lg text-[10px] font-semibold flex items-center gap-1"
-                          title={pick('So sánh bản gốc với bản vừa áp dụng', 'Compare original vs applied')}
+                          className="h-6 px-2 rounded-full text-[10px] font-semibold flex items-center gap-1"
                         >
-                          <GitCompare size={11} />
+                          <GitCompare size={10.5} />
                           <span>Diff</span>
                         </button>
                       )}
@@ -726,9 +1048,15 @@ const AiMarkdownView: React.FC<MarkdownBlockProps> = React.memo(
 
               <pre
                 style={{ color: 'var(--text-primary)' }}
-                className="p-3 font-mono text-[11.5px] leading-relaxed overflow-x-auto select-text"
+                className="p-3 font-mono text-[11.5px] leading-[1.6] overflow-x-auto select-text"
               >
-                <code>{block.code}</code>
+                <code>
+                  {codeLines.map((ln, li) => (
+                    <div key={li} className="whitespace-pre">
+                      {isRealCode ? highlightCodeLine(ln, block.lang) : ln}
+                    </div>
+                  ))}
+                </code>
               </pre>
             </div>
           );
@@ -745,6 +1073,10 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   projectKey,
   logs,
   diagnostics,
+  testCases = [],
+  testResults = {},
+  workspaceFiles = [],
+  activeSeason = 'none',
   settings,
   onUpdateSettings,
   onApplyCodeToFile,
@@ -754,6 +1086,9 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   onClose,
   autoPrompt = null,
   onConsumeAutoPrompt,
+  onImportAiTests,
+  onEvaluateCandidateCode,
+  onApplyVerifiedFix,
   isSheet = false
 }) => {
   const { lang, pick } = useI18n();
@@ -763,6 +1098,20 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   const [pendingImages, setPendingImages] = useState<PendingImageItem[]>([]);
   const [isScanningOcr, setIsScanningOcr] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [coachBusy, setCoachBusy] = useState<'idle' | 'big-o' | 'edge-tests' | 'auto-fix'>('idle');
+  const [coachError, setCoachError] = useState<string | null>(null);
+  const [bigOResult, setBigOResult] = useState<AiBigOAnalysis | null>(null);
+  const [edgeTestsResult, setEdgeTestsResult] = useState<AiEdgeCaseTest[] | null>(null);
+  const [edgeTestsImported, setEdgeTestsImported] = useState(false);
+  const [autoFixRounds, setAutoFixRounds] = useState<AutoFixRoundLog[]>([]);
+  const [autoFixStatus, setAutoFixStatus] = useState<string>('');
+  const [autoFixResult, setAutoFixResult] = useState<AutoFixLoopResult | null>(null);
+  const autoFixAbortRef = useRef<AbortController | null>(null);
+  const isCppActive = activeFile?.language === 'cpp' || activeFile?.language === 'c';
+  const isWebActive =
+    activeFile?.language === 'html' ||
+    activeFile?.language === 'css' ||
+    activeFile?.language === 'javascript';
   const nativeOcrAvailable = isNativeIpadBridgeAvailable();
   const [waitSeconds, setWaitSeconds] = useState(0);
 
@@ -777,18 +1126,64 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     }, 1000);
     return () => window.clearInterval(id);
   }, [isStreaming]);
+
+  const activeProvider = resolveActiveProvider(settings);
+  const activeProviderPreset = useMemo(() => getProviderPreset(activeProvider), [activeProvider]);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [liveOrFreeModels, setLiveOrFreeModels] = useState<GeminiModelInfo[]>([]);
+  const [loadingOrFreeModels, setLoadingOrFreeModels] = useState(false);
   const [keyEditorOpen, setKeyEditorOpen] = useState(false);
-  const [draftApiKey, setDraftApiKey] = useState(settings.apiKey);
+
+  // Auto-fetch currently active `:free` models live from OpenRouter when picker opens
+  useEffect(() => {
+    if (!modelMenuOpen || activeProvider !== 'openrouter' || liveOrFreeModels.length > 0) return;
+    let cancelled = false;
+    setLoadingOrFreeModels(true);
+    fetchLiveOpenRouterFreeModels()
+      .then((models) => {
+        if (!cancelled && models.length > 0) {
+          setLiveOrFreeModels(models);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingOrFreeModels(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modelMenuOpen, activeProvider, liveOrFreeModels.length]);
+
+  const displayedProviderModels = useMemo(() => {
+    if (activeProvider !== 'openrouter' || liveOrFreeModels.length === 0) {
+      return activeProviderPreset.models;
+    }
+    const autoFree = activeProviderPreset.models.find((m) => m.id === 'openrouter/free');
+    const paidModels = activeProviderPreset.models.filter((m) => m.tier === 'paid');
+    const merged: GeminiModelInfo[] = [];
+    const seen = new Set<string>();
+    for (const item of [...(autoFree ? [autoFree] : []), ...liveOrFreeModels, ...paidModels]) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [activeProvider, activeProviderPreset.models, liveOrFreeModels]);
+  const [draftApiKey, setDraftApiKey] = useState(() => resolveEffectiveApiKey(settings));
+  const [draftExtraKeys, setDraftExtraKeys] = useState(settings.extraApiKeys || '');
+  const [draftBaseUrl, setDraftBaseUrl] = useState(settings.providerBaseUrl || '');
   const [showKeyText, setShowKeyText] = useState(false);
   const [draftCustomModel, setDraftCustomModel] = useState(settings.customModelId);
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
+  const [expandedCodeExec, setExpandedCodeExec] = useState<Record<string, boolean>>({});
 
-  // Context toggles
+  // Smart Live Context toggles (AI 2.0 auto-attaches Notes & Failed Tests!)
   const [attachFile, setAttachFile] = useState(true);
   const [attachSelection, setAttachSelection] = useState(true);
   const [attachConsole, setAttachConsole] = useState(false);
-  const [attachNotes, setAttachNotes] = useState(false);
+  const [attachNotes, setAttachNotes] = useState(() => readProblemNotesText(projectKey).length > 0);
+  const [attachTests, setAttachTests] = useState(false);
+  const [attachSiblings, setAttachSiblings] = useState(false);
 
   const interactionIdRef = useRef<string | null>(null);
   const interactionModelRef = useRef<string | null>(null);
@@ -800,7 +1195,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const handledAutoPromptIdRef = useRef<number>(0);
 
-  // Tự động nạp lịch sử chat riêng cho từng file / project
+  // Hydrate per-project chat history
   useEffect(() => {
     if (hydratedProjectRef.current === projectKey) return;
     const isProjectSwitch = hydratedProjectRef.current !== null;
@@ -815,10 +1210,10 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       setMessages(saved.messages);
       setPendingImages([]);
       setSessionKey(projectKey);
+      setAttachNotes(readProblemNotesText(projectKey).length > 0);
     }
   }, [projectKey]);
 
-  // Lưu lịch sử chat bền vững vào localStorage mỗi khi hoàn tất tin nhắn
   useEffect(() => {
     if (isStreaming || sessionKey !== projectKey) return;
     savePersistedChat(projectKey, {
@@ -828,7 +1223,6 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     });
   }, [messages, isStreaming, projectKey, sessionKey]);
 
-  // Kiểm tra đoạn code đang được bôi đen trong Monaco có thuộc tệp hiện tại không
   const activeSelection = useMemo(() => {
     if (!codeSelection || !codeSelection.text.trim()) return null;
     if (activeFile && codeSelection.filePath !== activeFile.path) return null;
@@ -840,21 +1234,26 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     : '';
 
   useEffect(() => {
-    if (selectionRangeKey) {
-      setAttachSelection(true);
-    }
+    if (selectionRangeKey) setAttachSelection(true);
   }, [selectionRangeKey]);
 
   useEffect(() => {
-    setDraftApiKey(settings.apiKey);
-  }, [settings.apiKey]);
+    setDraftApiKey(resolveEffectiveApiKey(settings));
+    setDraftExtraKeys(settings.extraApiKeys || '');
+    setDraftBaseUrl(settings.providerBaseUrl || '');
+  }, [settings.apiKey, settings.providerApiKey, settings.extraApiKeys, settings.providerBaseUrl, activeProvider]);
 
   useEffect(() => {
     setDraftCustomModel(settings.customModelId);
   }, [settings.customModelId]);
 
   const effectiveModelId = resolveEffectiveModelId(settings);
-  const activeModelMeta = useMemo(() => getModelMeta(effectiveModelId), [effectiveModelId]);
+  const activeModelMeta = useMemo(
+    () =>
+      liveOrFreeModels.find((m) => m.id === effectiveModelId) ||
+      getModelMeta(effectiveModelId, activeProvider),
+    [effectiveModelId, activeProvider, liveOrFreeModels]
+  );
 
   const consoleText = useMemo(() => {
     const joined = logs
@@ -868,7 +1267,13 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   const hasConsoleError = useMemo(() => {
     return (
       diagnostics.some((d) => d.severity === 'error') ||
-      logs.some((l) => l.type === 'stderr' && l.text.trim().length > 0)
+      logs.some(
+        (l) =>
+          l.type === 'stderr' &&
+          l.text
+            .split('\n')
+            .some((line) => line.trim().length > 0 && !line.trim().startsWith('[DBG]'))
+      )
     );
   }, [diagnostics, logs]);
 
@@ -877,11 +1282,54 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     [projectKey, messages.length]
   );
 
+  // Auto-enable Đề bài whenever problem notes exist!
+  useEffect(() => {
+    if (hasNotesContent) {
+      setAttachNotes(true);
+    }
+  }, [hasNotesContent]);
+
+  // Live Failed Tests detection (WA / TLE / RE / CE / ERR)
+  const failedTests = useMemo(() => {
+    return testCases
+      .map((tc) => ({ tc, res: testResults[tc.id] }))
+      .filter(
+        (pair): pair is { tc: TestCaseItem; res: TestCaseResult } =>
+          Boolean(pair.res) &&
+          (pair.res.status === 'wa' ||
+            pair.res.status === 'tle' ||
+            pair.res.status === 're' ||
+            pair.res.status === 'ce' ||
+            pair.res.status === 'err')
+      );
+  }, [testCases, testResults]);
+
+  useEffect(() => {
+    if (failedTests.length > 0) {
+      setAttachTests(true);
+    }
+  }, [failedTests.length]);
+
   useEffect(() => {
     if (hasConsoleError) {
       setAttachConsole(true);
     }
   }, [hasConsoleError]);
+
+  // Sibling files in the same folder/project for multi-file context (HTML/CSS/JS or C++ headers)
+  const siblingFiles = useMemo(() => {
+    if (!activeFile || workspaceFiles.length <= 1) return [];
+    const activeDir = activeFile.path.includes('/')
+      ? activeFile.path.slice(0, activeFile.path.lastIndexOf('/'))
+      : '';
+    return workspaceFiles
+      .filter((f) => {
+        if (f.path === activeFile.path || f.language === 'asset') return false;
+        const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
+        return dir === activeDir;
+      })
+      .slice(0, 4);
+  }, [activeFile, workspaceFiles]);
 
   useEffect(() => {
     if (!modelMenuOpen) return;
@@ -910,6 +1358,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      autoFixAbortRef.current?.abort();
     };
   }, []);
 
@@ -917,9 +1366,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     abortRef.current?.abort();
     abortRef.current = null;
     setIsStreaming(false);
-    setMessages((prev) =>
-      prev.map((m) => (m.streaming ? { ...m, streaming: false } : m))
-    );
+    setMessages((prev) => prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)));
   }, []);
 
   const handleResetChat = useCallback(() => {
@@ -933,7 +1380,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     try {
       localStorage.removeItem(chatStorageKeyFor(projectKey));
     } catch {
-      // Bỏ qua nếu trình duyệt chặn storage
+      // Ignore
     }
   }, [projectKey]);
 
@@ -973,6 +1420,8 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         includeCode?: boolean;
         includeConsole?: boolean;
         includeNotes?: boolean;
+        includeTests?: boolean;
+        includeSiblings?: boolean;
         overrideMode?: AiAssistantMode;
         extraImages?: PendingImageItem[];
       }
@@ -984,7 +1433,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
           : pendingImages;
       if ((!promptText && imagesToSend.length === 0) || isStreaming) return;
 
-      if (!settings.apiKey.trim()) {
+      if (!hasConfiguredAiKey(settings)) {
         setKeyEditorOpen(true);
         return;
       }
@@ -999,6 +1448,8 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       const useCode = opts?.includeCode ?? attachFile;
       const useConsole = opts?.includeConsole ?? attachConsole;
       const useNotes = opts?.includeNotes ?? attachNotes;
+      const useTests = opts?.includeTests ?? attachTests;
+      const useSiblings = opts?.includeSiblings ?? attachSiblings;
       const modeToUse = opts?.overrideMode ?? settings.assistantMode;
 
       const contextSections: string[] = [];
@@ -1008,26 +1459,72 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         contextTags.push(imagesToSend.length === 1 ? 'Ảnh' : `Ảnh ×${imagesToSend.length}`);
       }
 
+      // 1. Problem Notes / Statement FIRST so AI knows constraints & I/O format
+      if (useNotes) {
+        const noteMd = readProblemNotesText(projectKey);
+        if (noteMd) {
+          contextSections.push(`[ĐỀ BÀI & GHI CHÚ]\n${noteMd.slice(0, 4800)}`);
+          contextTags.push('Đề bài');
+        }
+      }
+
+      // 2. Failed Tests (WA / TLE / RE) with exact Input / Expected / Actual
+      if (useTests && failedTests.length > 0) {
+        const summary = failedTests
+          .slice(0, 4)
+          .map(({ tc, res }) => {
+            const verdict = res.status.toUpperCase();
+            const ms = res.elapsedMs !== undefined ? ` (${res.elapsedMs}ms)` : '';
+            return [
+              `### ${tc.name} — ${verdict}${ms}`,
+              `Input:\n${tc.input.slice(0, 600)}`,
+              `Expected Output:\n${tc.expectedOutput.slice(0, 600)}`,
+              `Actual Output:\n${(res.actualOutput || res.stderr || '(trống)').slice(0, 600)}`
+            ].join('\n');
+          })
+          .join('\n\n');
+        contextSections.push(`[KẾT QUẢ TEST BỊ SAI (WA/TLE/RE)]\n${summary}`);
+        contextTags.push(`Test sai ×${failedTests.length}`);
+      }
+
+      // 3. Highlighted selection
       if (activeSelection && attachSelection) {
         const selSnippet =
           activeSelection.text.length > 6000
             ? `${activeSelection.text.slice(0, 6000)}\n// ... (đã rút gọn)`
             : activeSelection.text;
         contextSections.push(
-          `[ĐOẠN CODE NGƯỜI DÙNG ĐANG BÔI ĐEN: ${activeSelection.fileName} (dòng ${activeSelection.startLine}–${activeSelection.endLine})]\n\`\`\`${activeFile?.language || ''}\n${selSnippet}\n\`\`\``
+          `[ĐOẠN CODE ĐANG BÔI ĐEN: ${activeSelection.fileName} (dòng ${activeSelection.startLine}–${activeSelection.endLine})]\n\`\`\`${activeFile?.language || ''}\n${selSnippet}\n\`\`\``
         );
         contextTags.push(`L${activeSelection.startLine}–${activeSelection.endLine}`);
       }
 
+      // 4. Active file WITH exact line numbers
       if (useCode && activeFile) {
-        const snippet =
-          activeCode.length > 14000 ? `${activeCode.slice(0, 14000)}\n// ... (đã rút gọn)` : activeCode;
+        const numberedCode = formatCodeWithLineNumbers(activeCode, 14000);
         contextSections.push(
-          `[TỆP ĐANG MỞ: ${activeFile.path} (${activeFile.language})]\n\`\`\`${activeFile.language}\n${snippet}\n\`\`\``
+          `[TỆP ĐANG MỞ (CÓ ĐÁNH SỐ DÒNG): ${activeFile.path} (${activeFile.language})]\n\`\`\`${activeFile.language}\n${numberedCode}\n\`\`\``
         );
         contextTags.push(activeFile.name);
       }
 
+      // 5. Optional Multi-File Sibling Project Context
+      if (useSiblings && siblingFiles.length > 0) {
+        let budget = 9500;
+        const sibParts: string[] = [];
+        for (const sf of siblingFiles) {
+          if (budget <= 0) break;
+          const body = sf.content.slice(0, Math.min(3500, budget));
+          budget -= body.length;
+          sibParts.push(`--- ${sf.path} (${sf.language}) ---\n\`\`\`${sf.language}\n${body}\n\`\`\``);
+        }
+        if (sibParts.length > 0) {
+          contextSections.push(`[CÁC TỆP LIÊN QUAN TRONG DỰ ÁN]\n${sibParts.join('\n\n')}`);
+          contextTags.push(`+${sibParts.length} tệp`);
+        }
+      }
+
+      // 6. Console / Diagnostics
       if (useConsole && (consoleText || diagnostics.length > 0)) {
         const diagLines = diagnostics
           .slice(0, 12)
@@ -1040,14 +1537,6 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         }
       }
 
-      if (useNotes) {
-        const noteMd = readProblemNotesText(projectKey);
-        if (noteMd) {
-          contextSections.push(`[ĐỀ BÀI & GHI CHÚ]\n${noteMd.slice(0, 4500)}`);
-          contextTags.push('Đề bài');
-        }
-      }
-
       const fullPrompt =
         contextSections.length > 0
           ? `${contextSections.join('\n\n')}\n\n[YÊU CẦU CỦA NGƯỜI DÙNG]\n${effectivePromptText}`
@@ -1057,18 +1546,15 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       const aiMsgId = `a_${Date.now() + 1}`;
       const modelUsed = resolveEffectiveModelId(settings);
 
-      // Chỉ nối previous_interaction_id nếu trùng đúng model trước đó; đổi model giữa chừng -> dùng fallbackHistoryText mượt mà!
       const canReuseInteraction = Boolean(
-        interactionIdRef.current && interactionModelRef.current === modelUsed
+        activeProvider === 'gemini' &&
+          interactionIdRef.current &&
+          interactionModelRef.current === modelUsed
       );
       const fallbackHistoryText = buildRecentHistoryContext(messages);
 
       const imageAttachments: GeminiImageAttachment[] = imagesToSend.map(
-        ({ mimeType, data, resolution }) => ({
-          mimeType,
-          data,
-          resolution
-        })
+        ({ mimeType, data, resolution }) => ({ mimeType, data, resolution })
       );
       const imageThumbs = imagesToSend.map((img) => img.thumbUrl);
 
@@ -1086,7 +1572,9 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
           role: 'assistant',
           text: '',
           thought: '',
+          codeExecLogs: [],
           modelId: modelUsed,
+          providerId: activeProvider,
           retryPrompt: effectivePromptText,
           streaming: true
         }
@@ -1100,8 +1588,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
 
       try {
         let activeStreamModel = modelUsed;
-        const result = await streamGeminiInteraction({
-          apiKey: settings.apiKey,
+        const result = await streamAiWithSettings(settings, {
           modelId: modelUsed,
           input: fullPrompt,
           images: imageAttachments.length > 0 ? imageAttachments : undefined,
@@ -1130,6 +1617,15 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               )
             );
           },
+          onCodeExecLog: (entry) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === aiMsgId
+                  ? { ...m, codeExecLogs: [...(m.codeExecLogs || []), entry] }
+                  : m
+              )
+            );
+          },
           onTextDelta: (chunk) => {
             setMessages((prev) =>
               prev.map((m) => (m.id === aiMsgId ? { ...m, text: m.text + chunk } : m))
@@ -1150,6 +1646,12 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                   modelId: result.actualModelId,
                   text: result.text || m.text || '(Không có nội dung phản hồi từ mô hình.)',
                   thought: result.thought || m.thought,
+                  codeExecLogs:
+                    result.codeExecLogs && result.codeExecLogs.length > 0
+                      ? result.codeExecLogs
+                      : m.codeExecLogs && m.codeExecLogs.length > 0
+                        ? m.codeExecLogs
+                        : undefined,
                   totalTokens: result.totalTokens,
                   streaming: false
                 }
@@ -1164,9 +1666,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         } else {
           const message = err instanceof Error ? err.message : 'Đã xảy ra lỗi khi gọi Gemini API.';
           setMessages((prev) =>
-            prev.map((m) =>
-              m.id === aiMsgId ? { ...m, error: message, streaming: false } : m
-            )
+            prev.map((m) => (m.id === aiMsgId ? { ...m, error: message, streaming: false } : m))
           );
         }
       } finally {
@@ -1183,14 +1683,144 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       attachSelection,
       attachConsole,
       attachNotes,
+      attachTests,
+      attachSiblings,
+      failedTests,
+      siblingFiles,
       activeSelection,
       activeFile,
       activeCode,
       consoleText,
       diagnostics,
-      projectKey
+      activeProvider,
+      projectKey,
+      lang,
+      pick
     ]
   );
+
+  const handleRunBigOCoach = useCallback(async () => {
+    if (!activeFile || !activeCode.trim()) return;
+    if (!hasConfiguredAiKey(settings)) {
+      setKeyEditorOpen(true);
+      return;
+    }
+    setCoachBusy('big-o');
+    setCoachError(null);
+    setEdgeTestsResult(null);
+    setAutoFixResult(null);
+    try {
+      const notesText = readProblemNotesText(projectKey);
+      const res = await analyzeCppComplexityAndRisks({
+        settings,
+        code: activeCode,
+        fileName: activeFile.name,
+        problemNotes: notesText,
+        lang
+      });
+      setBigOResult(res);
+      hapticSuccess();
+    } catch (err: unknown) {
+      setCoachError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCoachBusy('idle');
+    }
+  }, [activeFile, activeCode, settings, projectKey, lang]);
+
+  const handleRunEdgeTestsCoach = useCallback(async () => {
+    if (!activeFile || !activeCode.trim()) return;
+    if (!hasConfiguredAiKey(settings)) {
+      setKeyEditorOpen(true);
+      return;
+    }
+    setCoachBusy('edge-tests');
+    setCoachError(null);
+    setBigOResult(null);
+    setAutoFixResult(null);
+    setEdgeTestsImported(false);
+    try {
+      const notesText = readProblemNotesText(projectKey);
+      const tests = await generateAiEdgeCaseTests({
+        settings,
+        code: activeCode,
+        fileName: activeFile.name,
+        problemNotes: notesText,
+        lang
+      });
+      setEdgeTestsResult(tests);
+      hapticSuccess();
+    } catch (err: unknown) {
+      setCoachError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCoachBusy('idle');
+    }
+  }, [activeFile, activeCode, settings, projectKey, lang]);
+
+  const handleStopAutoFixLoop = useCallback(() => {
+    autoFixAbortRef.current?.abort();
+    autoFixAbortRef.current = null;
+    setCoachBusy('idle');
+    setAutoFixStatus('');
+  }, []);
+
+  const handleRunAutoFixLoop = useCallback(async () => {
+    if (!activeFile || !activeCode.trim() || !onEvaluateCandidateCode) return;
+    if (!hasConfiguredAiKey(settings)) {
+      setKeyEditorOpen(true);
+      return;
+    }
+    autoFixAbortRef.current?.abort();
+    const controller = new AbortController();
+    autoFixAbortRef.current = controller;
+
+    setCoachBusy('auto-fix');
+    setCoachError(null);
+    setBigOResult(null);
+    setEdgeTestsResult(null);
+    setAutoFixResult(null);
+    setAutoFixRounds([]);
+    setAutoFixStatus(pick('Khởi động vòng lặp tự sửa C++...', 'Starting C++ Auto-Fix loop...'));
+
+    try {
+      const notesText = readProblemNotesText(projectKey);
+      const res = await runCppAutoFixToAcLoop({
+        settings,
+        initialCode: activeCode,
+        fileName: activeFile.name,
+        problemNotes: notesText,
+        testCases,
+        maxRounds: 3,
+        lang,
+        signal: controller.signal,
+        evaluateCandidate: onEvaluateCandidateCode,
+        onProgress: (rList, statusTxt) => {
+          setAutoFixRounds(rList);
+          setAutoFixStatus(statusTxt);
+        }
+      });
+      setAutoFixResult(res);
+      if (res.achievedAc) hapticSuccess();
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        setCoachError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      autoFixAbortRef.current = null;
+      setCoachBusy('idle');
+      setAutoFixStatus('');
+    }
+  }, [activeFile, activeCode, onEvaluateCandidateCode, settings, projectKey, testCases, lang, pick]);
+
+  const coachRef = useRef({
+    runBigO: handleRunBigOCoach,
+    runEdgeTests: handleRunEdgeTestsCoach,
+    runAutoFix: handleRunAutoFixLoop
+  });
+  coachRef.current = {
+    runBigO: handleRunBigOCoach,
+    runEdgeTests: handleRunEdgeTestsCoach,
+    runAutoFix: handleRunAutoFixLoop
+  };
 
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
@@ -1201,11 +1831,36 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   useEffect(() => {
     if (!autoPrompt || autoPrompt.id === handledAutoPromptIdRef.current) return;
 
-    // Trì hoãn 1 tick để React StrictMode (dev) hủy sạch mount nháp mà KHÔNG làm abort nhầm fetch()!
     const timer = window.setTimeout(() => {
       if (autoPrompt.id === handledAutoPromptIdRef.current) return;
       handledAutoPromptIdRef.current = autoPrompt.id;
       onConsumeAutoPromptRef.current?.(autoPrompt.id);
+
+      if (autoPrompt.coachAction === 'big-o') {
+        void coachRef.current.runBigO();
+        return;
+      }
+      if (autoPrompt.coachAction === 'edge-tests') {
+        void coachRef.current.runEdgeTests();
+        return;
+      }
+      if (autoPrompt.coachAction === 'auto-fix') {
+        void coachRef.current.runAutoFix();
+        return;
+      }
+      if (autoPrompt.coachAction === 'auto-viz') {
+        if (!hasConfiguredAiKey(settings)) {
+          setKeyEditorOpen(true);
+          return;
+        }
+        void sendMessageRef.current(buildAutoVizPrompt(lang), {
+          includeCode: true,
+          includeConsole: false,
+          includeNotes: false,
+          overrideMode: 'coder'
+        });
+        return;
+      }
 
       const sketchItem: PendingImageItem | null = autoPrompt.attachedImage
         ? {
@@ -1218,7 +1873,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
           }
         : null;
 
-      if (!settings.apiKey.trim()) {
+      if (!hasConfiguredAiKey(settings)) {
         setKeyEditorOpen(true);
         setInput(autoPrompt.prompt);
         if (sketchItem) {
@@ -1230,111 +1885,317 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       void sendMessageRef.current(autoPrompt.prompt, {
         includeCode: autoPrompt.includeCode ?? true,
         includeConsole: autoPrompt.includeConsole ?? true,
-        includeNotes: autoPrompt.includeNotes ?? false,
+        includeNotes: autoPrompt.includeNotes ?? readProblemNotesText(projectKey).length > 0,
+        includeTests: autoPrompt.includeTests ?? true,
         overrideMode: autoPrompt.forceMode,
         extraImages: sketchItem ? [sketchItem] : undefined
       });
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [autoPrompt, settings.apiKey]);
+  }, [autoPrompt, settings, lang, projectKey]);
 
   const handleSaveApiKey = (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdateSettings({ apiKey: draftApiKey.trim() });
+    if (activeProvider === 'gemini') {
+      onUpdateSettings({
+        apiKey: draftApiKey.trim(),
+        extraApiKeys: draftExtraKeys.trim()
+      });
+    } else {
+      onUpdateSettings({
+        providerApiKey: draftApiKey.trim(),
+        providerBaseUrl: draftBaseUrl.trim()
+      });
+    }
     setKeyEditorOpen(false);
   };
 
-  const quickActions = [
-    {
-      id: 'debug',
-      icon: <Bug size={14} />,
-      color: '#FB7185',
-      title: hasConsoleError
-        ? pick('Giải thích lỗi vừa chạy', 'Explain Last Error')
-        : pick('Tìm lỗi tiềm ẩn', 'Find Potential Bugs'),
-      subtitle: hasConsoleError
-        ? pick('Đọc log đỏ từ Console', 'Inspect red Console output')
-        : pick('Soi bug logic & biên mảng', 'Check logic & bounds issues'),
-      highlight: hasConsoleError,
-      prompt: hasConsoleError
-        ? pick(
-            'Hãy giải thích chi tiết lỗi biên dịch / runtime trong Console, chỉ rõ dòng bị sai và hướng dẫn cách sửa.',
-            'Please explain the compiler / runtime error in the Console, pinpoint the faulty line, and show how to fix it.'
-          )
-        : pick(
-            'Hãy rà soát mã nguồn đang mở xem có lỗi tiềm ẩn, tràn số, truy cập ngoài mảng hay trường hợp biên nào không.',
-            'Review the open file for potential bugs, integer overflows, out-of-bounds access, or missing edge cases.'
-          ),
-      includeConsole: true
-    },
-    {
-      id: 'algo',
-      icon: <Lightbulb size={14} />,
-      color: '#38BDF8',
-      title: pick('Gợi ý thuật toán', 'Algorithm Hints'),
-      subtitle: pick('Tư duy & CTDL tối ưu', 'Optimal approach & data structures'),
-      highlight: false,
-      prompt: pick(
-        'Hãy phân tích hướng giải và gợi ý cấu trúc dữ liệu / thuật toán tối ưu cho bài này (kèm đánh giá Big-O).',
-        'Analyze the approach and suggest optimal data structures / algorithms for this problem along with Big-O complexity.'
-      ),
-      includeNotes: true
-    },
-    {
-      id: 'optimize',
-      icon: <Gauge size={14} />,
-      color: '#10B981',
-      title: pick('Tối ưu & Big-O', 'Optimize & Big-O'),
-      subtitle: pick('Giảm TLE / MLE, sạch code', 'Reduce TLE / MLE, cleaner code'),
-      highlight: false,
-      prompt: pick(
-        'Hãy đánh giá độ phức tạp thời gian/không gian (Big-O) của đoạn code hiện tại và gợi ý cách tối ưu sạch hơn.',
-        'Evaluate the time/space complexity (Big-O) of the current code and suggest cleaner optimizations.'
-      )
-    },
-    {
-      id: 'tests',
-      icon: <FlaskConical size={14} />,
-      color: '#F59E0B',
-      title: pick('Sinh test biên', 'Edge-Case Tests'),
-      subtitle: pick('Case hiểm (0, âm, max N)', 'Tricky cases (0, negative, max N)'),
-      highlight: false,
-      prompt: pick(
-        'Hãy tạo 4 bộ test case hiểm (trường hợp biên như n=0, n=1, số lớn, dữ liệu trùng/âm) kèm Input và Output mong đợi.',
-        'Generate 4 tricky edge-case test inputs (e.g. n=0, n=1, large numbers, duplicates/negatives) with Input and Expected Output.'
-      )
-    }
-  ];
+  // Sculpted 2×2 Bento Quick Actions (HomeScreen aesthetic!)
+  const bentoQuickActions = useMemo(() => {
+    const firstCard =
+      failedTests.length > 0
+        ? {
+            id: 'wa-debug',
+            icon: <Bug size={16} />,
+            accent: '#FB7185',
+            title: pick(`Soi ${failedTests.length} Test sai`, `Debug ${failedTests.length} Failed Tests`),
+            subtitle: pick('Chạy tay bảng biến tìm dòng sai', 'Dry-run table on failing test'),
+            action: () =>
+              void sendMessage(
+                pick(
+                  'Hãy đọc kết quả các test bị WA/TLE đính kèm, chạy tay bằng bảng biến trên test sai đầu tiên để chỉ rõ dòng code sai và cách sửa.',
+                  'Inspect the attached failed tests, dry-run the first failing test with a variable table to pinpoint the faulty line and fix.'
+                ),
+                { includeCode: true, includeNotes: true, includeTests: true, includeConsole: true }
+              )
+          }
+        : hasConsoleError
+          ? {
+              id: 'err-debug',
+              icon: <Bug size={16} />,
+              accent: '#FB7185',
+              title: pick('Sửa lỗi Console', 'Fix Console Error'),
+              subtitle: pick('Bắt đúng dòng & giải thích', 'Pinpoint line & root cause'),
+              action: () =>
+                void sendMessage(
+                  pick(
+                    'Hãy giải thích bản chất lỗi trong Console, chỉ rõ dòng bị sai và hướng dẫn cách sửa gọn nhất.',
+                    'Explain the Console error, pinpoint the faulty line, and show the cleanest fix.'
+                  ),
+                  { includeCode: true, includeConsole: true }
+                )
+            }
+          : isWebActive
+            ? {
+                id: 'web-polish',
+                icon: <Sparkles size={16} />,
+                accent: '#38BDF8',
+                title: pick('Nâng cấp UI/UX Web', 'Polish Web UI/UX'),
+                subtitle: pick('Bố cục, màu sắc & mượt hơn', 'Layout, responsive & polish'),
+                action: () =>
+                  void sendMessage(
+                    pick(
+                      'Hãy rà soát dự án Web hiện tại và đề xuất nâng cấp giao diện đẹp, hiện đại, responsive mượt trên cả iPad và điện thoại.',
+                      'Review my Web project and suggest clean, modern, responsive UI/UX improvements.'
+                    ),
+                    { includeCode: true, includeSiblings: true, overrideMode: 'coder' }
+                  )
+              }
+            : {
+                id: 'critic',
+                icon: <ShieldAlert size={16} />,
+                accent: '#FB7185',
+                title: pick('Phản biện tìm lỗi', 'Break My Code'),
+                subtitle: pick('Tìm test đánh gục & bẫy C++', 'Hunt WA, TLE & overflow'),
+                action: () =>
+                  void sendMessage(
+                    pick(
+                      'Hãy đóng vai giám khảo ICPC phản biện code hiện tại: tìm test phản ví dụ làm sai, kiểm tra tràn số long long, biên mảng và nguy cơ TLE.',
+                      'Act as an ICPC judge: try to break my code with counterexamples, check overflow, bounds, and TLE risks.'
+                    ),
+                    { includeCode: true, includeNotes: true, overrideMode: 'critic' }
+                  )
+              };
 
-  const hasApiKey = settings.apiKey.trim().length > 0;
+    if (isCppActive) {
+      return [
+        firstCard,
+        {
+          id: 'bigo',
+          icon: <Gauge size={16} />,
+          accent: '#10B981',
+          title: pick('Phân tích Big-O', 'Big-O Audit'),
+          subtitle: pick('Time · Space · Max N (1s)', 'Complexity & safe N'),
+          action: () => void handleRunBigOCoach()
+        },
+        {
+          id: 'edgetests',
+          icon: <FlaskConical size={16} />,
+          accent: '#F59E0B',
+          title: pick('Sinh 5 Test biên', '5 Edge-Case Tests'),
+          subtitle: pick('Nạp thẳng vào tab Tests', 'Auto-load into Tests tab'),
+          action: () => void handleRunEdgeTestsCoach()
+        },
+        {
+          id: 'algo',
+          icon: <Lightbulb size={16} />,
+          accent: '#38BDF8',
+          title: pick('Gợi ý thuật toán', 'Algorithm Guide'),
+          subtitle: pick('Tư duy & bảng chạy tay', 'Step-by-step trace & hints'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy gợi ý thuật toán tối ưu cho bài này, phân tích Big-O và kẻ 1 bảng chạy tay minh họa trên ví dụ nhỏ.',
+                'Suggest an optimal algorithm for this problem, analyze Big-O, and include a small dry-run trace table.'
+              ),
+              { includeCode: true, includeNotes: true, overrideMode: 'tutor' }
+            )
+        }
+      ];
+    }
+
+    return [
+      firstCard,
+      {
+        id: 'explain',
+        icon: <Lightbulb size={16} />,
+        accent: '#38BDF8',
+        title: pick('Giải thích chi tiết', 'Explain Code'),
+        subtitle: pick('Từng bước + bảng chạy tay', 'Step-by-step walkthrough'),
+        action: () =>
+          void sendMessage(
+            pick(
+              'Hãy giải thích luồng chạy của tệp đang mở bằng cách trực quan, dễ hiểu nhất.',
+              'Explain how the active file works step by step clearly.'
+            ),
+            { includeCode: true, includeSiblings: isWebActive, overrideMode: 'tutor' }
+          )
+      },
+      {
+        id: 'refactor',
+        icon: <Gauge size={16} />,
+        accent: '#10B981',
+        title: pick('Tối ưu & Làm sạch', 'Optimize & Clean'),
+        subtitle: pick('Đề xuất Diff 1 chạm', '1-tap clean Diff preview'),
+        action: () =>
+          void sendMessage(
+            pick(
+              'Hãy tối ưu hiệu năng và viết lại mã nguồn gọn sạch, hiện đại hơn.',
+              'Optimize performance and refactor this code cleaner.'
+            ),
+            { includeCode: true, includeSiblings: isWebActive, overrideMode: 'coder' }
+          )
+      },
+      {
+        id: 'tests',
+        icon: <FlaskConical size={16} />,
+        accent: '#F59E0B',
+        title: pick('Kiểm tra biên & bug', 'Find Edge Bugs'),
+        subtitle: pick('Soi case hiểm bỏ sót', 'Hunt tricky edge cases'),
+        action: () =>
+          void sendMessage(
+            pick(
+              'Hãy tìm các trường hợp biên hoặc lỗi tiềm ẩn có thể làm chương trình chạy sai.',
+              'Find edge cases or hidden bugs that could break this program.'
+            ),
+            { includeCode: true, overrideMode: 'critic' }
+          )
+      }
+    ];
+  }, [
+    failedTests.length,
+    hasConsoleError,
+    isCppActive,
+    isWebActive,
+    pick,
+    sendMessage,
+    handleRunBigOCoach,
+    handleRunEdgeTestsCoach
+  ]);
+
+  // Context-aware 1-click Follow-Up chips beneath the latest completed AI response
+  const followUpChips = useMemo(() => {
+    if (isCppActive) {
+      return [
+        {
+          label: pick('Chạy tay bảng biến', 'Dry-run table'),
+          onClick: () =>
+            void sendMessage(
+              pick(
+                'Hãy kẻ 1 bảng Markdown chạy tay từng bước giá trị các biến chính trên 1 ví dụ nhỏ để mình dễ hình dung.',
+                'Draw a compact Markdown trace table stepping through key variables on a small example.'
+              ),
+              { includeCode: true, includeTests: true }
+            )
+        },
+        {
+          label: pick('Tìm test làm sai', 'Find counterexample'),
+          onClick: () =>
+            void sendMessage(
+              pick(
+                'Hãy thử tìm 1 bộ test biên nhỏ làm code hiện tại bị WA hoặc TLE.',
+                'Find a small adversarial input that breaks this code (WA or TLE).'
+              ),
+              { includeCode: true, includeNotes: true, overrideMode: 'critic' }
+            )
+        },
+        {
+          label: pick('Sửa & xem Diff', 'Fix & Diff'),
+          onClick: () =>
+            void sendMessage(
+              pick(
+                'Hãy viết trọn bộ bản sửa sạch, chuẩn C++17 tối ưu Big-O để mình bấm Xem Diff và áp dụng ngay.',
+                'Provide the complete clean C++17 optimized fix so I can preview Diff and apply.'
+              ),
+              { includeCode: true, includeNotes: true, includeTests: true, overrideMode: 'coder' }
+            )
+        }
+      ];
+    }
+    return [
+      {
+        label: pick('Giải thích kỹ hơn', 'Explain deeper'),
+        onClick: () =>
+          void sendMessage(
+            pick('Giải thích kỹ hơn bằng ví dụ trực quan nhé.', 'Explain deeper with a concrete example.'),
+            { includeCode: true, overrideMode: 'tutor' }
+          )
+      },
+      {
+        label: pick('Áp dụng bản sửa', 'Give clean fix'),
+        onClick: () =>
+          void sendMessage(
+            pick(
+              'Hãy trả về trọn bộ code đã sửa hoàn chỉnh để mình bấm Xem Diff và áp dụng.',
+              'Return the complete updated file so I can preview Diff and apply.'
+            ),
+            { includeCode: true, includeSiblings: isWebActive, overrideMode: 'coder' }
+          )
+      }
+    ];
+  }, [isCppActive, isWebActive, pick, sendMessage]);
+
+  const panelAmbientBg =
+    activeSeason === 'christmas'
+      ? 'radial-gradient(360px circle at 88% 4%, rgba(56, 189, 248, 0.12), transparent 68%), radial-gradient(300px circle at 8% 92%, rgba(16, 185, 129, 0.09), transparent 68%), var(--bg-panel)'
+      : activeSeason === 'tet'
+        ? 'radial-gradient(360px circle at 88% 4%, rgba(244, 63, 94, 0.12), transparent 68%), radial-gradient(300px circle at 8% 92%, rgba(251, 191, 36, 0.1), transparent 68%), var(--bg-panel)'
+        : 'radial-gradient(380px circle at 86% 4%, color-mix(in srgb, var(--accent-primary) 12%, transparent), transparent 68%), var(--bg-panel)';
+
+  const hasApiKey = hasConfiguredAiKey(settings);
   const canSend = Boolean(input.trim() || pendingImages.length > 0);
+  const lastAssistantId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'assistant') return messages[i].id;
+    }
+    return null;
+  }, [messages]);
 
   return (
     <div
       onPaste={handlePaste}
-      style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
+      style={{ background: panelAmbientBg, color: 'var(--text-primary)' }}
       className={`h-full flex flex-col overflow-hidden relative select-none ${
         isSheet ? 'rounded-t-3xl' : ''
       }`}
     >
-      {/* ==================== CLEAN HEADER (APPLE SEQUOIA / CLAUDE STYLE) ==================== */}
-      <div className="relative z-20 px-3.5 pt-2.5 pb-2 flex items-center justify-between gap-2 shrink-0">
-        {/* Left: Model Picker Pill */}
+      {/* ==================== BORDERLESS HOMSCREEN-MATCHED HEADER ==================== */}
+      <div className="relative z-20 px-3.5 pt-3 pb-2 flex items-center justify-between gap-2 shrink-0">
+        {/* Left: Model Picker Pill (Borderless Sculpted) */}
         <div className="relative min-w-0 flex items-center gap-1.5" ref={modelMenuRef}>
           <button
             type="button"
-            onClick={() => setModelMenuOpen((v) => !v)}
+            onClick={() => {
+              hapticLight();
+              setModelMenuOpen((v) => !v);
+            }}
             style={{
               backgroundColor: 'var(--bg-panel-alt)',
-              color: 'var(--text-primary)'
+              color: 'var(--text-primary)',
+              boxShadow: '0 8px 20px -10px rgba(0, 0, 0, 0.35)'
             }}
-            className="h-8 pl-2.5 pr-2.5 rounded-full flex items-center gap-1.5 max-w-[185px] hover:brightness-95 active:scale-[0.97] transition-all"
-            title={pick('Chọn mô hình Gemini & mức độ suy luận', 'Select Gemini model & thinking level')}
+            className="arena-sheen-card h-8 pl-2.5 pr-2.5 rounded-full flex items-center gap-1.5 max-w-[195px] overflow-hidden hover:brightness-110 active:scale-[0.97] transition-all"
+            title={pick('Chọn mô hình Gemini & mức suy luận', 'Select Gemini model & thinking level')}
           >
-            <GeminiMark size={13.5} className="shrink-0" />
+            <GeminiMark size={14} className="shrink-0" />
             <span className="text-[12px] font-semibold tracking-tight truncate">
               {activeModelMeta.shortLabel}
+            </span>
+            <span
+              style={{
+                backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, transparent)',
+                color: 'var(--accent-primary)'
+              }}
+              className="px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase shrink-0"
+            >
+              {settings.thinkingLevel === 'high'
+                ? 'Deep'
+                : settings.thinkingLevel === 'medium'
+                  ? 'Pro'
+                  : settings.thinkingLevel === 'low'
+                    ? 'Fast'
+                    : 'Lite'}
             </span>
             <ChevronDown
               size={12}
@@ -1345,42 +2206,105 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             />
           </button>
 
-          {/* FLOATING MODEL & THINKING POPOVER */}
+          {/* BORDERLESS FLOATING MULTI-PROVIDER, MODEL & AI PRO POPOVER */}
           {modelMenuOpen && (
             <div
               style={{
-                backgroundColor: 'var(--bg-panel)',
-                boxShadow:
-                  '0 18px 44px -12px rgba(0, 0, 0, 0.28), 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)'
+                background:
+                  'radial-gradient(240px circle at 15% 0%, color-mix(in srgb, var(--accent-primary) 13%, transparent), transparent 72%), var(--bg-panel)',
+                boxShadow: '0 24px 60px -12px rgba(0, 0, 0, 0.62)'
               }}
-              className="absolute left-0 top-10 w-[276px] max-w-[82vw] rounded-2xl p-2 z-50 ios-popover-enter space-y-2"
+              className="absolute left-0 top-10 w-[304px] max-w-[88vw] rounded-[22px] p-2.5 z-50 backdrop-blur-2xl arena-modal-bloom space-y-2"
             >
-              <div className="px-2 pt-1 flex items-center justify-between">
-                <span
-                  className="text-[10px] font-semibold uppercase tracking-wider"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  {pick('Mô hình Gemini', 'Gemini Models')}
-                </span>
-                <span className="text-[10px] opacity-60" style={{ color: 'var(--text-secondary)' }}>
-                  1M Context
-                </span>
+              {/* 5-Provider Switcher Pills */}
+              <div
+                style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                className="p-0.5 rounded-full flex items-center gap-0.5 overflow-x-auto no-scrollbar"
+              >
+                {AI_PROVIDERS.map((prov) => {
+                  const active = activeProvider === prov.id;
+                  return (
+                    <button
+                      key={prov.id}
+                      type="button"
+                      onClick={() => {
+                        hapticLight();
+                        onUpdateSettings({
+                          provider: prov.id,
+                          providerModelId:
+                            prov.id === 'gemini'
+                              ? settings.providerModelId
+                              : prov.models[0]?.id || ''
+                        });
+                      }}
+                      style={
+                        active
+                          ? { backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }
+                          : { color: 'var(--text-secondary)' }
+                      }
+                      className={`h-6 px-2.5 rounded-full text-[10px] shrink-0 transition-all ${
+                        active ? 'font-bold shadow-sm' : 'font-medium opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      {prov.shortLabel}
+                    </button>
+                  );
+                })}
               </div>
 
-              <div className="space-y-0.5 max-h-[240px] overflow-y-auto no-scrollbar">
-                {GEMINI_MODELS.map((m) => {
-                  const selected = settings.modelId === m.id;
+              <div className="px-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className="text-[10px] font-bold uppercase tracking-wider opacity-65 truncate"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {activeProviderPreset.label}
+                  </span>
+                  {activeProvider === 'openrouter' && (loadingOrFreeModels || liveOrFreeModels.length > 0) && (
+                    <span
+                      style={{
+                        backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                        color: '#10B981'
+                      }}
+                      className="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0"
+                    >
+                      {loadingOrFreeModels
+                        ? pick('Đang tải Free...', 'Loading...')
+                        : pick(`${liveOrFreeModels.length} Free Live`, `${liveOrFreeModels.length} Live`)}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModelMenuOpen(false);
+                    setKeyEditorOpen(true);
+                  }}
+                  style={{ color: hasApiKey ? '#10B981' : '#F59E0B' }}
+                  className="text-[10px] font-semibold shrink-0 hover:underline"
+                >
+                  {hasApiKey ? pick('Đã có Key', 'Key OK') : pick('+ Nhập Key', '+ Add Key')}
+                </button>
+              </div>
+
+              <div className="space-y-0.5 max-h-[215px] overflow-y-auto no-scrollbar">
+                {displayedProviderModels.map((m) => {
+                  const selected = effectiveModelId === m.id;
                   return (
                     <button
                       key={m.id}
                       type="button"
                       onClick={() => {
-                        onUpdateSettings({ modelId: m.id });
+                        if (activeProvider === 'gemini') {
+                          onUpdateSettings({ modelId: m.id });
+                        } else {
+                          onUpdateSettings({ providerModelId: m.id });
+                        }
                         setModelMenuOpen(false);
                       }}
                       style={{
                         backgroundColor: selected
-                          ? 'color-mix(in srgb, var(--accent-primary) 12%, var(--bg-panel-alt))'
+                          ? 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))'
                           : 'transparent'
                       }}
                       className="w-full px-2.5 py-2 rounded-xl text-left hover:bg-[var(--bg-panel-alt)] transition-colors flex items-center justify-between gap-2"
@@ -1401,18 +2325,14 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                           </span>
                         </div>
                         <p
-                          className="text-[10.5px] leading-snug truncate mt-0.5"
+                          className="text-[10.5px] leading-snug truncate mt-0.5 opacity-75"
                           style={{ color: 'var(--text-secondary)' }}
                         >
                           {m.description}
                         </p>
                       </div>
                       {selected && (
-                        <Check
-                          size={13}
-                          className="shrink-0"
-                          style={{ color: 'var(--accent-primary)' }}
-                        />
+                        <Check size={13} className="shrink-0" style={{ color: 'var(--accent-primary)' }} />
                       )}
                     </button>
                   );
@@ -1427,28 +2347,29 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                     type="text"
                     value={draftCustomModel}
                     onChange={(e) => setDraftCustomModel(e.target.value)}
-                    placeholder={pick('Custom ID (vd: gemini-4-neon)', 'Custom Model ID...')}
-                    style={{
-                      backgroundColor: 'var(--bg-panel)',
-                      color: 'var(--text-primary)'
-                    }}
+                    placeholder={pick('Custom Model ID...', 'Custom Model ID...')}
+                    style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
                     className="flex-1 min-w-0 h-7 px-2.5 rounded-full font-mono text-[10.5px] outline-none select-text"
                   />
                   <button
                     type="button"
                     onClick={() => {
                       if (!draftCustomModel.trim()) return;
-                      onUpdateSettings({
-                        modelId: '__custom__',
-                        customModelId: draftCustomModel.trim()
-                      });
+                      if (activeProvider === 'gemini') {
+                        onUpdateSettings({
+                          modelId: '__custom__',
+                          customModelId: draftCustomModel.trim()
+                        });
+                      } else {
+                        onUpdateSettings({
+                          providerModelId: '__custom__',
+                          customModelId: draftCustomModel.trim()
+                        });
+                      }
                       setModelMenuOpen(false);
                     }}
-                    style={{
-                      backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel))',
-                      color: 'var(--accent-primary)'
-                    }}
-                    className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold shrink-0"
+                    style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
+                    className="h-7 px-3 rounded-full text-[10.5px] font-semibold shrink-0 hover:brightness-110"
                   >
                     {pick('Dùng', 'Use')}
                   </button>
@@ -1456,13 +2377,13 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               </div>
 
               {/* Thinking Level */}
-              <div className="pt-1 px-0.5 space-y-1">
+              <div className="pt-0.5 px-0.5 space-y-1.5">
                 <span
-                  className="px-1.5 text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1"
+                  className="px-1.5 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 opacity-65"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   <Brain size={10.5} />
-                  <span>{pick('Suy luận', 'Thinking')}</span>
+                  <span>{pick('Độ sâu suy luận', 'Thinking Depth')}</span>
                 </span>
                 <div
                   style={{ backgroundColor: 'var(--bg-panel-alt)' }}
@@ -1472,7 +2393,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                     [
                       { id: 'minimal', label: pick('Tức thì', 'Instant') },
                       { id: 'low', label: pick('Nhanh', 'Fast') },
-                      { id: 'medium', label: pick('Vừa', 'Balanced') },
+                      { id: 'medium', label: pick('Chuẩn', 'Pro') },
                       { id: 'high', label: pick('Sâu', 'Deep') }
                     ] as Array<{ id: AiThinkingLevel; label: string }>
                   ).map((lv) => {
@@ -1484,10 +2405,11 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                         onClick={() => onUpdateSettings({ thinkingLevel: lv.id })}
                         style={{
                           backgroundColor: active ? 'var(--bg-panel)' : 'transparent',
-                          color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                          boxShadow: active ? '0 1px 4px rgba(0,0,0,0.12)' : undefined
+                          color: active ? 'var(--text-primary)' : 'var(--text-secondary)'
                         }}
-                        className="py-1 rounded-full text-[10.5px] font-semibold transition-all"
+                        className={`py-1 rounded-full text-[10.5px] transition-all ${
+                          active ? 'font-bold shadow-sm' : 'font-medium opacity-75 hover:opacity-100'
+                        }`}
                       >
                         {lv.label}
                       </button>
@@ -1495,33 +2417,94 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                   })}
                 </div>
               </div>
+
+              {/* Gemini AI Pro Switches: Code Execution & Lock Out Flash-Lite */}
+              {activeProvider === 'gemini' && (
+                <div className="pt-1 flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({ enableCodeExecution: !(settings.enableCodeExecution ?? true) })
+                    }
+                    style={{
+                      backgroundColor:
+                        settings.enableCodeExecution !== false
+                          ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
+                          : 'var(--bg-panel-alt)',
+                      color:
+                        settings.enableCodeExecution !== false
+                          ? 'var(--accent-primary)'
+                          : 'var(--text-secondary)'
+                    }}
+                    className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 flex-1 justify-center transition-all"
+                    title={pick(
+                      'Cho phép Gemini tự chạy code Python kiểm chứng đáp án & test trên máy chủ Google',
+                      'Allow Gemini server-side Python code execution to verify answers'
+                    )}
+                  >
+                    <Play size={10} fill="currentColor" />
+                    <span>{pick('Tự chạy kiểm chứng', 'Code Exec')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({ allowLiteFallback: !Boolean(settings.allowLiteFallback) })
+                    }
+                    style={{
+                      backgroundColor: !settings.allowLiteFallback
+                        ? 'rgba(16, 185, 129, 0.15)'
+                        : 'var(--bg-panel-alt)',
+                      color: !settings.allowLiteFallback ? '#10B981' : 'var(--text-secondary)'
+                    }}
+                    className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 flex-1 justify-center transition-all"
+                    title={pick(
+                      'Bật = Không bao giờ tự hạ cấp xuống Flash-Lite (chỉ đổi sang 3.8 Flash / Gemma 4 31B)',
+                      'ON = Never silently downgrade to Flash-Lite'
+                    )}
+                  >
+                    <ShieldAlert size={10.5} />
+                    <span>
+                      {!settings.allowLiteFallback
+                        ? pick('Chặn tụt Lite', 'No Lite Drop')
+                        : pick('Cho phép Lite', 'Allow Lite')}
+                    </span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        {/* Right Compact Icon Actions */}
-        <div className="flex items-center gap-0.5 shrink-0">
+        {/* Right Borderless Utility Pills */}
+        <div className="flex items-center gap-1 shrink-0">
           {messages.length > 0 && (
             <button
               type="button"
               onClick={handleResetChat}
-              className="w-7 h-7 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
+              style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+              className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 flex items-center justify-center transition-all active:scale-95"
               title={pick('Cuộc trò chuyện mới', 'New conversation')}
             >
-              <RotateCcw size={13.5} />
+              <RotateCcw size={13} />
             </button>
           )}
 
           <button
             type="button"
             onClick={() => setKeyEditorOpen((v) => !v)}
-            className="relative w-7 h-7 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
-            title={hasApiKey ? pick('Quản lý Gemini API Key (đã lưu)', 'Manage Gemini API Key (saved)') : pick('Nhập Gemini API Key', 'Enter Gemini API Key')}
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+            className="relative w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 flex items-center justify-center transition-all active:scale-95"
+            title={
+              hasApiKey
+                ? pick('Quản lý Gemini API Key (đã lưu)', 'Manage Gemini API Key (saved)')
+                : pick('Nhập Gemini API Key', 'Enter Gemini API Key')
+            }
           >
-            <KeyRound size={13.5} />
+            <KeyRound size={13} />
             <span
-              className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
-                hasApiKey ? 'bg-emerald-500' : 'bg-amber-500'
+              className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${
+                hasApiKey ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
               }`}
             />
           </button>
@@ -1529,34 +2512,38 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-7 h-7 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+            className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 flex items-center justify-center transition-all active:scale-95"
             title={pick('Đóng Trợ lý AI', 'Close AI Assistant')}
           >
-            <X size={14.5} />
+            <X size={14} />
           </button>
         </div>
       </div>
 
-      {/* ==================== INLINE API KEY DRAWER ==================== */}
+      {/* ==================== BORDERLESS INLINE MULTI-PROVIDER API KEY DRAWER ==================== */}
       {keyEditorOpen && (
         <form
           onSubmit={handleSaveApiKey}
-          style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-          className="relative z-10 mx-3.5 mb-2 p-3 rounded-2xl space-y-2 shrink-0 tab-content-enter"
+          style={{
+            backgroundColor: 'var(--bg-panel-alt)',
+            boxShadow: '0 14px 32px -16px rgba(0, 0, 0, 0.4)'
+          }}
+          className="relative z-10 mx-3.5 mb-2 p-3.5 rounded-[20px] space-y-2.5 shrink-0 arena-stage-enter"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11.5px] font-semibold flex items-center gap-1.5">
               <KeyRound size={12.5} style={{ color: 'var(--accent-primary)' }} />
-              <span>{pick('Gemini API Key cá nhân', 'Gemini API Key')}</span>
+              <span>{activeProviderPreset.label} API Key</span>
             </span>
             <a
-              href="https://aistudio.google.com/apikey"
+              href={activeProviderPreset.keyUrl}
               target="_blank"
               rel="noreferrer"
               style={{ color: 'var(--accent-primary)' }}
               className="text-[11px] font-semibold hover:underline flex items-center gap-1"
             >
-              <span>{pick('Lấy miễn phí', 'Get Key')}</span>
+              <span>{pick('Lấy Key', 'Get Key')}</span>
               <ExternalLink size={10} />
             </a>
           </div>
@@ -1570,7 +2557,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                 type={showKeyText ? 'text' : 'password'}
                 value={draftApiKey}
                 onChange={(e) => setDraftApiKey(e.target.value)}
-                placeholder={pick('Dán khóa AIzaSy...', 'Paste AIzaSy key...')}
+                placeholder={`Dán khóa ${activeProviderPreset.keyPlaceholder}`}
                 style={{ color: 'var(--text-primary)' }}
                 className="flex-1 min-w-0 bg-transparent font-mono text-[11.5px] outline-none select-text"
               />
@@ -1579,7 +2566,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                 onClick={async () => {
                   if (!showKeyText && isNativeIpadBridgeAvailable() && isBiometricSecretsLockEnabled()) {
                     const auth = await authenticateNativeBiometric(
-                      pick('Xác thực để xem Gemini API Key', 'Authenticate to reveal Gemini API Key')
+                      pick('Xác thực để xem API Key', 'Authenticate to reveal API Key')
                     );
                     if (!auth.authenticated) return;
                   }
@@ -1595,77 +2582,102 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             <button
               type="submit"
               style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
-              className="h-8 px-3.5 rounded-full text-[11.5px] font-semibold shrink-0 hover:brightness-110 active:scale-95 transition-all"
+              className="h-8 px-4 rounded-full text-[11.5px] font-semibold shrink-0 hover:brightness-110 active:scale-95 transition-all"
             >
               {pick('Lưu', 'Save')}
             </button>
           </div>
+
+          {activeProvider === 'gemini' ? (
+            <div className="space-y-1">
+              <input
+                type="password"
+                value={draftExtraKeys}
+                onChange={(e) => setDraftExtraKeys(e.target.value)}
+                placeholder={pick(
+                  'Key Gemini dự phòng xoay vòng khi 429 (cách nhau dấu phẩy, tùy chọn)',
+                  'Optional backup Gemini keys (comma-separated) for 429 rotation'
+                )}
+                style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
+                className="w-full h-7 px-3 rounded-full font-mono text-[10.5px] outline-none select-text placeholder:opacity-55"
+              />
+            </div>
+          ) : activeProvider === 'openai-compat' ? (
+            <div
+              style={{ backgroundColor: 'var(--bg-panel)' }}
+              className="h-7 px-3 rounded-full flex items-center gap-1.5"
+            >
+              <Globe size={11} style={{ color: 'var(--text-secondary)' }} className="shrink-0 opacity-60" />
+              <input
+                type="text"
+                value={draftBaseUrl}
+                onChange={(e) => setDraftBaseUrl(e.target.value)}
+                placeholder="https://api.openai.com/v1/chat/completions"
+                style={{ color: 'var(--text-primary)' }}
+                className="flex-1 min-w-0 bg-transparent font-mono text-[10.5px] outline-none select-text"
+              />
+            </div>
+          ) : null}
         </form>
       )}
 
-      {/* ==================== STREAM / CENTERED SERENE EMPTY STATE ==================== */}
+      {/* ==================== MAIN STREAM OR HOMSCREEN-STYLE BENTO WELCOME ==================== */}
       <div
         ref={scrollRef}
-        className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3.5 py-2 space-y-4 select-text"
+        style={{
+          WebkitMaskImage:
+            'linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.7) 8px, black 16px, black 100%)',
+          maskImage:
+            'linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.7) 8px, black 16px, black 100%)'
+        }}
+        className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3.5 pt-3 pb-3 space-y-4 select-text"
       >
         {messages.length === 0 ? (
-          <div className="min-h-full flex flex-col justify-center gap-5 py-4 max-w-[420px] mx-auto">
-            {/* Serene Editorial Hero */}
-            <div className="text-center space-y-2.5 px-2">
-              <div
-                style={{
-                  backgroundColor:
-                    'color-mix(in srgb, var(--accent-primary) 12%, var(--bg-panel-alt))'
-                }}
-                className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center"
-              >
-                <GeminiMark size={20} />
-              </div>
+          <div className="min-h-full flex flex-col justify-center gap-5 py-3 max-w-[430px] mx-auto">
+            {/* Tech-Cartoon Animated Companion Hero (Matches HomeScreen Streak Mascot!) */}
+            <div className="text-center space-y-2.5 px-2 arena-stage-enter">
+              <AiCompanionMascot mode={settings.assistantMode} />
 
               <div className="space-y-1">
                 <h3
-                  className="text-[16px] font-bold tracking-tight"
+                  className="text-[17px] font-bold tracking-[-0.02em]"
                   style={{ color: 'var(--text-primary)' }}
                 >
                   {activeFile
-                    ? pick(`Mình giúp gì cho ${activeFile.name}?`, `How can I help with ${activeFile.name}?`)
-                    : pick('Bạn muốn hỏi gì hôm nay?', 'What can I help you build?')}
+                    ? pick(`Cùng gỡ rối ${activeFile.name}`, `Let's work on ${activeFile.name}`)
+                    : pick('Trợ lý AI Code & DSA', 'AI Code & DSA Companion')}
                 </h3>
                 <p
-                  className="text-[11.5px] leading-relaxed"
+                  className="text-[11.5px] opacity-70"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {settings.assistantMode === 'tutor'
-                    ? pick(
-                        'Chế độ Gia sư · Gợi ý từng bước & giải thích dễ hiểu',
-                        'Tutor Mode · Step-by-step guidance & clear explanations'
-                      )
-                    : pick(
-                        'Chế độ Kỹ sư · Đề xuất code sạch & xem Diff 1 chạm',
-                        'Coder Mode · Clean code proposals & 1-tap Diff preview'
-                      )}
+                    ? pick('Chế độ Gia sư · Bảng chạy tay & gợi ý đúng dòng', 'Tutor · Variable trace tables & exact hints')
+                    : settings.assistantMode === 'critic'
+                      ? pick('Chế độ Phản biện · Săn test đánh gục & bẫy C++', 'Critic · Counterexamples & C++ traps')
+                      : pick('Chế độ Kỹ sư · Sửa gốc rễ & xem Diff 1 chạm', 'Coder · Clean fixes & 1-tap Diff')}
                 </p>
               </div>
 
-              {/* Compact Key Banner when API key is missing */}
+              {/* Compact Missing Key Pill */}
               {!hasApiKey && !keyEditorOpen && (
                 <div
-                  style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                  className="mt-2 p-2.5 px-3 rounded-2xl flex items-center justify-between gap-2.5 text-left"
+                  style={{
+                    backgroundColor: 'var(--bg-panel-alt)',
+                    boxShadow: '0 10px 26px -14px rgba(0, 0, 0, 0.4)'
+                  }}
+                  className="mt-2 p-2.5 px-3.5 rounded-2xl flex items-center justify-between gap-2.5 text-left"
                 >
                   <div className="min-w-0 flex items-center gap-2">
-                    <KeyRound size={13} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
+                    <KeyRound size={13.5} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
                     <span className="text-[11.5px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-                      {pick('Thêm Gemini API Key miễn phí để bắt đầu', 'Add a free Gemini API Key to start')}
+                      {pick('Dán Gemini API Key miễn phí để mở khóa AI', 'Add free Gemini API Key to unlock AI')}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setKeyEditorOpen(true)}
-                    style={{
-                      backgroundColor: 'var(--accent-primary)',
-                      color: '#FFFFFF'
-                    }}
+                    style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
                     className="h-7 px-3 rounded-full text-[11px] font-semibold shrink-0 hover:brightness-110 active:scale-95 transition-all"
                   >
                     {pick('Nhập Key', 'Add Key')}
@@ -1674,61 +2686,46 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               )}
             </div>
 
-            {/* Clean Apple Sequoia Grouped Quick Prompts (No rainbow bubbles) */}
-            <div
-              style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-              className="rounded-2xl overflow-hidden"
-            >
-              {quickActions.map((qa, idx) => (
+            {/* 2×2 Borderless HomeScreen-Matched Bento Quick Cards */}
+            <div className="grid grid-cols-2 gap-2.5">
+              {bentoQuickActions.map((qa, idx) => (
                 <button
                   key={qa.id}
                   type="button"
-                  onClick={() =>
-                    void sendMessage(qa.prompt, {
-                      includeCode: true,
-                      includeConsole: qa.includeConsole,
-                      includeNotes: qa.includeNotes
-                    })
-                  }
-                  style={
-                    idx > 0
-                      ? {
-                          borderTop:
-                            '1px solid color-mix(in srgb, var(--text-primary) 6%, transparent)'
-                        }
-                      : undefined
-                  }
-                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-elevated)] active:scale-[0.99] transition-colors group"
+                  onClick={() => {
+                    hapticLight();
+                    qa.action();
+                  }}
+                  style={{
+                    background: `radial-gradient(140px circle at 12% 12%, color-mix(in srgb, ${qa.accent} 18%, transparent), transparent 72%), var(--bg-panel-alt)`,
+                    boxShadow: '0 12px 28px -16px rgba(0, 0, 0, 0.45)',
+                    animationDelay: `${idx * 45}ms`
+                  }}
+                  className="arena-card-rise arena-sheen-card group relative rounded-[20px] p-3.5 text-left overflow-hidden flex flex-col justify-between gap-3 hover:-translate-y-1 active:scale-[0.98] transition-all duration-300"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      style={{
-                        color: qa.highlight ? '#F43F5E' : 'var(--text-secondary)'
-                      }}
-                      className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 group-hover:text-[var(--accent-primary)] transition-colors"
+                  <div
+                    style={{
+                      backgroundColor: `color-mix(in srgb, ${qa.accent} 16%, var(--bg-panel))`,
+                      color: qa.accent
+                    }}
+                    className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform duration-300"
+                  >
+                    {qa.icon}
+                  </div>
+                  <div className="space-y-0.5 min-w-0">
+                    <div
+                      className="text-[12.5px] font-bold leading-snug tracking-tight truncate"
+                      style={{ color: 'var(--text-primary)' }}
                     >
-                      {qa.icon}
-                    </span>
-                    <div className="min-w-0">
-                      <div
-                        className="text-[12.5px] font-medium leading-snug truncate"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        {qa.title}
-                      </div>
-                      <div
-                        className="text-[11px] leading-snug truncate opacity-70"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        {qa.subtitle}
-                      </div>
+                      {qa.title}
+                    </div>
+                    <div
+                      className="text-[10.5px] leading-snug opacity-65 line-clamp-2"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {qa.subtitle}
                     </div>
                   </div>
-                  <ChevronRight
-                    size={13.5}
-                    style={{ color: 'var(--text-secondary)' }}
-                    className="shrink-0 opacity-35 group-hover:opacity-80 transition-opacity"
-                  />
                 </button>
               ))}
             </div>
@@ -1737,7 +2734,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
           messages.map((msg) => {
             if (msg.role === 'user') {
               return (
-                <div key={msg.id} className="flex flex-col items-end gap-1.5">
+                <div key={msg.id} className="arena-problem-swap flex flex-col items-end gap-1.5">
                   {msg.imageThumbs && msg.imageThumbs.length > 0 && (
                     <div className="flex items-center justify-end gap-1.5 flex-wrap max-w-[88%]">
                       {msg.imageThumbs.map((thumb, idx) => (
@@ -1745,18 +2742,20 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                           key={`${msg.id}-img-${idx}`}
                           src={thumb}
                           alt={`Ảnh đính kèm ${idx + 1}`}
-                          style={{ boxShadow: 'var(--shadow-card)' }}
-                          className="h-16 w-auto max-w-[120px] rounded-xl object-cover"
+                          style={{ boxShadow: '0 10px 24px -10px rgba(0,0,0,0.45)' }}
+                          className="h-16 w-auto max-w-[120px] rounded-2xl object-cover"
                         />
                       ))}
                     </div>
                   )}
                   <div
                     style={{
-                      backgroundColor: 'var(--bg-active)',
-                      color: 'var(--text-primary)'
+                      background:
+                        'radial-gradient(180px circle at 100% 0%, color-mix(in srgb, var(--accent-primary) 22%, transparent), transparent 72%), var(--bg-panel-alt)',
+                      color: 'var(--text-primary)',
+                      boxShadow: '0 10px 26px -14px rgba(0, 0, 0, 0.35)'
                     }}
-                    className="max-w-[88%] px-3.5 py-2.5 rounded-2xl rounded-tr-md text-[13px] leading-relaxed whitespace-pre-wrap"
+                    className="max-w-[88%] px-3.5 py-2.5 rounded-[20px] rounded-tr-md text-[13px] leading-relaxed whitespace-pre-wrap"
                   >
                     {msg.text}
                   </div>
@@ -1766,10 +2765,12 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                         <span
                           key={tag}
                           style={{
-                            backgroundColor: 'var(--bg-panel-alt)',
-                            color: 'var(--text-secondary)'
+                            backgroundColor: tag.startsWith('Test sai')
+                              ? 'rgba(244, 63, 94, 0.14)'
+                              : 'var(--bg-panel-alt)',
+                            color: tag.startsWith('Test sai') ? '#FB7185' : 'var(--text-secondary)'
                           }}
-                          className="px-1.5 py-0.5 rounded-md text-[9.5px] font-medium"
+                          className="px-2 py-0.5 rounded-full text-[9.5px] font-semibold"
                         >
                           {tag}
                         </span>
@@ -1780,60 +2781,58 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               );
             }
 
-            const msgMeta = getModelMeta(msg.modelId || effectiveModelId);
+            const msgMeta = getModelMeta(msg.modelId || effectiveModelId, msg.providerId || activeProvider);
             const thoughtOpen = Boolean(expandedThoughts[msg.id]);
+            const codeExecOpen = Boolean(expandedCodeExec[msg.id]);
+            const showFollowUps =
+              !isStreaming && !msg.streaming && !msg.error && msg.id === lastAssistantId && Boolean(msg.text);
 
             return (
-              <div key={msg.id} className="space-y-1.5">
+              <div key={msg.id} className="arena-problem-swap space-y-2">
                 <div className="flex items-center justify-between gap-2 px-0.5">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <GeminiMark size={13} className={msg.streaming ? 'animate-spin shrink-0' : 'shrink-0'} />
-                    <span
-                      className="text-[11px] font-bold truncate"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
+                    <GeminiMark size={13.5} className={msg.streaming ? 'animate-spin shrink-0' : 'shrink-0'} />
+                    <span className="text-[11px] font-bold truncate" style={{ color: 'var(--text-secondary)' }}>
                       {msgMeta.label}
                     </span>
                     {msg.fallbackNotice && (
                       <span
-                        style={{
-                          backgroundColor: 'var(--bg-panel-alt)',
-                          color: 'var(--text-secondary)'
-                        }}
-                        className="px-1.5 py-0.5 rounded-md text-[9.5px] font-medium truncate"
+                        style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+                        className="px-2 py-0.5 rounded-full text-[9.5px] font-medium truncate"
                         title={msg.fallbackNotice}
                       >
-                        Dự phòng
+                        {pick('Dự phòng', 'Fallback')}
                       </span>
                     )}
                   </div>
                   {typeof msg.totalTokens === 'number' && !msg.streaming && (
-                    <span
-                      className="text-[9.5px] font-mono opacity-60"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
+                    <span className="text-[9.5px] font-mono opacity-55" style={{ color: 'var(--text-secondary)' }}>
                       {msg.totalTokens.toLocaleString()} tok
                     </span>
                   )}
                 </div>
 
-                {/* Collapsible Thinking Summary — Borderless */}
+                {/* Borderless Collapsible Thinking Pill */}
                 {msg.thought && (
                   <div
                     style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                    className="rounded-xl overflow-hidden"
+                    className="rounded-2xl overflow-hidden"
                   >
                     <button
                       type="button"
                       onClick={() =>
                         setExpandedThoughts((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
                       }
-                      className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-semibold"
+                      className="w-full px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-semibold"
                       style={{ color: 'var(--text-secondary)' }}
                     >
                       <span className="flex items-center gap-1.5">
                         <Brain size={12} style={{ color: 'var(--accent-primary)' }} />
-                        <span>{msg.streaming && !msg.text ? 'Đang suy luận...' : 'Quá trình suy luận'}</span>
+                        <span>
+                          {msg.streaming && !msg.text
+                            ? pick('Đang suy luận sâu...', 'Thinking deeply...')
+                            : pick('Quá trình suy luận', 'Thinking process')}
+                        </span>
                       </span>
                       <ChevronRight
                         size={12}
@@ -1843,7 +2842,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                     {thoughtOpen && (
                       <div
                         style={{ color: 'var(--text-secondary)' }}
-                        className="px-3 pb-2.5 text-[11.5px] leading-relaxed whitespace-pre-wrap max-h-40 overflow-y-auto opacity-90"
+                        className="px-3 pb-2.5 text-[11.5px] leading-relaxed whitespace-pre-wrap max-h-44 overflow-y-auto opacity-85"
                       >
                         {msg.thought}
                       </div>
@@ -1851,57 +2850,111 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                   </div>
                 )}
 
-                {/* Assistant Editorial Message — KHÔNG ĐÓNG KHUNG VIỀN */}
+                {/* Borderless Collapsible Server Code Execution Verification Log */}
+                {msg.codeExecLogs && msg.codeExecLogs.length > 0 && (
+                  <div
+                    style={{
+                      backgroundColor: 'color-mix(in srgb, #10B981 9%, var(--bg-panel-alt))'
+                    }}
+                    className="rounded-2xl overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedCodeExec((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
+                      }
+                      className="w-full px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-semibold text-emerald-400"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <CheckCircle2 size={12} />
+                        <span>
+                          {pick(
+                            `Đã tự chạy code kiểm chứng (${msg.codeExecLogs.length} bước)`,
+                            `Verified via server code execution (${msg.codeExecLogs.length} steps)`
+                          )}
+                        </span>
+                      </span>
+                      <ChevronRight
+                        size={12}
+                        className={`transition-transform duration-200 ${codeExecOpen ? 'rotate-90' : ''}`}
+                      />
+                    </button>
+                    {codeExecOpen && (
+                      <div className="px-3 pb-2.5 space-y-2 max-h-48 overflow-y-auto no-scrollbar">
+                        {msg.codeExecLogs.map((entry, eIdx) => (
+                          <div key={eIdx} className="space-y-1">
+                            {entry.code && (
+                              <pre
+                                style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
+                                className="p-2 rounded-xl font-mono text-[10.5px] overflow-x-auto whitespace-pre-wrap"
+                              >
+                                {entry.code}
+                              </pre>
+                            )}
+                            {entry.output && (
+                              <pre
+                                style={{ backgroundColor: 'var(--bg-panel)', color: '#34D399' }}
+                                className="p-2 rounded-xl font-mono text-[10.5px] overflow-x-auto whitespace-pre-wrap"
+                              >
+                                {entry.output}
+                              </pre>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {msg.error ? (
                   <div
-                    style={{ backgroundColor: 'rgba(244, 63, 94, 0.1)' }}
-                    className="p-3 rounded-2xl space-y-2 text-[12px] text-rose-500 leading-relaxed"
+                    style={{ backgroundColor: 'rgba(244, 63, 94, 0.12)' }}
+                    className="p-3.5 rounded-2xl space-y-2.5 text-[12px] text-rose-400 leading-relaxed"
                   >
                     <div className="whitespace-pre-wrap">{msg.error}</div>
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {msg.retryPrompt && (
                         <button
                           type="button"
                           onClick={() => void sendMessage(msg.retryPrompt!)}
-                          style={{
-                            backgroundColor: 'var(--accent-primary)',
-                            color: '#FFFFFF'
-                          }}
-                          className="h-7 px-3 rounded-lg text-[11px] font-bold hover:brightness-110"
+                          style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
+                          className="h-7 px-3 rounded-full text-[11px] font-bold hover:brightness-110"
                         >
-                          Thử lại
+                          {pick('Thử lại', 'Retry')}
                         </button>
                       )}
-                      {settings.modelId !== 'gemini-3.8-flash' && (
+                      {activeProvider === 'gemini' && settings.modelId !== 'gemma-4-31b-it' && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateSettings({ modelId: 'gemma-4-31b-it' })}
+                          className="h-7 px-3 rounded-full bg-sky-500/15 text-sky-400 text-[11px] font-bold hover:bg-sky-500/25"
+                        >
+                          Gemma 4 31B
+                        </button>
+                      )}
+                      {activeProvider === 'gemini' && settings.modelId !== 'gemini-3.8-flash' && (
                         <button
                           type="button"
                           onClick={() => onUpdateSettings({ modelId: 'gemini-3.8-flash' })}
-                          style={{
-                            backgroundColor: 'var(--bg-panel-alt)',
-                            color: 'var(--text-primary)'
-                          }}
-                          className="h-7 px-2.5 rounded-lg text-[11px] font-semibold hover:bg-[var(--bg-elevated)]"
+                          className="h-7 px-3 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px] font-bold hover:bg-emerald-500/25"
                         >
-                          Dùng 3.8 Flash
+                          3.8 Flash
                         </button>
                       )}
-                      {settings.modelId !== 'gemini-4-hydrogen' && (
+                      {activeProvider === 'openrouter' && effectiveModelId !== 'openrouter/free' && (
                         <button
                           type="button"
-                          onClick={() => onUpdateSettings({ modelId: 'gemini-4-hydrogen' })}
-                          className="h-7 px-2.5 rounded-lg bg-emerald-500/15 text-emerald-500 text-[11px] font-bold hover:bg-emerald-500/25"
+                          onClick={() => onUpdateSettings({ providerModelId: 'openrouter/free' })}
+                          className="h-7 px-3 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px] font-bold hover:bg-emerald-500/25"
                         >
-                          Dùng Hydrogen
+                          {pick('Dùng Auto (Free)', 'Use Auto (Free)')}
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => setKeyEditorOpen(true)}
-                        style={{
-                          backgroundColor: 'var(--bg-panel-alt)',
-                          color: 'var(--text-secondary)'
-                        }}
-                        className="h-7 px-2.5 rounded-lg text-[11px] font-semibold"
+                        style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+                        className="h-7 px-3 rounded-full text-[11px] font-semibold"
                       >
                         API Key
                       </button>
@@ -1938,7 +2991,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                           />
                         </span>
                         <span>
-                          {msgMeta.shortLabel} đang suy nghĩ...
+                          {msgMeta.shortLabel} {pick('đang phân tích...', 'analyzing...')}
                           {waitSeconds > 0 ? ` (${waitSeconds}s)` : ''}
                         </span>
                       </div>
@@ -1947,18 +3000,15 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                         className="flex items-center gap-2 py-1 text-[12px]"
                         style={{ color: 'var(--text-secondary)' }}
                       >
-                        <span>Đã dừng trước khi có phản hồi.</span>
+                        <span>{pick('Đã dừng trước khi có phản hồi.', 'Stopped before response.')}</span>
                         {msg.retryPrompt && (
                           <button
                             type="button"
                             onClick={() => void sendMessage(msg.retryPrompt!)}
-                            style={{
-                              backgroundColor: 'var(--bg-panel-alt)',
-                              color: 'var(--accent-primary)'
-                            }}
-                            className="h-6 px-2.5 rounded-lg text-[11px] font-semibold hover:bg-[var(--bg-elevated)] transition-colors"
+                            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--accent-primary)' }}
+                            className="h-6 px-2.5 rounded-full text-[11px] font-semibold hover:brightness-110"
                           >
-                            Thử lại
+                            {pick('Thử lại', 'Retry')}
                           </button>
                         )}
                       </div>
@@ -1971,6 +3021,30 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                         className="inline-block w-1.5 h-3.5 ml-1 align-middle rounded-full animate-pulse"
                       />
                     )}
+
+                    {/* Smart 1-Tap Follow-Up Action Pills */}
+                    {showFollowUps && (
+                      <div className="pt-2.5 flex items-center gap-1.5 flex-wrap">
+                        {followUpChips.map((chip) => (
+                          <button
+                            key={chip.label}
+                            type="button"
+                            onClick={() => {
+                              hapticLight();
+                              chip.onClick();
+                            }}
+                            style={{
+                              backgroundColor: 'var(--bg-panel-alt)',
+                              color: 'var(--text-secondary)'
+                            }}
+                            className="h-7 px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:brightness-110 active:scale-95 transition-all"
+                          >
+                            <Sparkles size={10.5} style={{ color: 'var(--accent-primary)' }} />
+                            <span>{chip.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1979,30 +3053,396 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         )}
       </div>
 
-      {/* ==================== CLEAN 2-TIER COMPOSER (CLAUDE / CURSOR STYLE) ==================== */}
+      {/* ==================== BORDERLESS FLOATING COMPOSER & COACH DRAWER ==================== */}
       <div
         style={{
           paddingBottom: isSheet ? 'max(14px, env(safe-area-inset-bottom))' : '12px'
         }}
-        className="relative z-10 px-3 pt-1.5 space-y-1.5 shrink-0"
+        className="relative z-10 px-3 pt-1.5 space-y-2 shrink-0"
       >
-        {/* Subtle Context Strip ABOVE Composer */}
-        <div className="flex items-center gap-1 px-1 overflow-x-auto no-scrollbar">
+        {/* BORDERLESS AI DSA COACH STRUCTURED CARD (BIG-O / 5 EDGE TESTS / AUTO-FIX TO AC) */}
+        {(coachBusy !== 'idle' || coachError || bigOResult || edgeTestsResult || autoFixResult) && (
+          <div
+            style={{
+              background:
+                'radial-gradient(240px circle at 90% 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 72%), var(--bg-panel-alt)',
+              boxShadow: '0 14px 36px -14px rgba(0, 0, 0, 0.45)'
+            }}
+            className="arena-stage-enter rounded-[20px] p-3.5 space-y-2.5 max-h-[280px] overflow-y-auto no-scrollbar"
+          >
+            {coachBusy !== 'idle' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      style={{ backgroundColor: 'var(--accent-primary)' }}
+                      className="w-2 h-2 rounded-full animate-pulse shrink-0"
+                    />
+                    <span className="truncate">
+                      {coachBusy === 'big-o'
+                        ? pick('Đang phân tích Big-O & soi bẫy C++...', 'Analyzing Big-O & C++ pitfalls...')
+                        : coachBusy === 'edge-tests'
+                          ? pick('Đang thiết kế 5 Test biên hiểm & kiểm chứng...', 'Crafting & verifying 5 edge-case tests...')
+                          : autoFixStatus || pick('Đang chạy vòng lặp tự sửa C++ tới khi AC...', 'Running C++ Auto-Fix loop...')}
+                    </span>
+                  </div>
+                  {coachBusy === 'auto-fix' && (
+                    <button
+                      type="button"
+                      onClick={handleStopAutoFixLoop}
+                      className="h-6 px-2.5 rounded-full bg-rose-500/15 text-rose-400 text-[10.5px] font-semibold shrink-0 hover:bg-rose-500/25"
+                    >
+                      {pick('Dừng', 'Stop')}
+                    </button>
+                  )}
+                </div>
+
+                {coachBusy === 'auto-fix' && autoFixRounds.length > 0 && (
+                  <div className="space-y-1">
+                    {autoFixRounds.map((r) => (
+                      <div
+                        key={r.round}
+                        style={{ backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 55%, var(--bg-panel))' }}
+                        className="px-2.5 py-1.5 rounded-xl text-[11px] flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate">{r.summary}</span>
+                        <span className="font-mono text-[10px] opacity-70 shrink-0">
+                          {r.passed}/{r.total}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {autoFixResult && coachBusy === 'idle' && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CheckCircle2
+                      size={14}
+                      className={autoFixResult.achievedAc ? 'text-emerald-400 shrink-0' : 'text-amber-400 shrink-0'}
+                    />
+                    <span className="text-[12px] font-bold truncate">
+                      {autoFixResult.alreadyAc
+                        ? pick(
+                            `Code đã đạt ${autoFixResult.bestPassed}/${autoFixResult.totalTests} AC sẵn!`,
+                            `Already passing ${autoFixResult.bestPassed}/${autoFixResult.totalTests} AC!`
+                          )
+                        : autoFixResult.achievedAc
+                          ? pick(
+                              `Đã xác minh ${autoFixResult.bestPassed}/${autoFixResult.totalTests} AC xanh 100%!`,
+                              `Verified ${autoFixResult.bestPassed}/${autoFixResult.totalTests} AC 100%!`
+                            )
+                          : pick(
+                              `Tốt nhất: ${autoFixResult.bestPassed}/${autoFixResult.totalTests} AC sau ${autoFixResult.rounds.length} vòng`,
+                              `Best: ${autoFixResult.bestPassed}/${autoFixResult.totalTests} AC after ${autoFixResult.rounds.length} rounds`
+                            )}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAutoFixResult(null)}
+                    style={{ color: 'var(--text-secondary)' }}
+                    className="p-0.5 hover:text-[var(--text-primary)]"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+
+                {autoFixResult.rounds.length > 0 && (
+                  <div className="space-y-1">
+                    {autoFixResult.rounds.map((r) => (
+                      <div
+                        key={r.round}
+                        style={{ backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 55%, var(--bg-panel))' }}
+                        className="px-2.5 py-1.5 rounded-xl text-[11px] flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate opacity-85">{r.summary}</span>
+                        <span
+                          className={`font-mono text-[10px] font-bold shrink-0 ${
+                            r.phase === 'passed' ? 'text-emerald-400' : 'text-amber-400'
+                          }`}
+                        >
+                          {r.passed}/{r.total}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {autoFixResult.explanation && !autoFixResult.alreadyAc && (
+                  <p className="text-[11px] leading-relaxed opacity-80 whitespace-pre-line" style={{ color: 'var(--text-secondary)' }}>
+                    {autoFixResult.explanation}
+                  </p>
+                )}
+
+                {!autoFixResult.alreadyAc && (
+                  <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                    {onPreviewAiDiff && (
+                      <button
+                        type="button"
+                        onClick={() => onPreviewAiDiff(autoFixResult.bestCode)}
+                        style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
+                        className="h-7 px-3 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all"
+                      >
+                        <GitCompare size={11} />
+                        <span>{pick('Xem Diff', 'Diff')}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onApplyVerifiedFix) {
+                          onApplyVerifiedFix(autoFixResult.bestCode, autoFixResult.bestResults);
+                        } else {
+                          onApplyCodeToFile(autoFixResult.bestCode, false);
+                        }
+                        setAutoFixResult(null);
+                      }}
+                      style={{
+                        backgroundColor: autoFixResult.achievedAc ? '#10B981' : 'var(--accent-primary)',
+                        color: '#FFFFFF'
+                      }}
+                      className="h-7 px-3.5 rounded-full text-[10.5px] font-bold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all"
+                    >
+                      <Check size={11.5} strokeWidth={2.5} />
+                      <span>
+                        {autoFixResult.achievedAc
+                          ? pick('Áp dụng bản đã AC', 'Apply Verified AC')
+                          : pick('Áp dụng bản tốt nhất', 'Apply Best Fix')}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {coachError && (
+              <div className="flex items-start justify-between gap-2 text-[11.5px] text-rose-400">
+                <span>{coachError}</span>
+                <button
+                  type="button"
+                  onClick={() => setCoachError(null)}
+                  className="p-0.5 hover:text-rose-300 shrink-0"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+
+            {bigOResult && coachBusy === 'idle' && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[12px] font-bold tracking-tight truncate">
+                      {bigOResult.detectedPattern}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold uppercase shrink-0 ${
+                        bigOResult.verdictRisk === 'safe'
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : bigOResult.verdictRisk === 'warn'
+                            ? 'bg-amber-500/15 text-amber-400'
+                            : 'bg-rose-500/15 text-rose-400'
+                      }`}
+                    >
+                      {bigOResult.verdictRisk === 'safe'
+                        ? 'OK'
+                        : bigOResult.verdictRisk === 'warn'
+                          ? pick('Chú ý', 'Watch')
+                          : 'Nguy cơ TLE'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBigOResult(null)}
+                    style={{ color: 'var(--text-secondary)' }}
+                    className="p-0.5 hover:text-[var(--text-primary)]"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+
+                <div
+                  style={{ backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 55%, var(--bg-panel))' }}
+                  className="grid grid-cols-3 rounded-2xl py-2.5 text-center"
+                >
+                  <div className="px-1.5">
+                    <div className="text-[9.5px] uppercase opacity-55">Time</div>
+                    <div className="font-mono text-[11.5px] font-bold" style={{ color: 'var(--accent-primary)' }}>
+                      {bigOResult.timeComplexity}
+                    </div>
+                  </div>
+                  <div className="px-1.5">
+                    <div className="text-[9.5px] uppercase opacity-55">Space</div>
+                    <div className="font-mono text-[11.5px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                      {bigOResult.spaceComplexity}
+                    </div>
+                  </div>
+                  <div className="px-1.5">
+                    <div className="text-[9.5px] uppercase opacity-55">Max N (1s)</div>
+                    <div className="font-mono text-[11px] font-semibold text-emerald-400 truncate">
+                      {bigOResult.maxSafeN}
+                    </div>
+                  </div>
+                </div>
+
+                {bigOResult.summary && (
+                  <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    {bigOResult.summary}
+                  </p>
+                )}
+
+                {bigOResult.pitfalls.length > 0 && (
+                  <div className="space-y-1">
+                    {bigOResult.pitfalls.map((p, idx) => (
+                      <div key={idx} className="flex items-start gap-1.5 text-[11px] leading-snug">
+                        <span
+                          className={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${
+                            p.severity === 'high'
+                              ? 'bg-rose-400'
+                              : p.severity === 'medium'
+                                ? 'bg-amber-400'
+                                : 'bg-sky-400'
+                          }`}
+                        />
+                        <span style={{ color: 'var(--text-primary)' }}>{p.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {bigOResult.optimizationTip && (
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] opacity-80 leading-snug flex-1">
+                      {bigOResult.optimizationTip}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const tip = bigOResult.optimizationTip;
+                        setBigOResult(null);
+                        void sendMessage(
+                          pick(
+                            `Hãy tối ưu code C++ hiện tại theo gợi ý này và sửa các rủi ro đã phát hiện: ${tip}`,
+                            `Optimize my C++ code based on this advice and fix detected risks: ${tip}`
+                          ),
+                          { includeCode: true, overrideMode: 'coder' }
+                        );
+                      }}
+                      style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
+                      className="h-7 px-3 rounded-full text-[10.5px] font-semibold shrink-0 hover:brightness-110 active:scale-95 transition-all"
+                    >
+                      {pick('Tối ưu ngay', 'Optimize')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {edgeTestsResult && coachBusy === 'idle' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-bold">
+                    {pick(
+                      `AI đã tạo ${edgeTestsResult.length} Test biên hiểm`,
+                      `AI generated ${edgeTestsResult.length} Edge-Case Tests`
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEdgeTestsResult(null)}
+                    style={{ color: 'var(--text-secondary)' }}
+                    className="p-0.5 hover:text-[var(--text-primary)]"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  {edgeTestsResult.map((t, idx) => (
+                    <div
+                      key={idx}
+                      style={{ backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 55%, var(--bg-panel))' }}
+                      className="px-3 py-2 rounded-xl text-[11px] space-y-0.5"
+                    >
+                      <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {t.name}
+                      </div>
+                      {t.reason && (
+                        <div className="text-[10.5px] opacity-70" style={{ color: 'var(--text-secondary)' }}>
+                          {t.reason}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {onImportAiTests && (
+                  <div className="flex items-center justify-end gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onImportAiTests(edgeTestsResult, false);
+                        setEdgeTestsImported(true);
+                      }}
+                      style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
+                      className="h-7 px-3 rounded-full text-[10.5px] font-semibold hover:brightness-110 active:scale-95 transition-all"
+                    >
+                      {edgeTestsImported ? pick('Đã nạp', 'Added') : pick('Chỉ nạp Tests', 'Add Tests')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onImportAiTests(edgeTestsResult, true);
+                        setEdgeTestsResult(null);
+                      }}
+                      style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
+                      className="h-7 px-3.5 rounded-full text-[10.5px] font-bold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all"
+                    >
+                      <FlaskConical size={11} />
+                      <span>{pick('Nạp & Chấm ngay', 'Add & Run')}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Live Context & Coach Pills Row (Clean, Scrollable, Borderless) */}
+        <div className="flex items-center gap-1 px-0.5 overflow-x-auto no-scrollbar">
+          {failedTests.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setAttachTests((v) => !v)}
+              style={{
+                backgroundColor: attachTests
+                  ? 'rgba(244, 63, 94, 0.16)'
+                  : 'var(--bg-panel-alt)',
+                color: attachTests ? '#FB7185' : 'var(--text-secondary)'
+              }}
+              className="h-6 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 transition-all"
+              title={pick('Đính kèm chi tiết các test bị WA/TLE/RE để AI soi đúng chỗ sai', 'Attach failed tests (WA/TLE/RE)')}
+            >
+              <Bug size={11} />
+              <span>{pick(`Test sai (${failedTests.length})`, `Failed (${failedTests.length})`)}</span>
+            </button>
+          )}
+
           {activeSelection && (
             <button
               type="button"
               onClick={() => setAttachSelection((v) => !v)}
               style={{
                 backgroundColor: attachSelection
-                  ? 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))'
+                  ? 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))'
                   : 'var(--bg-panel-alt)',
                 color: attachSelection ? 'var(--accent-primary)' : 'var(--text-secondary)'
               }}
-              className="h-6 px-2 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors"
-              title={pick(
-                `Đính kèm đoạn đang bôi đen (L${activeSelection.startLine}–L${activeSelection.endLine})`,
-                `Attach selection (L${activeSelection.startLine}–L${activeSelection.endLine})`
-              )}
+              className="h-6 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 transition-all"
             >
               <Code2 size={11} />
               <span>
@@ -2017,17 +3457,36 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               onClick={() => setAttachFile((v) => !v)}
               style={{
                 backgroundColor: attachFile
-                  ? 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))'
+                  ? 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))'
                   : 'transparent',
                 color: attachFile ? 'var(--accent-primary)' : 'var(--text-secondary)'
               }}
-              className="h-6 px-2 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 hover:bg-[var(--bg-panel-alt)] transition-colors"
-              title={pick('Đính kèm tệp đang mở', 'Attach active file')}
+              className="h-6 px-2.5 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 hover:bg-[var(--bg-panel-alt)] transition-all"
+              title={pick('Đính kèm tệp đang mở (kèm số dòng)', 'Attach active file with line numbers')}
             >
               <FileCode2 size={11} />
-              <span className="max-w-[96px] truncate">{activeFile.name}</span>
+              <span className="max-w-[92px] truncate">{activeFile.name}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setAttachNotes((v) => !v)}
+            style={{
+              backgroundColor: attachNotes
+                ? 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))'
+                : 'transparent',
+              color: attachNotes ? 'var(--accent-primary)' : 'var(--text-secondary)'
+            }}
+            className="h-6 px-2.5 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 hover:bg-[var(--bg-panel-alt)] transition-all"
+            title={pick('Đính kèm Đề bài / Ghi chú (tự bật khi có đề)', 'Attach Problem Notes')}
+          >
+            <FileText size={11} />
+            <span>{pick('Đề bài', 'Notes')}</span>
+            {hasNotesContent && !attachNotes && (
+              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: 'var(--accent-primary)' }} />
+            )}
+          </button>
 
           <button
             type="button"
@@ -2035,52 +3494,114 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             style={{
               backgroundColor: attachConsole
                 ? hasConsoleError
-                  ? 'rgba(244, 63, 94, 0.13)'
-                  : 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))'
+                  ? 'rgba(244, 63, 94, 0.14)'
+                  : 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))'
                 : 'transparent',
               color: attachConsole
                 ? hasConsoleError
-                  ? '#F43F5E'
+                  ? '#FB7185'
                   : 'var(--accent-primary)'
                 : 'var(--text-secondary)'
             }}
-            className="h-6 px-2 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 hover:bg-[var(--bg-panel-alt)] transition-colors"
-            title={pick('Đính kèm Console & lỗi', 'Attach Console & errors')}
+            className="h-6 px-2.5 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 hover:bg-[var(--bg-panel-alt)] transition-all"
           >
             <Terminal size={11} />
             <span>Console</span>
             {hasConsoleError && <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setAttachNotes((v) => !v)}
-            style={{
-              backgroundColor: attachNotes
-                ? 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))'
-                : 'transparent',
-              color: attachNotes ? 'var(--accent-primary)' : 'var(--text-secondary)'
-            }}
-            className="h-6 px-2 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 hover:bg-[var(--bg-panel-alt)] transition-colors"
-            title={pick('Đính kèm Đề bài / Ghi chú', 'Attach Problem Notes')}
-          >
-            <FileText size={11} />
-            <span>{pick('Đề bài', 'Notes')}</span>
-            {hasNotesContent && !attachNotes && (
-              <span
-                className="w-1.5 h-1.5 rounded-full opacity-70"
-                style={{ backgroundColor: 'var(--accent-primary)' }}
-              />
-            )}
-          </button>
+          {siblingFiles.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setAttachSiblings((v) => !v)}
+              style={{
+                backgroundColor: attachSiblings
+                  ? 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))'
+                  : 'transparent',
+                color: attachSiblings ? 'var(--accent-primary)' : 'var(--text-secondary)'
+              }}
+              className="h-6 px-2.5 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 hover:bg-[var(--bg-panel-alt)] transition-all"
+              title={pick(
+                `Đính kèm ${siblingFiles.length} tệp liên quan cùng thư mục (HTML/CSS/JS hoặc .h)`,
+                `Attach ${siblingFiles.length} sibling files in project`
+              )}
+            >
+              <FolderKanban size={11} />
+              <span>{pick(`Dự án +${siblingFiles.length}`, `Project +${siblingFiles.length}`)}</span>
+            </button>
+          )}
+
+          {isCppActive && activeCode.trim().length > 0 && testCases.length > 0 && onEvaluateCandidateCode && (
+            <button
+              type="button"
+              disabled={coachBusy !== 'idle' || isStreaming}
+              onClick={() => void handleRunAutoFixLoop()}
+              style={{
+                backgroundColor: 'rgba(16, 185, 129, 0.15)',
+                color: '#10B981'
+              }}
+              className="h-6 px-2.5 rounded-full text-[10.5px] font-bold inline-flex items-center gap-1 shrink-0 hover:brightness-110 active:scale-95 transition-all disabled:opacity-45"
+              title={pick(
+                'AI tự biên dịch & chấm thử tối đa 3 vòng cho tới khi toàn bộ Test xanh AC',
+                'AI auto-compiles & verifies up to 3 rounds until all tests pass AC'
+              )}
+            >
+              <CheckCircle2 size={11} />
+              <span>{pick('Tự sửa → AC', 'Auto-Fix AC')}</span>
+            </button>
+          )}
+
+          {isCppActive && activeCode.trim().length > 0 && messages.length > 0 && (
+            <>
+              <button
+                type="button"
+                disabled={coachBusy !== 'idle' || isStreaming}
+                onClick={() => void handleRunBigOCoach()}
+                style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--accent-primary)' }}
+                className="h-6 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 hover:brightness-110 transition-all disabled:opacity-45"
+              >
+                <Gauge size={11} />
+                <span>Big-O</span>
+              </button>
+              <button
+                type="button"
+                disabled={coachBusy !== 'idle' || isStreaming}
+                onClick={() => void handleRunEdgeTestsCoach()}
+                style={{ backgroundColor: 'var(--bg-panel-alt)', color: '#F59E0B' }}
+                className="h-6 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 hover:brightness-110 transition-all disabled:opacity-45"
+              >
+                <FlaskConical size={11} />
+                <span>{pick('5 Test', '5 Tests')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={coachBusy !== 'idle' || isStreaming}
+                onClick={() => {
+                  if (!hasConfiguredAiKey(settings)) {
+                    setKeyEditorOpen(true);
+                    return;
+                  }
+                  void sendMessage(buildAutoVizPrompt(lang), {
+                    includeCode: true,
+                    includeConsole: false,
+                    includeNotes: false,
+                    overrideMode: 'coder'
+                  });
+                }}
+                style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+                className="h-6 px-2.5 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 hover:text-[var(--text-primary)] transition-all disabled:opacity-45"
+              >
+                <Wand2 size={10.5} />
+                <span>viz.h</span>
+              </button>
+            </>
+          )}
         </div>
 
-        {/* Main Input Box */}
+        {/* BORDERLESS FLOATING COMPOSER DOCK (MATCHES HOMSCREEN BENTO DEPTH) */}
         <div
           onDragOver={(e) => {
-            if (e.dataTransfer?.types?.includes('Files')) {
-              e.preventDefault();
-            }
+            if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
           }}
           onDrop={(e) => {
             if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
@@ -2090,12 +3611,10 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
           }}
           style={{
             backgroundColor: 'var(--bg-panel-alt)',
-            boxShadow:
-              '0 1px 2px rgba(0,0,0,0.04), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent)'
+            boxShadow: '0 14px 36px -14px rgba(0, 0, 0, 0.45)'
           }}
-          className="ai-composer-shell rounded-[20px] p-2.5 flex flex-col gap-2 transition-all"
+          className="rounded-[22px] p-2.5 flex flex-col gap-2 transition-all focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/30"
         >
-          {/* Pending Images Preview */}
           {pendingImages.length > 0 && (
             <div className="flex items-center gap-2 px-1 pt-0.5 overflow-x-auto no-scrollbar">
               {pendingImages.map((img) => (
@@ -2111,7 +3630,6 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                       setPendingImages((prev) => prev.filter((item) => item.id !== img.id))
                     }
                     className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black/75 text-white flex items-center justify-center hover:bg-rose-500 transition-colors"
-                    title={pick('Gỡ ảnh này', 'Remove image')}
                   >
                     <X size={10} strokeWidth={2.5} />
                   </button>
@@ -2134,14 +3652,14 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             placeholder={
               !hasApiKey
                 ? pick('Nhập Gemini API Key để bắt đầu...', 'Enter Gemini API Key to start...')
-                : pendingImages.length > 0
-                  ? pick('Hỏi về ảnh vừa đính kèm...', 'Ask about the attached image...')
+                : failedTests.length > 0 && attachTests
+                  ? pick('Hỏi vì sao bị WA/TLE hoặc nhờ chạy tay...', 'Ask why tests failed or dry-run...')
                   : activeSelection && attachSelection
                     ? pick(`Hỏi về đoạn L${activeSelection.startLine}–L${activeSelection.endLine}...`, `Ask about L${activeSelection.startLine}–L${activeSelection.endLine}...`)
                     : pick(`Hỏi ${activeModelMeta.shortLabel}...`, `Ask ${activeModelMeta.shortLabel}...`)
             }
             style={{ color: 'var(--text-primary)' }}
-            className="w-full bg-transparent px-1.5 pt-0.5 text-[13px] leading-snug outline-none resize-none max-h-[120px] select-text placeholder:opacity-60"
+            className="w-full bg-transparent px-1.5 pt-0.5 text-[13px] leading-snug outline-none resize-none max-h-[120px] select-text placeholder:opacity-55"
           />
 
           <input
@@ -2158,22 +3676,22 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             }}
           />
 
-          {/* Clean Bottom Action Row: Image + Mode Toggle + Send */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+          {/* Bottom Row: Media + 3-Mode Borderless Switcher + Glowing Send */}
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1 min-w-0">
               <button
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
                 style={{
                   backgroundColor:
                     pendingImages.length > 0
-                      ? 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel))'
+                      ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel))'
                       : 'transparent',
                   color:
                     pendingImages.length > 0 ? 'var(--accent-primary)' : 'var(--text-secondary)'
                 }}
                 className="relative h-7 w-7 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
-                title={pick('Đính kèm ảnh (hoặc dán Ctrl+V)', 'Attach image (or paste Ctrl+V)')}
+                title={pick('Đính kèm ảnh (hoặc Ctrl+V)', 'Attach image (or Ctrl+V)')}
               >
                 <ImagePlus size={14} />
                 {pendingImages.length > 0 && (
@@ -2232,40 +3750,60 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                   }}
                   style={{
                     backgroundColor: isScanningOcr
-                      ? 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel))'
+                      ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel))'
                       : 'transparent',
                     color: isScanningOcr ? 'var(--accent-primary)' : 'var(--text-secondary)'
                   }}
                   className="h-7 w-7 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] active:scale-95 transition-all disabled:opacity-50"
-                  title={pick('Quét chữ đề bài từ giấy/bảng (Apple VisionKit OCR)', 'Scan problem text from paper/board (Apple VisionKit OCR)')}
+                  title={pick('Quét đề bài từ giấy/bảng (Apple VisionKit OCR)', 'Scan problem text (VisionKit OCR)')}
                 >
                   <ScanText size={14} />
                 </button>
               )}
 
-              <div className="ios-segment-track p-0.5 rounded-full inline-flex items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ assistantMode: 'coder' })}
-                  style={settings.assistantMode === 'coder' ? undefined : { color: 'var(--text-secondary)' }}
-                  className={`h-6 px-2 rounded-full text-[10.5px] inline-flex items-center gap-1 transition-all ${
-                    settings.assistantMode === 'coder' ? 'ios-segment-active font-semibold' : 'font-medium'
-                  }`}
-                >
-                  <Zap size={10.5} />
-                  <span>{pick('Kỹ sư', 'Coder')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ assistantMode: 'tutor' })}
-                  style={settings.assistantMode === 'tutor' ? undefined : { color: 'var(--text-secondary)' }}
-                  className={`h-6 px-2 rounded-full text-[10.5px] inline-flex items-center gap-1 transition-all ${
-                    settings.assistantMode === 'tutor' ? 'ios-segment-active font-semibold' : 'font-medium'
-                  }`}
-                >
-                  <GraduationCap size={10.5} />
-                  <span>{pick('Gia sư', 'Tutor')}</span>
-                </button>
+              {/* Borderless 3-Mode Pill Switcher: Gia sư · Kỹ sư · Phản biện */}
+              <div
+                style={{ backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 55%, var(--bg-panel))' }}
+                className="p-0.5 rounded-full inline-flex items-center gap-0.5 overflow-x-auto no-scrollbar"
+              >
+                {(
+                  [
+                    { id: 'tutor', icon: <GraduationCap size={10.5} />, label: pick('Gia sư', 'Tutor') },
+                    { id: 'coder', icon: <Zap size={10.5} />, label: pick('Kỹ sư', 'Coder') },
+                    { id: 'critic', icon: <ShieldAlert size={10.5} />, label: pick('Phản biện', 'Critic') }
+                  ] as Array<{ id: AiAssistantMode; icon: React.ReactNode; label: string }>
+                ).map((m) => {
+                  const active = settings.assistantMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        hapticLight();
+                        onUpdateSettings({ assistantMode: m.id });
+                      }}
+                      style={
+                        active
+                          ? {
+                              backgroundColor: 'var(--bg-panel-alt)',
+                              color:
+                                m.id === 'critic'
+                                  ? '#FB7185'
+                                  : m.id === 'coder'
+                                    ? '#38BDF8'
+                                    : 'var(--accent-primary)'
+                            }
+                          : { color: 'var(--text-secondary)' }
+                      }
+                      className={`h-6 px-2 rounded-full text-[10.5px] inline-flex items-center gap-1 shrink-0 transition-all ${
+                        active ? 'font-bold shadow-sm' : 'font-medium opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      {m.icon}
+                      <span>{m.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -2273,7 +3811,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               <button
                 type="button"
                 onClick={handleStopStream}
-                className="w-7 h-7 rounded-full bg-rose-500 text-white flex items-center justify-center shrink-0 hover:brightness-110 active:scale-95 transition-all"
+                className="w-8 h-8 rounded-full bg-rose-500 text-white flex items-center justify-center shrink-0 hover:brightness-110 active:scale-95 transition-all"
                 title={pick('Dừng phản hồi', 'Stop')}
               >
                 <Square size={10.5} fill="currentColor" />
@@ -2285,12 +3823,15 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                 disabled={!canSend}
                 style={{
                   backgroundColor: canSend ? 'var(--accent-primary)' : 'var(--bg-panel)',
-                  color: canSend ? '#FFFFFF' : 'var(--text-secondary)'
+                  color: canSend ? '#FFFFFF' : 'var(--text-secondary)',
+                  boxShadow: canSend
+                    ? '0 6px 18px -4px color-mix(in srgb, var(--accent-primary) 75%, transparent)'
+                    : undefined
                 }}
-                className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 disabled:opacity-55 hover:brightness-110 active:scale-95 transition-all"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 disabled:opacity-45 hover:brightness-110 active:scale-95 transition-all"
                 title={pick('Gửi (Enter)', 'Send (Enter)')}
               >
-                <ArrowUp size={14} strokeWidth={2.5} />
+                <ArrowUp size={14.5} strokeWidth={2.6} />
               </button>
             )}
           </div>
@@ -2299,3 +3840,5 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     </div>
   );
 };
+
+export default AiAssistantPane;

@@ -301,6 +301,28 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
   const isGitMode = mode === 'git-diff' && Boolean(gitDiff);
   const isSnapshotsMode = mode === 'snapshots';
 
+  const leftPaneLabel = isAiMode
+    ? pick('Mã hiện tại', 'Current Code')
+    : isGitMode && gitDiff
+      ? `GitHub (${gitDiff.branchLabel || 'remote'})`
+      : isSnapshotsMode
+        ? activeSnapshot
+          ? `${pick('Mốc:', 'Snapshot:')} ${activeSnapshot.label}`
+          : pick('Chưa có mốc', 'No snapshot')
+        : leftPath || pick('Tệp trái', 'Left file');
+
+  const rightPaneLabel = isAiMode
+    ? pick('Đề xuất từ AI', 'AI Proposal')
+    : isGitMode
+      ? pick('Workspace hiện tại', 'Local Workspace')
+      : targetFile?.name || pick('Tệp hiện tại', 'Current file');
+
+  const modalAmbient = isAiMode
+    ? 'radial-gradient(420px circle at 10% 0%, rgba(16, 185, 129, 0.16), transparent 68%), radial-gradient(320px circle at 92% 4%, rgba(56, 189, 248, 0.1), transparent 66%), var(--bg-panel)'
+    : isGitMode
+      ? 'radial-gradient(420px circle at 10% 0%, rgba(56, 189, 248, 0.16), transparent 68%), radial-gradient(320px circle at 92% 4%, rgba(167, 139, 250, 0.1), transparent 66%), var(--bg-panel)'
+      : 'radial-gradient(420px circle at 10% 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 68%), radial-gradient(320px circle at 92% 4%, rgba(167, 139, 250, 0.1), transparent 66%), var(--bg-panel)';
+
   return (
     <div
       style={{
@@ -311,7 +333,7 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
         paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
         paddingLeft: 'max(14px, env(safe-area-inset-left))'
       }}
-      className={`fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-center justify-center ${
+      className={`fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-center justify-center ${
         visible ? '' : 'pointer-events-none'
       }`}
       onClick={onClose}
@@ -319,10 +341,8 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg-panel) 92%, transparent)',
-          backdropFilter: 'blur(36px) saturate(185%)',
-          WebkitBackdropFilter: 'blur(36px) saturate(185%)',
-          boxShadow: '0 32px 84px -20px rgba(0, 0, 0, 0.62)',
+          background: modalAmbient,
+          boxShadow: '0 34px 92px -20px rgba(0, 0, 0, 0.68)',
           color: 'var(--text-primary)',
           opacity: visible ? 1 : 0,
           transform: visible
@@ -330,35 +350,33 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
             : 'translate3d(0, 18px, 0) scale(0.95)',
           transition: 'transform 0.34s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease'
         }}
-        className="w-full max-w-6xl h-[86vh] rounded-[24px] overflow-hidden flex flex-col"
+        className="w-full max-w-6xl h-[86vh] rounded-[28px] overflow-hidden flex flex-col"
       >
-        {/* BORDERLESS APPLE HEADER */}
-        <div
-          style={{ backgroundColor: 'color-mix(in srgb, var(--bg-panel-alt) 55%, transparent)' }}
-          className="px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 shrink-0"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
+        {/* BORDERLESS SCULPTED HEADER */}
+        <div className="px-5 pt-4 pb-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
             <div
               style={{
-                backgroundColor: isAiMode
-                  ? 'rgba(16, 185, 129, 0.16)'
-                  : 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel))',
-                color: isAiMode ? '#10B981' : 'var(--accent-primary)'
+                background: isAiMode
+                  ? 'radial-gradient(36px circle at 30% 20%, rgba(16, 185, 129, 0.32), transparent 75%), var(--bg-panel-alt)'
+                  : 'radial-gradient(36px circle at 30% 20%, color-mix(in srgb, var(--accent-primary) 30%, transparent), transparent 75%), var(--bg-panel-alt)',
+                color: isAiMode ? '#34D399' : 'var(--accent-primary)',
+                boxShadow: '0 10px 24px -12px rgba(0, 0, 0, 0.45)'
               }}
-              className="w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0"
+              className="w-10 h-10 rounded-[14px] flex items-center justify-center shrink-0"
             >
               {isAiMode ? (
-                <Sparkles size={15} />
+                <Sparkles size={17} />
               ) : isGitMode ? (
-                <GitBranch size={15} />
+                <GitBranch size={17} />
               ) : isSnapshotsMode ? (
-                <History size={15} />
+                <History size={17} />
               ) : (
-                <GitCompare size={15} />
+                <GitCompare size={17} />
               )}
             </div>
             <div className="min-w-0">
-              <div className="text-[14px] font-bold tracking-tight truncate">
+              <div className="text-[15.5px] font-bold tracking-[-0.02em] truncate">
                 {isAiMode
                   ? pick(`Xem trước bản sửa AI · ${aiProposal?.fileName}`, `AI Diff Preview · ${aiProposal?.fileName}`)
                   : isGitMode
@@ -367,38 +385,50 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
                       ? pick('Lịch sử mốc (Local Snapshots)', 'Local Snapshots History')
                       : pick('So sánh mã nguồn (Diff)', 'Compare Files (Diff)')}
               </div>
-              {isAiMode && (
-                <div className="text-[11px] opacity-70 truncate" style={{ color: 'var(--text-secondary)' }}>
-                  {pick(
-                    'Trái: mã hiện tại · Phải: đề xuất từ Gemini (tự lưu mốc trước khi áp dụng)',
-                    'Left: current code · Right: Gemini proposal (auto-saves snapshot before apply)'
-                  )}
-                </div>
-              )}
-              {isGitMode && gitDiff && (
-                <div className="text-[11px] opacity-70 truncate" style={{ color: 'var(--text-secondary)' }}>
-                  {pick(
-                    `Trái: GitHub (${gitDiff.branchLabel || 'remote'}) · Phải: Workspace hiện tại`,
-                    `Left: GitHub (${gitDiff.branchLabel || 'remote'}) · Right: Local Workspace`
-                  )}
-                </div>
-              )}
+              <div className="text-[11px] opacity-70 truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                {isAiMode
+                  ? pick(
+                      'Tự lưu Snapshot an toàn trước khi áp dụng đề xuất AI',
+                      'Auto-saves a safe Local Snapshot before applying AI proposal'
+                    )
+                  : isGitMode && gitDiff
+                    ? pick(
+                        `Đối chiếu trực tiếp nhánh ${gitDiff.branchLabel || 'remote'} với mã trên máy`,
+                        `Live diff between ${gitDiff.branchLabel || 'remote'} and local workspace`
+                      )
+                    : isSnapshotsMode
+                      ? pick(
+                          'Chụp mốc tức thì & khôi phục bất kỳ phiên bản nào offline',
+                          'Bookmark versions & restore any code checkpoint offline'
+                        )
+                      : pick(
+                          'Đối chiếu song song hoặc gộp dòng giữa 2 tệp trong dự án',
+                          'Compare any two workspace files side-by-side or inline'
+                        )}
+              </div>
             </div>
           </div>
 
           {/* Mode Switcher (when not reviewing an AI proposal or Git Diff) */}
           {!isAiMode && !isGitMode && (
             <div className="flex items-center gap-2 flex-wrap">
-              <div className="ios-segment-track p-0.5 rounded-full flex items-center gap-0.5">
+              <div
+                style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                className="p-0.5 rounded-full flex items-center gap-0.5"
+              >
                 <button
                   type="button"
                   onClick={() => setMode('snapshots')}
-                  style={isSnapshotsMode ? undefined : { color: 'var(--text-secondary)' }}
-                  className={`h-7 px-3 rounded-full text-[11.5px] flex items-center gap-1.5 transition-all ${
+                  style={
                     isSnapshotsMode
-                      ? 'ios-segment-active font-semibold'
-                      : 'font-medium hover:text-[var(--text-primary)]'
-                  }`}
+                      ? {
+                          backgroundColor: 'var(--accent-primary)',
+                          color: '#FFFFFF',
+                          boxShadow: '0 4px 12px -4px var(--accent-glow)'
+                        }
+                      : { color: 'var(--text-secondary)' }
+                  }
+                  className="h-7 px-3 rounded-full text-[11.5px] font-semibold flex items-center gap-1.5 transition-all"
                 >
                   <History size={12} />
                   <span>{pick('Lịch sử mốc', 'Snapshots')}</span>
@@ -406,12 +436,16 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setMode('files')}
-                  style={!isSnapshotsMode ? undefined : { color: 'var(--text-secondary)' }}
-                  className={`h-7 px-3 rounded-full text-[11.5px] flex items-center gap-1.5 transition-all ${
+                  style={
                     !isSnapshotsMode
-                      ? 'ios-segment-active font-semibold'
-                      : 'font-medium hover:text-[var(--text-primary)]'
-                  }`}
+                      ? {
+                          backgroundColor: 'var(--accent-primary)',
+                          color: '#FFFFFF',
+                          boxShadow: '0 4px 12px -4px var(--accent-glow)'
+                        }
+                      : { color: 'var(--text-secondary)' }
+                  }
+                  className="h-7 px-3 rounded-full text-[11.5px] font-semibold flex items-center gap-1.5 transition-all"
                 >
                   <GitCompare size={12} />
                   <span>{pick('So sánh 2 tệp', 'Compare Files')}</span>
@@ -437,7 +471,7 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
                       setRightPath(prevL);
                     }}
                     style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-                    className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-colors"
+                    className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 flex items-center justify-center shrink-0 transition-all"
                     title={pick('Đổi chỗ Trái ↔ Phải', 'Swap Left ↔ Right')}
                   >
                     <ArrowLeftRight size={12.5} />
@@ -461,7 +495,7 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
               type="button"
               onClick={() => setSideBySide((v) => !v)}
               style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
-              className="h-8 px-3 rounded-full hover:bg-[var(--bg-elevated)] text-[11.5px] font-medium flex items-center gap-1.5 transition-colors"
+              className="h-8 px-3 rounded-full hover:brightness-110 active:scale-95 text-[11.5px] font-semibold flex items-center gap-1.5 transition-all"
               title={pick('Chuyển chế độ Song song / Gộp dòng', 'Toggle Side-by-side / Inline')}
             >
               {sideBySide ? <Columns size={13} /> : <AlignJustify size={13} />}
@@ -476,9 +510,9 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
                 onClick={() => onAcceptAiProposal(aiProposal)}
                 style={{
                   backgroundColor: '#10B981',
-                  boxShadow: '0 8px 20px -8px rgba(16, 185, 129, 0.55)'
+                  boxShadow: '0 10px 24px -10px rgba(16, 185, 129, 0.65)'
                 }}
-                className="h-8 px-4 rounded-full text-white text-[12px] font-semibold flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all"
+                className="arena-sheen-card h-8 px-4 rounded-full text-white text-[12px] font-bold flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all overflow-hidden"
               >
                 <Check size={14} strokeWidth={2.5} />
                 <span>{pick('Chấp nhận & Áp dụng', 'Accept & Apply')}</span>
@@ -489,7 +523,7 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
               type="button"
               onClick={onClose}
               style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-              className="w-8 h-8 rounded-full hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+              className="w-8 h-8 rounded-full hover:brightness-110 hover:text-[var(--text-primary)] active:scale-90 flex items-center justify-center transition-all"
               title={pick('Đóng (Esc)', 'Close (Esc)')}
             >
               <X size={15} />
@@ -497,12 +531,14 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
           </div>
         </div>
 
-        {/* BODY: OPTIONAL SNAPSHOT TIMELINE RAIL + MONACO DIFF EDITOR */}
-        <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden p-2.5 gap-2.5">
+        {/* BODY: RECESSED SNAPSHOT TIMELINE RAIL + MONACO DIFF EDITOR */}
+        <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden px-4 pb-4 pt-1 gap-3">
           {isSnapshotsMode && (
             <aside
-              style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-              className="w-full md:w-[256px] max-h-[190px] md:max-h-none rounded-[18px] p-3 flex flex-col gap-2.5 shrink-0 overflow-hidden"
+              style={{
+                backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 54%, var(--bg-panel-alt))'
+              }}
+              className="w-full md:w-[272px] max-h-[205px] md:max-h-none rounded-[22px] p-3.5 flex flex-col gap-3 shrink-0 overflow-hidden"
             >
               {/* Select target file & save new named snapshot */}
               <div className="space-y-2 shrink-0">
@@ -510,7 +546,7 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
                   value={targetFile?.path || ''}
                   onChange={(val) => setRightPath(val)}
                   align="left"
-                  maxMenuWidth={240}
+                  maxMenuWidth={248}
                   options={editableFiles.map((f) => ({ value: f.path, label: f.name }))}
                 />
 
@@ -532,15 +568,15 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
                       onChange={(e) => setSnapshotLabelDraft(e.target.value)}
                       placeholder={pick('Tên mốc (tùy chọn)...', 'Snapshot label...')}
                       style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
-                      className="flex-1 min-w-0 h-8 px-2.5 rounded-full text-[11.5px] outline-none placeholder:opacity-50"
+                      className="flex-1 min-w-0 h-8 px-3 rounded-full text-[11.5px] outline-none placeholder:opacity-50"
                     />
                     <button
                       type="submit"
                       style={{
                         backgroundColor: 'var(--accent-primary)',
-                        boxShadow: '0 6px 14px -6px var(--accent-glow)'
+                        boxShadow: '0 8px 18px -8px var(--accent-glow)'
                       }}
-                      className="h-8 px-2.5 rounded-full text-white text-[11px] font-semibold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all shrink-0"
+                      className="arena-sheen-card h-8 px-3 rounded-full text-white text-[11px] font-bold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all shrink-0 overflow-hidden"
                       title={pick('Lưu mốc hiện tại', 'Save snapshot')}
                     >
                       <Camera size={12} />
@@ -550,60 +586,80 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
                 )}
               </div>
 
-              {/* Timeline List */}
-              <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-1">
+              {/* Borderless Timeline Cards */}
+              <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-1.5">
                 {fileSnapshots.length === 0 ? (
                   <div
-                    className="py-6 px-2 text-center text-[11.5px] opacity-65 leading-relaxed"
+                    className="py-8 px-3 text-center space-y-2 opacity-70"
                     style={{ color: 'var(--text-secondary)' }}
                   >
-                    {pick(
-                      'Chưa có mốc nào cho tệp này. Bấm "Lưu" để chụp phiên bản hiện tại.',
-                      'No snapshots yet. Tap "Save" to bookmark current code.'
-                    )}
+                    <div
+                      style={{ backgroundColor: 'var(--bg-panel)' }}
+                      className="w-10 h-10 rounded-2xl flex items-center justify-center mx-auto"
+                    >
+                      <Camera size={16} style={{ color: 'var(--accent-primary)' }} />
+                    </div>
+                    <p className="text-[11.5px] leading-relaxed">
+                      {pick(
+                        'Chưa có mốc nào cho tệp này. Bấm "Lưu" để chụp phiên bản hiện tại.',
+                        'No snapshots yet. Tap "Save" to bookmark current code.'
+                      )}
+                    </p>
                   </div>
                 ) : (
                   fileSnapshots.map((snap) => {
                     const selected = activeSnapshot?.id === snap.id;
                     const linesCount = snap.content ? snap.content.split('\n').length : 0;
+                    const isPreAi = snap.source === 'pre-ai';
                     return (
                       <div
                         key={snap.id}
                         onClick={() => setSelectedSnapshotId(snap.id)}
                         style={{
-                          backgroundColor: selected
-                            ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel))'
-                            : 'transparent'
+                          background: selected
+                            ? `radial-gradient(140px circle at 10% 50%, ${
+                                isPreAi
+                                  ? 'rgba(139, 92, 246, 0.22)'
+                                  : 'color-mix(in srgb, var(--accent-primary) 22%, transparent)'
+                              }, transparent 72%), var(--bg-panel)`
+                            : 'color-mix(in srgb, var(--bg-panel) 55%, transparent)',
+                          boxShadow: selected ? '0 8px 20px -14px rgba(0, 0, 0, 0.55)' : undefined
                         }}
-                        className="group px-2.5 py-2 rounded-[12px] cursor-pointer hover:bg-[var(--bg-panel)] transition-colors flex items-start justify-between gap-2"
+                        className="group px-3 py-2.5 rounded-[15px] cursor-pointer hover:bg-[var(--bg-panel)] active:scale-[0.99] transition-all flex items-start justify-between gap-2"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            {snap.source === 'pre-ai' ? (
-                              <Sparkles size={11} className="text-violet-400 shrink-0" />
-                            ) : (
-                              <Clock
-                                size={11}
-                                style={{
-                                  color: selected ? 'var(--accent-primary)' : 'var(--text-secondary)'
-                                }}
-                                className="shrink-0"
-                              />
-                            )}
                             <span
-                              className="text-[12px] font-semibold truncate"
+                              style={{
+                                backgroundColor: isPreAi
+                                  ? 'rgba(139, 92, 246, 0.16)'
+                                  : selected
+                                    ? 'color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel-alt))'
+                                    : 'var(--bg-panel-alt)',
+                                color: isPreAi
+                                  ? '#A78BFA'
+                                  : selected
+                                    ? 'var(--accent-primary)'
+                                    : 'var(--text-secondary)'
+                              }}
+                              className="w-5 h-5 rounded-lg flex items-center justify-center shrink-0"
+                            >
+                              {isPreAi ? <Sparkles size={10.5} /> : <Clock size={10.5} />}
+                            </span>
+                            <span
+                              className="text-[12px] font-bold truncate"
                               style={{ color: 'var(--text-primary)' }}
                             >
                               {snap.label}
                             </span>
                           </div>
                           <div
-                            className="text-[10.5px] mt-0.5 opacity-65 flex items-center gap-1.5"
+                            className="text-[10.5px] mt-1 pl-6 opacity-65 flex items-center gap-1.5"
                             style={{ color: 'var(--text-secondary)' }}
                           >
                             <span>{formatSnapTime(snap.createdAt, isEn)}</span>
                             <span>·</span>
-                            <span className="font-mono">{linesCount}L</span>
+                            <span className="font-mono font-semibold">{linesCount}L</span>
                           </div>
                         </div>
 
@@ -615,7 +671,7 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
                               onDeleteSnapshot(targetFile.path, snap.id);
                             }}
                             style={{ color: 'var(--text-secondary)' }}
-                            className="w-6 h-6 rounded-full opacity-0 group-hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-400 flex items-center justify-center transition-all shrink-0"
+                            className="w-6 h-6 rounded-full sm:opacity-0 sm:group-hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-400 flex items-center justify-center transition-all shrink-0"
                             title={pick('Xóa mốc này', 'Delete snapshot')}
                           >
                             <Trash2 size={11.5} />
@@ -633,10 +689,11 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
                   type="button"
                   onClick={() => onRestoreSnapshot(targetFile.path, activeSnapshot)}
                   style={{
-                    backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel))',
-                    color: 'var(--accent-primary)'
+                    backgroundColor: 'var(--accent-primary)',
+                    color: '#FFFFFF',
+                    boxShadow: '0 10px 24px -10px var(--accent-glow)'
                   }}
-                  className="h-9 px-3 rounded-full text-[12px] font-semibold flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 transition-all shrink-0"
+                  className="arena-sheen-card h-9 px-4 rounded-full text-[12px] font-bold flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 transition-all shrink-0 overflow-hidden"
                 >
                   <RotateCcw size={13} />
                   <span>{pick('Khôi phục mốc này', 'Restore this snapshot')}</span>
@@ -645,12 +702,34 @@ export const DiffViewerModal: React.FC<DiffViewerModalProps> = ({
             </aside>
           )}
 
-          {/* MONACO DIFF VIEWER HOST */}
+          {/* MONACO DIFF VIEWER HOST WITH CLEAN LEGEND BAR */}
           <div
-            style={{ backgroundColor: 'var(--editor-bg)' }}
-            className="flex-1 min-h-0 rounded-[18px] overflow-hidden"
+            style={{
+              backgroundColor: 'var(--editor-bg)',
+              boxShadow: '0 14px 36px -18px rgba(0, 0, 0, 0.55)'
+            }}
+            className="flex-1 min-h-0 rounded-[22px] overflow-hidden flex flex-col"
           >
-            <div ref={hostRef} className="w-full h-full" />
+            <div
+              style={{
+                backgroundColor: 'color-mix(in srgb, var(--bg-panel-alt) 78%, var(--editor-bg))'
+              }}
+              className="px-4 py-2 flex items-center justify-between gap-3 text-[11px] shrink-0"
+            >
+              <span className="flex items-center gap-1.5 min-w-0 truncate">
+                <span className="w-2 h-2 rounded-full bg-rose-400 shrink-0" />
+                <span className="font-mono font-semibold truncate opacity-85" style={{ color: 'var(--text-primary)' }}>
+                  {leftPaneLabel}
+                </span>
+              </span>
+              <span className="flex items-center gap-1.5 min-w-0 truncate">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                <span className="font-mono font-semibold truncate opacity-85" style={{ color: 'var(--text-primary)' }}>
+                  {rightPaneLabel}
+                </span>
+              </span>
+            </div>
+            <div ref={hostRef} className="flex-1 min-h-0 w-full" />
           </div>
         </div>
       </div>

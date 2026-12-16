@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   GitBranch,
   GitCommitHorizontal,
@@ -73,6 +74,10 @@ import { hapticError, hapticLight, hapticSelection, hapticSuccess } from '../../
 import { CustomSelect } from '../CustomSelect';
 import { FileTypeIcon } from '../FileTypeIcon';
 import { GitHubLogo } from '../GitHubLogo';
+import { GitThreeWayPlan, buildGitThreeWayPlan } from '../../utils/threeWayMerge';
+import type { GitConflictApplyPayload } from './GitConflictResolverModal';
+
+const GitConflictResolverModal = React.lazy(() => import('./GitConflictResolverModal'));
 
 interface GitHubPanelProps {
   files: WorkspaceFile[];
@@ -189,6 +194,12 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
 
   // Pull confirmation dialog (when local workspace has uncommitted edits)
   const [confirmPullMode, setConfirmPullMode] = useState<'none' | 'prompt'>('none');
+
+  // 3-Way Merge Conflict Resolver modal state
+  const [conflictSession, setConflictSession] = useState<{
+    plan: GitThreeWayPlan;
+    latestRemote: GitHubRemoteSnapshot;
+  } | null>(null);
 
   const hasToken = settings.token.trim().length > 0;
   const hasRepo = Boolean(settings.owner && settings.repo);
@@ -540,6 +551,115 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
       return;
     }
     void executePull(false);
+  };
+
+  /** Fetch latest remote without overwriting baseline, compute 3-Way Merge plan, and open resolver if needed */
+  const handleStartThreeWayMerge = async () => {
+    if (!hasToken || !hasRepo || syncingState !== 'idle') return;
+    setConfirmPullMode('none');
+    setSyncingState('pulling');
+    setErrorBanner(null);
+    setProgressLabel(
+      pick('Đang so sánh 3 chiều (Base · Máy · GitHub)...', 'Computing 3-way merge (Base · Local · GitHub)...')
+    );
+    try {
+      const latestRemote = await fetchRemoteTreeFiles(
+        settings.token,
+        settings.owner,
+        settings.repo,
+        settings.branch,
+        (done, total) => {
+          if (total > 0) {
+            setProgressLabel(
+              pick(`Đang tải bản GitHub (${done}/${total})...`, `Fetching GitHub files (${done}/${total})...`)
+            );
+          }
+        },
+        lang,
+        false
+      );
+
+      const baseFiles = baseline?.files ?? {};
+      const plan = buildGitThreeWayPlan(files, baseFiles, latestRemote.files, settings.scopeFolder);
+
+      if (plan.conflictedFiles.length === 0 && plan.autoMergedFiles.length === 0) {
+        // Zero overlapping edits — fast-forward clean remote updates & advance baseline!
+        if (plan.cleanRemoteUpdates.length > 0 || plan.cleanRemoteDeletes.length > 0) {
+          await onPullApply(
+            plan.cleanRemoteUpdates.map((u) => ({ localPath: u.localPath, content: u.content })),
+            {
+              deletedLocalPaths: plan.cleanRemoteDeletes,
+              scopeFolder: settings.scopeFolder,
+              repoLabel: `${settings.owner}/${settings.repo}`
+            }
+          );
+        }
+        saveRemoteBaseline(settings.owner, settings.repo, settings.branch, latestRemote);
+        setBaseline(latestRemote);
+        onUpdateSettings({ lastSyncedAt: Date.now() });
+        await loadBranchesAndCommits();
+        hapticSuccess();
+        onNotify(
+          pick(
+            'Không có xung đột! Đã đồng bộ mốc GitHub mới nhất — bạn có thể Commit & Push ngay.',
+            'No conflicts! Synced latest GitHub baseline — ready to Commit & Push.'
+          ),
+          'success'
+        );
+        return;
+      }
+
+      setConflictSession({ plan, latestRemote });
+      hapticSelection();
+    } catch (err) {
+      hapticError();
+      setErrorBanner({
+        message: err instanceof Error ? err.message : String(err)
+      });
+    } finally {
+      setSyncingState('idle');
+      setProgressLabel('');
+    }
+  };
+
+  const handleApplyThreeWayResolution = async (payload: GitConflictApplyPayload) => {
+    if (!conflictSession) return;
+    const { latestRemote } = conflictSession;
+
+    if (payload.mergedFiles.length > 0 || payload.deletedLocalPaths.length > 0) {
+      await onPullApply(payload.mergedFiles, {
+        deletedLocalPaths: payload.deletedLocalPaths,
+        scopeFolder: settings.scopeFolder,
+        repoLabel: `${settings.owner}/${settings.repo}`
+      });
+    }
+
+    saveRemoteBaseline(settings.owner, settings.repo, settings.branch, latestRemote);
+    setBaseline(latestRemote);
+    setConflictSession(null);
+    setErrorBanner(null);
+    onUpdateSettings({ lastSyncedAt: Date.now() });
+    await loadBranchesAndCommits();
+    hapticSuccess();
+    onNotify(
+      pick(
+        `Đã gộp xong${
+          payload.resolvedConflictFilesCount > 0
+            ? ` ${payload.resolvedConflictFilesCount} tệp xung đột`
+            : ''
+        }${
+          payload.autoMergedCount > 0 ? ` + ${payload.autoMergedCount} tệp tự gộp` : ''
+        }. Bấm Commit & Push để đẩy lên GitHub!`,
+        `Merged${
+          payload.resolvedConflictFilesCount > 0
+            ? ` ${payload.resolvedConflictFilesCount} conflicted`
+            : ''
+        }${
+          payload.autoMergedCount > 0 ? ` + ${payload.autoMergedCount} auto-merged` : ''
+        } file(s). Ready to Commit & Push!`
+      ),
+      'success'
+    );
   };
 
   const handlePush = async (forcePush = false) => {
@@ -900,63 +1020,79 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
 
   return (
     <div
-      style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
+      style={{
+        background:
+          'radial-gradient(360px circle at 88% 2%, color-mix(in srgb, var(--accent-primary) 12%, transparent), transparent 68%), var(--bg-panel)',
+        color: 'var(--text-primary)'
+      }}
       className={`h-full flex flex-col overflow-hidden relative select-none ${
-        isSheet ? 'rounded-t-3xl' : ''
+        isSheet ? 'rounded-t-[28px]' : ''
       }`}
     >
-      {/* ==================== BORDERLESS APPLE SEQUOIA HEADER ==================== */}
-      <div className="h-11 px-3.5 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <GitHubLogo size={16} style={{ color: 'var(--text-primary)' }} className="shrink-0" />
-          <span className="text-[13px] font-semibold tracking-tight truncate">GitHub</span>
-          {hasToken && settings.userLogin && (
-            <span
-              style={{
-                backgroundColor: 'var(--bg-panel-alt)',
-                color: 'var(--text-secondary)',
-                boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
-              }}
-              className="h-5.5 px-2 py-0.5 rounded-full text-[10px] font-medium truncate max-w-[118px] flex items-center gap-1"
-            >
-              {settings.userAvatar && (
-                <img
-                  src={settings.userAvatar}
-                  alt={settings.userLogin}
-                  className="w-3.5 h-3.5 rounded-full object-cover shrink-0"
-                />
-              )}
-              <span className="truncate">@{settings.userLogin}</span>
-            </span>
-          )}
+      {/* ==================== BORDERLESS SCULPTED HEADER ==================== */}
+      <div className="px-3.5 pt-3 pb-2 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            style={{
+              background:
+                'radial-gradient(28px circle at 30% 25%, color-mix(in srgb, var(--accent-primary) 22%, transparent), transparent 75%), var(--bg-panel-alt)',
+              color: 'var(--text-primary)'
+            }}
+            className="w-8 h-8 rounded-[11px] flex items-center justify-center shrink-0"
+          >
+            <GitHubLogo size={16} />
+          </div>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[13.5px] font-bold tracking-tight truncate">GitHub</span>
+            {hasToken && settings.userLogin && (
+              <span
+                style={{
+                  backgroundColor: 'var(--bg-panel-alt)',
+                  color: 'var(--text-secondary)'
+                }}
+                className="h-6 px-2 rounded-full text-[10px] font-semibold truncate max-w-[118px] flex items-center gap-1.5"
+              >
+                {settings.userAvatar && (
+                  <img
+                    src={settings.userAvatar}
+                    alt={settings.userLogin}
+                    className="w-3.5 h-3.5 rounded-full object-cover shrink-0"
+                  />
+                )}
+                <span className="truncate">@{settings.userLogin}</span>
+              </span>
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {hasRepo && (
             <a
               href={`https://github.com/${settings.owner}/${settings.repo}/tree/${encodeURIComponent(settings.branch)}`}
               target="_blank"
               rel="noreferrer"
-              className="w-7 h-7 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
+              style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+              className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 flex items-center justify-center transition-all"
               title={pick('Mở repository trên GitHub.com', 'Open repository on GitHub.com')}
             >
-              <ExternalLink size={13} />
+              <ExternalLink size={12.5} />
             </a>
           )}
 
           <button
             type="button"
             onClick={() => setTokenEditorOpen((v) => !v)}
-            className="relative w-7 h-7 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+            className="relative w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 flex items-center justify-center transition-all"
             title={
               hasToken
                 ? pick('Quản lý GitHub Token (đã kết nối)', 'Manage GitHub Token (connected)')
                 : pick('Nhập GitHub Token', 'Enter GitHub Token')
             }
           >
-            <KeyRound size={13} />
+            <KeyRound size={12.5} />
             <span
-              className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+              className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${
                 hasToken ? 'bg-emerald-500' : 'bg-amber-500'
               }`}
             />
@@ -965,10 +1101,11 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-7 h-7 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] flex items-center justify-center transition-colors"
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+            className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 flex items-center justify-center transition-all"
             title={pick('Đóng bảng GitHub', 'Close GitHub panel')}
           >
-            <X size={14} />
+            <X size={13.5} />
           </button>
         </div>
       </div>
@@ -977,8 +1114,12 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
       {tokenEditorOpen && (
         <form
           onSubmit={handleConnectToken}
-          style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-          className="mx-3 mb-2 p-3 rounded-2xl space-y-2.5 shrink-0 tab-content-enter"
+          style={{
+            background:
+              'radial-gradient(200px circle at 10% 0%, color-mix(in srgb, var(--accent-primary) 14%, transparent), transparent 72%), var(--bg-panel-alt)',
+            boxShadow: '0 14px 32px -18px rgba(0, 0, 0, 0.5)'
+          }}
+          className="mx-3 mb-2.5 p-3.5 rounded-[20px] space-y-2.5 shrink-0 arena-stage-enter"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11.5px] font-bold flex items-center gap-1.5">
@@ -1079,16 +1220,31 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
           </div>
 
           {errorBanner.isConflict && (
-            <div className="flex items-center gap-1.5 pl-5">
+            <div className="flex items-center gap-1.5 pl-5 flex-wrap">
               <button
                 type="button"
+                disabled={busy}
+                onClick={() => void handleStartThreeWayMerge()}
+                style={{
+                  background: 'linear-gradient(135deg, #38BDF8 0%, #8B5CF6 100%)',
+                  color: '#FFFFFF'
+                }}
+                className="arena-sheen-card h-7 px-3 rounded-full text-[10.5px] font-bold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all"
+              >
+                <GitMerge size={11} />
+                <span>{pick('Giải quyết Conflict (3-Way)', 'Resolve Conflicts (3-Way)')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
                 onClick={() => void executePull(false)}
-                className="h-7 px-3 rounded-full bg-emerald-500 text-white text-[10.5px] font-bold hover:brightness-110 transition-all"
+                className="h-7 px-3 rounded-full bg-emerald-500/20 text-emerald-300 text-[10.5px] font-semibold hover:bg-emerald-500/30 transition-all"
               >
                 {pick('Pull về trước', 'Pull Latest First')}
               </button>
               <button
                 type="button"
+                disabled={busy}
                 onClick={() => void handlePush(true)}
                 className="h-7 px-3 rounded-full bg-rose-500/20 text-rose-300 text-[10.5px] font-semibold hover:bg-rose-500/30 transition-all"
               >
@@ -1115,21 +1271,23 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
 
       {/* ==================== MAIN CONTENT ==================== */}
       {!hasToken ? (
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-6 py-8 gap-3">
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-6 py-8 gap-3.5 arena-stage-enter">
           <div
             style={{
-              backgroundColor: 'var(--bg-panel-alt)',
-              color: 'var(--accent-primary)'
+              background:
+                'radial-gradient(64px circle at 30% 20%, color-mix(in srgb, var(--accent-primary) 26%, transparent), transparent 72%), var(--bg-panel-alt)',
+              color: 'var(--accent-primary)',
+              boxShadow: '0 14px 32px -14px rgba(0, 0, 0, 0.5)'
             }}
-            className="w-12 h-12 rounded-2xl flex items-center justify-center"
+            className="w-14 h-14 rounded-[20px] flex items-center justify-center"
           >
-            <GitHubLogo size={24} />
+            <GitHubLogo size={26} />
           </div>
           <div className="space-y-1 max-w-[260px]">
-            <h3 className="text-[14px] font-bold tracking-tight">
+            <h3 className="text-[15px] font-bold tracking-tight">
               {pick('Đồng bộ & Push lên GitHub', 'Sync & Push to GitHub')}
             </h3>
-            <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            <p className="text-[11.5px] leading-relaxed opacity-80" style={{ color: 'var(--text-secondary)' }}>
               {pick(
                 'Push nhiều tệp trong 1 commit, kéo code giữa PC ↔ iPad và xem Diff xanh/đỏ trực tiếp không cần server.',
                 'Push multi-file commits, sync code across PC ↔ iPad, and review diffs directly with zero backend.'
@@ -1143,9 +1301,9 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
               style={{
                 backgroundColor: 'var(--accent-primary)',
                 color: '#FFFFFF',
-                boxShadow: '0 8px 20px -8px var(--accent-glow)'
+                boxShadow: '0 10px 24px -10px var(--accent-glow)'
               }}
-              className="h-9 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all"
+              className="arena-sheen-card h-9 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all overflow-hidden"
             >
               <KeyRound size={13} />
               <span>{pick('Nhập GitHub Token', 'Connect GitHub Token')}</span>
@@ -1154,13 +1312,14 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
         </div>
       ) : (
         <>
-          {/* REPO · BRANCH · SCOPE COMPACT STUDIO CARD */}
+          {/* REPO · BRANCH · SCOPE BORDERLESS BENTO STUDIO CARD */}
           <div
             style={{
-              backgroundColor: 'var(--bg-panel-alt)',
-              boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
+              background:
+                'radial-gradient(240px circle at 0% 0%, color-mix(in srgb, var(--accent-primary) 11%, transparent), transparent 72%), var(--bg-panel-alt)',
+              boxShadow: '0 12px 30px -18px rgba(0, 0, 0, 0.45)'
             }}
-            className="mx-3 mb-2.5 p-2.5 rounded-2xl space-y-2 shrink-0"
+            className="mx-3 mb-2.5 p-3 rounded-[22px] space-y-2.5 shrink-0"
           >
             {/* Row 1: Repo Selector + New Repo + Reload */}
             <div className="flex items-center gap-1.5">
@@ -1410,12 +1569,9 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
               </form>
             )}
 
-            {/* Row 3: Unified Calm Action Bar (Fetch · Pull · Pages) */}
+            {/* Row 3: Unified Borderless Action Bar (Fetch · Pull · Pages) */}
             {hasRepo && (
-              <div
-                style={{ borderTop: '1px solid color-mix(in srgb, var(--text-primary) 6%, transparent)' }}
-                className="pt-2 flex items-center justify-between gap-1.5"
-              >
+              <div className="pt-0.5 flex items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <button
                     type="button"
@@ -1556,6 +1712,19 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                   )}
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleStartThreeWayMerge()}
+                    style={{
+                      background: 'linear-gradient(135deg, #38BDF8 0%, #8B5CF6 100%)',
+                      color: '#FFFFFF'
+                    }}
+                    className="arena-sheen-card h-7 px-3 rounded-full text-[10.5px] font-bold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all"
+                  >
+                    <GitMerge size={11} />
+                    <span>{pick('Gộp thông minh (3-Way)', 'Smart 3-Way Merge')}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => void executePull(false)}
@@ -1700,8 +1869,16 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
             </div>
           )}
 
-          {/* SCROLLABLE LIST BODY */}
-          <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 pb-2 space-y-1.5">
+          {/* SCROLLABLE LIST BODY WITH SOFT TOP FEATHER MASK */}
+          <div
+            style={{
+              WebkitMaskImage:
+                'linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.72) 8px, black 16px, black 100%)',
+              maskImage:
+                'linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.72) 8px, black 16px, black 100%)'
+            }}
+            className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 pt-1.5 pb-2 space-y-2"
+          >
             {!hasRepo ? (
               <div className="py-10 px-4 text-center space-y-2 opacity-75">
                 <Folder size={22} className="mx-auto" style={{ color: 'var(--text-secondary)' }} />
@@ -1753,36 +1930,27 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                 </div>
               ) : (
                 <div
-                  style={{
-                    backgroundColor: 'var(--bg-panel-alt)',
-                    boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
-                  }}
-                  className="rounded-2xl overflow-hidden"
+                  style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                  className="rounded-[20px] p-2 space-y-1.5"
                 >
-                  {/* Unified Grouped Header: Select All + Diff Stats */}
-                  <div
-                    style={{
-                      borderBottom: '1px solid color-mix(in srgb, var(--text-primary) 6%, transparent)'
-                    }}
-                    className="px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
-                  >
+                  {/* Borderless Grouped Header: Select All + Diff Stats */}
+                  <div className="px-2 py-1 flex items-center justify-between gap-2 text-[11px]">
                     <button
                       type="button"
                       onClick={toggleSelectAll}
                       style={{ color: 'var(--text-secondary)' }}
-                      className="font-medium hover:text-[var(--text-primary)] flex items-center gap-2 transition-colors"
+                      className="font-semibold hover:text-[var(--text-primary)] flex items-center gap-2 transition-colors"
                     >
                       <span
                         style={{
-                          backgroundColor: allSelected ? 'var(--accent-primary)' : 'transparent',
-                          boxShadow: allSelected
-                            ? 'none'
-                            : 'inset 0 0 0 1.25px color-mix(in srgb, var(--text-secondary) 45%, transparent)',
+                          backgroundColor: allSelected
+                            ? 'var(--accent-primary)'
+                            : 'color-mix(in srgb, var(--bg-canvas) 60%, var(--bg-panel))',
                           color: '#FFFFFF'
                         }}
-                        className="w-3.5 h-3.5 rounded-[4px] flex items-center justify-center transition-colors shrink-0"
+                        className="w-4 h-4 rounded-[5px] flex items-center justify-center transition-colors shrink-0"
                       >
-                        {allSelected && <Check size={9.5} strokeWidth={3} />}
+                        {allSelected && <Check size={10} strokeWidth={3} />}
                       </span>
                       <span>
                         {pick(
@@ -1792,35 +1960,35 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                       </span>
                     </button>
 
-                    <div className="flex items-center gap-2 font-mono text-[10px] font-medium tabular-nums">
+                    <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold tabular-nums">
                       {changes.filter((c) => c.status === 'added').length > 0 && (
-                        <span className="text-emerald-400">
+                        <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400">
                           +{changes.filter((c) => c.status === 'added').length}
                         </span>
                       )}
                       {changes.filter((c) => c.status === 'modified').length > 0 && (
-                        <span className="text-amber-400">
+                        <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400">
                           ~{changes.filter((c) => c.status === 'modified').length}
                         </span>
                       )}
                       {changes.filter((c) => c.status === 'deleted').length > 0 && (
-                        <span className="text-rose-400">
+                        <span className="px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400">
                           -{changes.filter((c) => c.status === 'deleted').length}
                         </span>
                       )}
                     </div>
                   </div>
 
-                  {/* Unified Hairline-Divided File Rows */}
-                  <div>
-                    {changes.map((item, idx) => {
+                  {/* Borderless Tonal File Rows */}
+                  <div className="space-y-1">
+                    {changes.map((item) => {
                       const checked = selectedPaths.has(item.remotePath);
                       const statusMeta =
                         item.status === 'added'
-                          ? { fg: '#10B981', letter: 'A' }
+                          ? { fg: '#34D399', bg: 'rgba(16, 185, 129, 0.14)', letter: 'A' }
                           : item.status === 'deleted'
-                            ? { fg: '#F43F5E', letter: 'D' }
-                            : { fg: '#F59E0B', letter: 'M' };
+                            ? { fg: '#FB7185', bg: 'rgba(244, 63, 94, 0.14)', letter: 'D' }
+                            : { fg: '#FBBF24', bg: 'rgba(245, 158, 11, 0.14)', letter: 'M' };
                       const slashIdx = item.remotePath.lastIndexOf('/');
                       const dirPrefix = slashIdx >= 0 ? item.remotePath.slice(0, slashIdx + 1) : '';
                       const baseName = slashIdx >= 0 ? item.remotePath.slice(slashIdx + 1) : item.remotePath;
@@ -1829,12 +1997,11 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                         <div
                           key={item.remotePath}
                           style={{
-                            borderTop:
-                              idx > 0
-                                ? '1px solid color-mix(in srgb, var(--text-primary) 5%, transparent)'
-                                : undefined
+                            backgroundColor: checked
+                              ? 'color-mix(in srgb, var(--bg-panel) 82%, transparent)'
+                              : 'transparent'
                           }}
-                          className={`group px-3 py-2 flex items-center justify-between gap-2 hover:bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] transition-colors ${
+                          className={`group px-2.5 py-2 rounded-[13px] flex items-center justify-between gap-2 hover:bg-[var(--bg-panel)] transition-all ${
                             checked ? '' : 'opacity-60'
                           }`}
                         >
@@ -1845,28 +2012,27 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                           >
                             <span
                               style={{
-                                backgroundColor: checked ? 'var(--accent-primary)' : 'transparent',
-                                boxShadow: checked
-                                  ? 'none'
-                                  : 'inset 0 0 0 1.25px color-mix(in srgb, var(--text-secondary) 45%, transparent)',
+                                backgroundColor: checked
+                                  ? 'var(--accent-primary)'
+                                  : 'color-mix(in srgb, var(--bg-canvas) 60%, var(--bg-panel))',
                                 color: '#FFFFFF'
                               }}
-                              className="w-3.5 h-3.5 rounded-[4px] flex items-center justify-center shrink-0 transition-colors"
+                              className="w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 transition-colors"
                             >
-                              {checked && <Check size={9.5} strokeWidth={3} />}
+                              {checked && <Check size={10} strokeWidth={3} />}
                             </span>
-                            <FileTypeIcon fileName={baseName} size={13.5} />
+                            <FileTypeIcon fileName={baseName} size={14} />
                             <span
                               className={`text-[12px] truncate ${
                                 item.status === 'deleted' ? 'line-through opacity-65' : ''
                               }`}
                             >
                               {dirPrefix && (
-                                <span style={{ color: 'var(--text-secondary)' }} className="opacity-70">
+                                <span style={{ color: 'var(--text-secondary)' }} className="opacity-65">
                                   {dirPrefix}
                                 </span>
                               )}
-                              <span className="font-medium">{baseName}</span>
+                              <span className="font-semibold">{baseName}</span>
                             </span>
                           </button>
 
@@ -1875,14 +2041,14 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                               type="button"
                               onClick={() => onPreviewGitDiff(item)}
                               style={{ color: 'var(--text-secondary)' }}
-                              className="w-6 h-6 rounded-full opacity-55 group-hover:opacity-100 hover:bg-[var(--bg-panel)] hover:text-[var(--accent-primary)] flex items-center justify-center transition-all"
+                              className="w-6 h-6 rounded-full opacity-60 group-hover:opacity-100 hover:bg-[var(--bg-panel-alt)] hover:text-[var(--accent-primary)] flex items-center justify-center transition-all"
                               title={pick('Xem Diff xanh/đỏ', 'Preview Diff')}
                             >
                               <GitCompare size={12} />
                             </button>
                             <span
-                              style={{ color: statusMeta.fg }}
-                              className="w-4 text-center text-[10.5px] font-mono font-bold"
+                              style={{ backgroundColor: statusMeta.bg, color: statusMeta.fg }}
+                              className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-mono font-bold"
                             >
                               {statusMeta.letter}
                             </span>
@@ -2179,9 +2345,9 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                           key={pr.number}
                           style={{
                             backgroundColor: 'var(--bg-panel-alt)',
-                            boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                            boxShadow: '0 10px 26px -18px rgba(0, 0, 0, 0.45)'
                           }}
-                          className="p-3 rounded-2xl space-y-2"
+                          className="p-3.5 rounded-[20px] space-y-2.5"
                         >
                           {/* PR Title + Number + External Link */}
                           <div className="flex items-start justify-between gap-2">
@@ -2392,37 +2558,26 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                   {pick('Chưa có commit nào trên nhánh này.', 'No commits yet on this branch.')}
                 </div>
               ) : (
-                <div
-                  style={{
-                    backgroundColor: 'var(--bg-panel-alt)',
-                    boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
-                  }}
-                  className="rounded-2xl overflow-hidden"
-                >
-                  {commits.map((cm, idx) => (
+                <div className="space-y-1.5">
+                  {commits.map((cm) => (
                     <a
                       key={cm.sha}
                       href={cm.htmlUrl}
                       target="_blank"
                       rel="noreferrer"
-                      style={{
-                        borderTop:
-                          idx > 0
-                            ? '1px solid color-mix(in srgb, var(--text-primary) 5%, transparent)'
-                            : undefined
-                      }}
-                      className="block px-3 py-2.5 hover:bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] transition-colors space-y-1"
+                      style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                      className="block px-3.5 py-2.5 rounded-[16px] hover:brightness-110 active:scale-[0.99] transition-all space-y-1.5"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span className="text-[12px] font-medium leading-snug line-clamp-2">
+                        <span className="text-[12px] font-semibold leading-snug line-clamp-2">
                           {cm.message}
                         </span>
                         <span
                           style={{
-                            backgroundColor: 'var(--bg-panel)',
-                            color: 'var(--text-secondary)'
+                            backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 60%, var(--bg-panel))',
+                            color: 'var(--accent-primary)'
                           }}
-                          className="px-1.5 py-0.5 rounded-md font-mono text-[10px] font-medium shrink-0"
+                          className="px-2 py-0.5 rounded-full font-mono text-[10px] font-bold shrink-0"
                         >
                           {cm.shortSha}
                         </span>
@@ -2450,9 +2605,9 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
               <div
                 style={{
                   backgroundColor: 'var(--bg-panel-alt)',
-                  boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent)'
+                  boxShadow: '0 14px 34px -16px rgba(0, 0, 0, 0.5)'
                 }}
-                className="rounded-[18px] px-3 pt-2.5 pb-2 space-y-2"
+                className="rounded-[22px] p-3 space-y-2.5"
               >
                 <textarea
                   rows={2}
@@ -2468,27 +2623,27 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                     'Nhập Commit message (vd: feat: thêm thuật toán BFS)...',
                     'Commit message (e.g. feat: add BFS algorithm)...'
                   )}
-                  style={{ color: 'var(--text-primary)' }}
-                  className="w-full bg-transparent text-[12px] leading-relaxed outline-none resize-none select-text placeholder:opacity-50"
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 55%, var(--bg-panel))',
+                    color: 'var(--text-primary)'
+                  }}
+                  className="w-full px-3 py-2 rounded-[14px] text-[12px] leading-relaxed outline-none resize-none select-text placeholder:opacity-50"
                 />
 
-                <div
-                  style={{ borderTop: '1px solid color-mix(in srgb, var(--text-primary) 6%, transparent)' }}
-                  className="pt-2 flex items-center justify-between gap-2"
-                >
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       disabled={stagedCount === 0 || generatingMsg}
                       onClick={() => void handleSuggestCommitMsg()}
                       style={{
-                        backgroundColor: 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel))',
+                        backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel))',
                         color: 'var(--accent-primary)'
                       }}
-                      className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all disabled:opacity-40"
+                      className="h-8 px-3 rounded-full text-[11px] font-bold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all disabled:opacity-40"
                       title={pick('Tự động gợi ý Commit message từ thay đổi', 'Auto-suggest commit message from diff')}
                     >
-                      <Sparkles size={11} className={generatingMsg ? 'animate-spin' : ''} />
+                      <Sparkles size={11.5} className={generatingMsg ? 'animate-spin' : ''} />
                       <span>AI</span>
                     </button>
                     <span
@@ -2505,9 +2660,10 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                     onClick={() => void handlePush(false)}
                     style={{
                       backgroundColor: stagedCount > 0 ? 'var(--accent-primary)' : 'var(--bg-panel)',
-                      color: stagedCount > 0 ? '#FFFFFF' : 'var(--text-secondary)'
+                      color: stagedCount > 0 ? '#FFFFFF' : 'var(--text-secondary)',
+                      boxShadow: stagedCount > 0 ? '0 8px 20px -8px var(--accent-glow)' : undefined
                     }}
-                    className="h-7 px-3.5 rounded-full text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 transition-all disabled:opacity-45"
+                    className="arena-sheen-card h-8 px-4 rounded-full text-[11.5px] font-bold inline-flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 transition-all disabled:opacity-45 overflow-hidden"
                   >
                     {syncingState === 'pushing' ? (
                       <RefreshCw size={11.5} className="animate-spin" />
@@ -2526,6 +2682,22 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
           )}
         </>
       )}
+
+      {conflictSession &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <Suspense fallback={null}>
+            <GitConflictResolverModal
+              open={Boolean(conflictSession)}
+              repoLabel={`${settings.owner}/${settings.repo}`}
+              branch={settings.branch}
+              plan={conflictSession.plan}
+              onApply={handleApplyThreeWayResolution}
+              onClose={() => setConflictSession(null)}
+            />
+          </Suspense>,
+          document.body
+        )}
     </div>
   );
 };

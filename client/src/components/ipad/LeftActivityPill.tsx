@@ -109,19 +109,19 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
   return (
     <nav
       aria-label={pick('Thanh công cụ bên trái', 'Left Activity Bar')}
-      className="shrink-0 flex flex-col items-center justify-between gap-2 overflow-y-auto no-scrollbar select-none z-20"
+      className="vscode-activity-rail shrink-0 flex flex-col items-center justify-between gap-2 overflow-y-auto no-scrollbar select-none z-20"
     >
       <div className="flex flex-col items-center gap-2">
         {/* Top Pill: Workspace & Navigation — Borderless Soft Bento Capsule */}
         <div
           style={pillContainerStyle}
-          className="rounded-2xl p-1 sm:p-1.5"
+          className="vscode-activity-group rounded-2xl p-1 sm:p-1.5"
         >
           <div className="relative flex flex-col items-center gap-1">
             <div
               aria-hidden="true"
               style={activeRingStyle(topActiveIndex)}
-              className="pointer-events-none absolute top-0 left-0 w-8 h-8 sm:w-9 sm:h-9 rounded-[11px]"
+              className="vscode-activity-ring pointer-events-none absolute top-0 left-0 w-8 h-8 sm:w-9 sm:h-9 rounded-[11px]"
             />
 
             <button
@@ -177,13 +177,13 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
         {/* Middle Pill: iPad Pro Workspace Tools — Borderless Soft Bento Capsule */}
         <div
           style={pillContainerStyle}
-          className="rounded-2xl p-1 sm:p-1.5"
+          className="vscode-activity-group rounded-2xl p-1 sm:p-1.5"
         >
           <div className="relative flex flex-col items-center gap-1">
             <div
               aria-hidden="true"
               style={activeRingStyle(middleActiveIndex)}
-              className="pointer-events-none absolute top-0 left-0 w-8 h-8 sm:w-9 sm:h-9 rounded-[11px]"
+              className="vscode-activity-ring pointer-events-none absolute top-0 left-0 w-8 h-8 sm:w-9 sm:h-9 rounded-[11px]"
             />
 
             <button
@@ -293,13 +293,13 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
       {/* Bottom Pill: Hardware Keyboard Mode & Magic Keyboard HUD — Borderless Soft Bento Capsule */}
       <div
         style={pillContainerStyle}
-        className="rounded-2xl p-1 sm:p-1.5 shrink-0"
+        className="vscode-activity-group rounded-2xl p-1 sm:p-1.5 shrink-0"
       >
         <div className="relative flex flex-col items-center gap-1">
           <div
             aria-hidden="true"
             style={activeRingStyle(bottomActiveIndex)}
-            className="pointer-events-none absolute top-0 left-0 w-8 h-8 sm:w-9 sm:h-9 rounded-[11px]"
+            className="vscode-activity-ring pointer-events-none absolute top-0 left-0 w-8 h-8 sm:w-9 sm:h-9 rounded-[11px]"
           />
 
           <button

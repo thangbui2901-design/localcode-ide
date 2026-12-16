@@ -162,7 +162,216 @@
   will-change: transform;
 }
 
+/* =====================================================================
+   DSA ARENA & HOME BENTO SPRING + TECH-CARTOON MICRO-INTERACTIONS
+   ===================================================================== */
 
+@keyframes arenaModalBloom {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes arenaStageIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes arenaCardRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.94);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes arenaProblemSwap {
+  from {
+    opacity: 0;
+    transform: translate3d(10px, 4px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes stickerGentleBob {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) rotate(2.5deg);
+  }
+}
+
+@keyframes mascotCartoonFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-1.5deg);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) rotate(2deg);
+  }
+}
+
+@keyframes mascotCuteBlink {
+  0%,
+  44%,
+  48%,
+  100% {
+    transform: scaleY(1);
+  }
+  46% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes cyberOrbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cyberGlowPulse {
+  0%,
+  100% {
+    opacity: 0.48;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.92;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes arenaSheenSweep {
+  from {
+    transform: translateX(-130%) skewX(-20deg);
+  }
+  to {
+    transform: translateX(240%) skewX(-20deg);
+  }
+}
+
+.arena-modal-bloom {
+  animation: arenaModalBloom 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.arena-stage-enter {
+  animation: arenaStageIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.arena-card-rise {
+  animation: arenaCardRise 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.arena-problem-swap {
+  animation: arenaProblemSwap 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.arena-sticker-bob {
+  animation: stickerGentleBob 4.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.arena-mascot-float {
+  animation: mascotCartoonFloat 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.arena-mascot-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascotCuteBlink 4.4s ease-in-out infinite;
+}
+
+.arena-orbit-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cyberOrbitSpin 11s linear infinite;
+}
+
+.arena-glow-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cyberGlowPulse 3.2s ease-in-out infinite;
+}
+
+.no-number-spin::-webkit-outer-spin-button,
+.no-number-spin::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.no-number-spin {
+  -moz-appearance: textfield;
+}
+
+@keyframes islandLifeDrain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.island-life-drain {
+  transform-origin: left center;
+  animation: islandLifeDrain 1.85s linear forwards;
+  will-change: transform;
+}
+
+/* Liquid light sheen gliding across cards on hover */
+.arena-sheen-card {
+  position: relative;
+}
+
+.arena-sheen-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    transparent 100%
+  );
+  transform: translateX(-140%) skewX(-20deg);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.arena-sheen-card:hover::after {
+  animation: arenaSheenSweep 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
 
 /* =====================================================================
    PERFORMANCE MODE (iPad 4GB RAM / Low-Power GPU Saver)

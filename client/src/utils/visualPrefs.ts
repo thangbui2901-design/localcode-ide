@@ -25,6 +25,7 @@ export interface VisualPreferences {
   glowCaret: boolean;
   performanceMode?: boolean;
   seasonalTheme?: SeasonalThemeId;
+  dsaMode?: boolean;
 }
 
 export function resolveActiveSeason(
@@ -193,7 +194,8 @@ export const DEFAULT_VISUAL_PREFS: VisualPreferences = {
   glassOpacity: 78,
   glowCaret: true,
   performanceMode: false,
-  seasonalTheme: 'auto'
+  seasonalTheme: 'auto',
+  dsaMode: true
 };
 
 export function loadVisualPreferences(): VisualPreferences {
@@ -223,7 +225,8 @@ export function loadVisualPreferences(): VisualPreferences {
         parsed.seasonalTheme === 'christmas' ||
         parsed.seasonalTheme === 'tet'
           ? parsed.seasonalTheme
-          : 'auto'
+          : 'auto',
+      dsaMode: typeof parsed.dsaMode === 'boolean' ? parsed.dsaMode : true
     };
   } catch {
     return DEFAULT_VISUAL_PREFS;

@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  GripHorizontal,
   X,
   ArrowLeftToLine,
   ArrowRightToLine,
   Braces,
   TextSelect,
-  Move
+  Move,
+  AlignJustify
 } from 'lucide-react';
+import { hapticLight } from '../../utils/iosNative';
 import { useI18n } from '../../utils/i18n';
 
 interface VirtualTrackpadProps {
@@ -77,8 +78,8 @@ export const VirtualTrackpad: React.FC<VirtualTrackpadProps> = ({
     const dx = d.startX - e.clientX;
     const dy = d.startY - e.clientY;
     setPos({
-      x: Math.max(12, Math.min(window.innerWidth - 260, d.origX + dx)),
-      y: Math.max(44, Math.min(window.innerHeight - 220, d.origY + dy))
+      x: Math.max(12, Math.min(window.innerWidth - 280, d.origX + dx)),
+      y: Math.max(44, Math.min(window.innerHeight - 250, d.origY + dy))
     });
   };
 
@@ -131,141 +132,234 @@ export const VirtualTrackpad: React.FC<VirtualTrackpadProps> = ({
       style={{
         right: `${pos.x}px`,
         bottom: `${pos.y}px`,
-        backgroundColor: 'color-mix(in srgb, var(--bg-panel) 90%, transparent)',
+        background: selectMode
+          ? 'radial-gradient(220px circle at 14% 0%, rgba(16, 185, 129, 0.18), transparent 72%), color-mix(in srgb, var(--bg-panel) 92%, transparent)'
+          : 'radial-gradient(220px circle at 14% 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 72%), color-mix(in srgb, var(--bg-panel) 92%, transparent)',
         backdropFilter: 'blur(32px) saturate(185%)',
         WebkitBackdropFilter: 'blur(32px) saturate(185%)',
-        boxShadow: '0 22px 54px -12px rgba(0, 0, 0, 0.52), inset 0 1px 0.5px rgba(255, 255, 255, 0.14)',
+        boxShadow: '0 28px 68px -16px rgba(0, 0, 0, 0.62)',
         color: 'var(--text-primary)',
         opacity: visible ? 1 : 0,
         transform: visible
           ? 'translate3d(0, 0, 0) scale(1)'
-          : 'translate3d(0, 20px, 0) scale(0.88)',
+          : 'translate3d(0, 20px, 0) scale(0.9)',
         filter: visible ? 'blur(0px)' : 'blur(3px)',
         transformOrigin: 'bottom right',
         transition: isDraggingWin
           ? 'none'
           : 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease, filter 0.24s ease'
       }}
-      className={`fixed z-40 w-60 rounded-[22px] overflow-hidden select-none ${
+      className={`fixed z-40 w-[264px] rounded-[26px] p-2.5 space-y-2.5 overflow-hidden select-none ${
         visible ? '' : 'pointer-events-none'
       }`}
     >
-      {/* Draggable Title Bar */}
+      {/* Seamless Draggable Header */}
       <div
         onPointerDown={startWindowDrag}
         onPointerMove={moveWindowDrag}
         onPointerUp={endWindowDrag}
         onPointerCancel={endWindowDrag}
-        style={{
-          backgroundColor: 'var(--bg-panel-alt)'
-        }}
-        className="px-3 py-2 flex items-center justify-between cursor-grab active:cursor-grabbing touch-none"
+        className="px-1 pt-0.5 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing touch-none"
       >
-        <div className="flex items-center gap-1.5 text-[11px] font-bold">
-          <GripHorizontal size={13} style={{ color: 'var(--text-secondary)' }} />
-          <span>{pick('Trackpad Con Trỏ', 'Cursor Trackpad')}</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            style={{
+              backgroundColor: selectMode
+                ? 'rgba(16, 185, 129, 0.18)'
+                : 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+              color: selectMode ? '#34D399' : 'var(--accent-primary)'
+            }}
+            className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-colors"
+          >
+            <Move size={12} />
+          </span>
+          <span className="text-[12px] font-bold tracking-tight truncate">
+            {pick('Trackpad Con Trỏ', 'Cursor Trackpad')}
+          </span>
         </div>
+
+        <span
+          className="w-6 h-1 rounded-full opacity-25 shrink-0"
+          style={{ backgroundColor: 'var(--text-secondary)' }}
+        />
+
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={onClose}
-          className="w-5 h-5 rounded-full hover:bg-[var(--bg-elevated)] flex items-center justify-center"
-          style={{ color: 'var(--text-secondary)' }}
+          style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+          className="w-6 h-6 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 flex items-center justify-center transition-all shrink-0"
+          aria-label={pick('Đóng Trackpad', 'Close Trackpad')}
         >
           <X size={12} />
         </button>
       </div>
 
-      {/* Interactive Glide Pad */}
+      {/* Interactive Borderless Glide Surface */}
       <div
         onPointerDown={handlePadDown}
         onPointerMove={handlePadMove}
         onPointerUp={handlePadUp}
         onPointerCancel={handlePadUp}
         style={{
-          backgroundColor: 'var(--bg-canvas)',
-          backgroundImage: 'radial-gradient(var(--border-subtle) 1px, transparent 1px)',
-          backgroundSize: '14px 14px'
+          backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 82%, var(--bg-panel))',
+          backgroundImage: 'radial-gradient(var(--border-subtle) 1.1px, transparent 1.1px)',
+          backgroundSize: '15px 15px',
+          boxShadow: 'inset 0 2px 10px rgba(0, 0, 0, 0.18)'
         }}
-        className="h-28 m-2 rounded-2xl relative overflow-hidden touch-none cursor-move flex items-center justify-center"
+        className="h-[116px] rounded-[20px] relative overflow-hidden touch-none cursor-move flex items-center justify-center"
       >
         {!reticle.active && (
-          <div className="pointer-events-none flex flex-col items-center gap-1 opacity-55">
-            <Move size={16} style={{ color: 'var(--accent-primary)' }} />
-            <span className="text-[10px] font-medium">
-              {pick('Rê ngón tay để lướt con trỏ', 'Glide finger to move cursor')}
+          <div className="pointer-events-none flex flex-col items-center gap-1.5 px-4 text-center">
+            <span
+              style={{
+                backgroundColor: selectMode
+                  ? 'rgba(16, 185, 129, 0.14)'
+                  : 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))',
+                color: selectMode ? '#34D399' : 'var(--accent-primary)'
+              }}
+              className="w-8 h-8 rounded-xl flex items-center justify-center opacity-85 transition-colors"
+            >
+              {selectMode ? <TextSelect size={15} /> : <Move size={15} />}
+            </span>
+            <span
+              className="text-[10.5px] font-medium opacity-60"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {selectMode
+                ? pick('Rê ngón tay để bôi đen code', 'Glide to select text')
+                : pick('Rê ngón tay để lướt con trỏ', 'Glide finger to move cursor')}
             </span>
           </div>
         )}
 
         {reticle.active && (
-          <div
-            style={{
-              left: `${reticle.x}px`,
-              top: `${reticle.y}px`,
-              backgroundColor: selectMode ? '#10B981' : 'var(--accent-primary)',
-              boxShadow: '0 0 16px var(--accent-glow)'
-            }}
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded-full opacity-80"
-          />
+          <>
+            <div
+              style={{
+                left: `${reticle.x}px`,
+                top: `${reticle.y}px`,
+                background: selectMode
+                  ? 'radial-gradient(circle, rgba(16, 185, 129, 0.36) 0%, transparent 72%)'
+                  : 'radial-gradient(circle, color-mix(in srgb, var(--accent-primary) 40%, transparent) 0%, transparent 72%)'
+              }}
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full"
+            />
+            <div
+              style={{
+                left: `${reticle.x}px`,
+                top: `${reticle.y}px`,
+                backgroundColor: selectMode ? '#10B981' : 'var(--accent-primary)',
+                boxShadow: selectMode
+                  ? '0 0 18px rgba(16, 185, 129, 0.7)'
+                  : '0 0 18px var(--accent-glow)'
+              }}
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-4 h-4 rounded-full"
+            />
+          </>
         )}
       </div>
 
-      {/* Quick Cursor / Selection Actions */}
-      <div className="px-2 pb-2 grid grid-cols-5 gap-1">
+      {/* Mode Switch Segmented Pill (Move vs Select) */}
+      <div
+        style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+        className="p-0.5 rounded-full grid grid-cols-2 gap-0.5"
+      >
         <button
           type="button"
-          onClick={() => setSelectMode((v) => !v)}
-          style={{
-            backgroundColor: selectMode ? 'var(--accent-primary)' : 'var(--bg-elevated)',
-            color: selectMode ? '#FFFFFF' : 'var(--text-primary)'
+          onClick={() => {
+            hapticLight();
+            setSelectMode(false);
           }}
-          className="h-7 rounded-full text-[10px] font-bold flex items-center justify-center col-span-2 gap-1"
-          title={pick('Giữ chế độ bôi đen khi rê Trackpad', 'Toggle selection mode while gliding')}
+          style={
+            !selectMode
+              ? {
+                  backgroundColor: 'var(--accent-primary)',
+                  color: '#FFFFFF',
+                  boxShadow: '0 4px 12px -4px var(--accent-glow)'
+                }
+              : { color: 'var(--text-secondary)' }
+          }
+          className="h-7 rounded-full text-[10.5px] font-bold inline-flex items-center justify-center gap-1 transition-all"
         >
-          <TextSelect size={12} />
-          <span>{selectMode ? pick('Bôi đen', 'Select') : pick('Di chuyển', 'Move')}</span>
+          <Move size={11} />
+          <span>{pick('Di chuyển', 'Move')}</span>
         </button>
 
         <button
           type="button"
-          onClick={() => onJumpLineEdge('start')}
-          style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-          className="h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
-          title={pick('Về đầu dòng', 'Jump to line start')}
+          onClick={() => {
+            hapticLight();
+            setSelectMode(true);
+          }}
+          style={
+            selectMode
+              ? {
+                  backgroundColor: '#10B981',
+                  color: '#FFFFFF',
+                  boxShadow: '0 4px 12px -4px rgba(16, 185, 129, 0.6)'
+                }
+              : { color: 'var(--text-secondary)' }
+          }
+          className="h-7 rounded-full text-[10.5px] font-bold inline-flex items-center justify-center gap-1 transition-all"
         >
-          <ArrowLeftToLine size={12} />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onJumpLineEdge('end')}
-          style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-          className="h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
-          title={pick('Tới cuối dòng', 'Jump to line end')}
-        >
-          <ArrowRightToLine size={12} />
-        </button>
-
-        <button
-          type="button"
-          onClick={onSelectBlock}
-          style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-          className="h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
-          title={pick('Chọn khối { } hiện tại', 'Select enclosing { } block')}
-        >
-          <Braces size={12} />
+          <TextSelect size={11} />
+          <span>{pick('Bôi đen', 'Select')}</span>
         </button>
       </div>
 
-      <div className="px-2 pb-2.5">
+      {/* Uniform 4-Tile Bento Quick Cursor Actions */}
+      <div className="grid grid-cols-4 gap-1.5">
         <button
           type="button"
-          onClick={onSelectLine}
-          style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-          className="w-full h-6 rounded-full text-[10px] font-semibold hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
+          onClick={() => {
+            hapticLight();
+            onJumpLineEdge('start');
+          }}
+          style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+          className="h-8 rounded-xl flex items-center justify-center hover:brightness-110 active:scale-95 transition-all"
+          title={pick('Về đầu dòng', 'Jump to line start')}
         >
-          {pick('Chọn nhanh nguyên dòng', 'Select entire line')}
+          <ArrowLeftToLine size={13} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            hapticLight();
+            onJumpLineEdge('end');
+          }}
+          style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+          className="h-8 rounded-xl flex items-center justify-center hover:brightness-110 active:scale-95 transition-all"
+          title={pick('Tới cuối dòng', 'Jump to line end')}
+        >
+          <ArrowRightToLine size={13} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            hapticLight();
+            onSelectBlock();
+          }}
+          style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+          className="h-8 rounded-xl flex items-center justify-center hover:brightness-110 active:scale-95 transition-all"
+          title={pick('Chọn khối { } hiện tại', 'Select enclosing { } block')}
+        >
+          <Braces size={13} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            hapticLight();
+            onSelectLine();
+          }}
+          style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+          className="h-8 rounded-xl flex items-center justify-center hover:brightness-110 active:scale-95 transition-all"
+          title={pick('Chọn nhanh nguyên dòng', 'Select entire line')}
+        >
+          <AlignJustify size={13} />
         </button>
       </div>
     </div>

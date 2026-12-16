@@ -32,6 +32,7 @@ import {
   MoreHorizontal,
   Cpu,
   Check,
+  CheckCheck,
   Maximize2,
   Minimize2,
   Radio,
@@ -42,7 +43,9 @@ import {
   ChevronRight,
   History,
   BookOpen,
-  Fingerprint
+  Fingerprint,
+  Trophy,
+  Activity
 } from 'lucide-react';
 import { GitHubLogo } from './components/GitHubLogo';
 import { SeasonalHeaderGarland, SeasonalLogoCharm } from './components/SeasonalAmbient';
@@ -125,13 +128,35 @@ const PencilScratchpad = lazy(() =>
 const ProblemNotesPane = lazy(() =>
   import('./components/ipad/ProblemNotesPane').then((m) => ({ default: m.ProblemNotesPane }))
 );
-const AiAssistantPane = lazy(() =>
-  import('./components/ipad/AiAssistantPane').then((m) => ({ default: m.AiAssistantPane }))
-);
+const AiAssistantPane = lazy(() => import('./components/ipad/AiAssistantPane'));
 const GitHubPanel = lazy(() =>
   import('./components/ipad/GitHubPanel').then((m) => ({ default: m.GitHubPanel }))
 );
+const StressTesterModal = lazy(() => import('./components/ipad/StressTesterModal'));
+const CppStlCheatSheet = lazy(() => import('./components/ipad/CppStlCheatSheet'));
+const DsaArenaModal = lazy(() => import('./components/ipad/DsaArenaModal'));
+const CppVisualizerModal = lazy(() => import('./components/ipad/CppVisualizerModal'));
+import type { DsaArenaProblem } from './data/dsaArenaProblems';
+import type { VizFrame } from './utils/cppVizHeader';
+import {
+  linkFileToArenaProblem,
+  loadActivityState,
+  recordArenaSubmission,
+  recordCodingActivity
+} from './services/activityTracker';
+import {
+  ContestPresetId,
+  ContestSession,
+  appendContestHistory,
+  createContestSession,
+  getArenaProblemById,
+  loadActiveContest,
+  saveActiveContest
+} from './services/contestEngine';
+import { ContestHudBar } from './components/ipad/ContestHudBar';
+const ContestScorecardModal = lazy(() => import('./components/ipad/ContestScorecardModal'));
 import type { AiAutoPromptRequest } from './components/ipad/AiAssistantPane';
+import type { AutoFixJudgeSummary } from './services/aiAutoFixLoop';
 import { AiSettings, loadAiSettings, saveAiSettings } from './services/geminiAi';
 import {
   GitHubFileChange,
@@ -219,7 +244,7 @@ import {
 import { UI_THEMES, UiThemeId, getThemeById } from './utils/themes';
 
 export type { UiThemeId };
-export type UiDensity = 'bento' | 'compact';
+export type UiDensity = 'bento' | 'compact' | 'vscode';
 
 function getAllMonacoNamespaces(): Array<typeof monaco> {
   const namespaces: Array<typeof monaco> = [];
@@ -389,7 +414,7 @@ export default function App() {
 
   const [uiDensity, setUiDensity] = useState<UiDensity>(() => {
     const saved = localStorage.getItem('codeide_ui_density');
-    return saved === 'compact' ? 'compact' : 'bento';
+    return saved === 'compact' ? 'compact' : saved === 'vscode' ? 'vscode' : 'bento';
   });
 
   const [typingSound, setTypingSound] = useState<boolean>(() => {
@@ -412,6 +437,7 @@ export default function App() {
   }, []);
 
   const [themePickerOpen, setThemePickerOpen] = useState(false);
+  const [themePickerFilter, setThemePickerFilter] = useState<'all' | 'dark' | 'light'>('all');
   const [showSplash, setShowSplash] = useState<boolean>(true);
   const [splashPhase, setSplashPhase] = useState<'active' | 'exiting' | 'done'>('active');
   const [showHomeScreen, setShowHomeScreenRaw] = useState<boolean>(true);
@@ -437,6 +463,7 @@ export default function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [celebrateKey, setCelebrateKey] = useState(0);
   const [visualPrefs, setVisualPrefs] = useState<VisualPreferences>(() => loadVisualPreferences());
+  const dsaModeEnabled = visualPrefs.dsaMode !== false;
 
   useEffect(() => {
     ensurePointerOriginTracker();
@@ -580,6 +607,36 @@ export default function App() {
     Record<string, Record<string, TestCaseResult>>
   >({});
   const [isRunningTests, setIsRunningTests] = useState(false);
+  const [stressTesterOpen, setStressTesterOpen] = useState(false);
+  const [stlCheatSheetOpen, setStlCheatSheetOpen] = useState(false);
+  const [dsaArenaOpen, setDsaArenaOpen] = useState(false);
+  const [arenaInitialProblemId, setArenaInitialProblemId] = useState<string | null>(null);
+  const [activeContest, setActiveContest] = useState<ContestSession | null>(() => loadActiveContest());
+  const [contestScorecard, setContestScorecard] = useState<ContestSession | null>(null);
+  const [contestNowMs, setContestNowMs] = useState<number>(() => Date.now());
+  const [visualizerOpen, setVisualizerOpen] = useState(false);
+  const [vizFrames, setVizFrames] = useState<VizFrame[]>([]);
+
+  const contestExamLocked = Boolean(
+    dsaModeEnabled && activeContest && activeContest.examLockEnabled && activeContest.finishedAt === null
+  );
+  const contestRemainingSec = activeContest
+    ? Math.max(0, activeContest.durationSec - Math.floor((contestNowMs - activeContest.startedAt) / 1000))
+    : 0;
+
+  useEffect(() => {
+    saveActiveContest(activeContest);
+  }, [activeContest]);
+
+  useEffect(() => {
+    if (!dsaModeEnabled) {
+      setDsaArenaOpen(false);
+      setStressTesterOpen(false);
+      setStlCheatSheetOpen(false);
+      setVisualizerOpen(false);
+      setContestScorecard(null);
+    }
+  }, [dsaModeEnabled]);
   const [ocrAutoScanTrigger, setOcrAutoScanTrigger] = useState(0);
   const [spotlightIndexedCount, setSpotlightIndexedCount] = useState(0);
   const [biometricStatus, setBiometricStatus] = useState<NativeBiometricStatus | null>(null);
@@ -1072,11 +1129,15 @@ export default function App() {
       savedEngine === 'offline-wasm' || savedEngine === 'cloud' || savedEngine === 'auto'
         ? savedEngine
         : 'auto';
+    const savedDebugLocal = localStorage.getItem('codeide_cpp_debug_local');
+    const savedTle = Number(localStorage.getItem('codeide_cpp_time_limit_ms') || '2000');
     return {
       cStandard: localStorage.getItem('codeide_c_standard') || 'c11',
       cppStandard: localStorage.getItem('codeide_cpp_standard') || 'gnu++17',
       pistonUrl: 'https://emkc.org/api/v2/piston/execute',
-      cppEngine
+      cppEngine,
+      debugLocal: savedDebugLocal === null ? true : savedDebugLocal === 'true',
+      timeLimitMs: [1000, 2000, 3000, 5000].includes(savedTle) ? savedTle : 2000
     };
   });
 
@@ -1965,6 +2026,77 @@ export default function App() {
     return () => window.removeEventListener('keydown', onGlobalKeyDown, { capture: true });
   }, []);
 
+  const applyCppCompilerDiagnostics = useCallback(
+    (diags: IdeDiagnostic[], targetFile: WorkspaceFile) => {
+      // Gom diagnostics theo từng URI tệp (kể cả tệp .h liên quan)
+      const grouped = new Map<string, IdeDiagnostic[]>();
+      grouped.set(targetFile.uri, []);
+      for (const d of diags) {
+        const list = grouped.get(d.uri) || [];
+        list.push(d);
+        grouped.set(d.uri, list);
+      }
+
+      setDiagnosticsMap((prev) => {
+        const next = { ...prev };
+        for (const [uri, list] of grouped.entries()) {
+          next[uri] = list;
+        }
+        return next;
+      });
+
+      // Đẩy gạch chân đỏ/vàng trực tiếp vào Monaco Editor đang mở
+      const activeModel = activeEditorRef.current?.getModel();
+      if (activeModel) {
+        const activeDiags = grouped.get(targetFile.uri) || [];
+        monaco.editor.setModelMarkers(
+          activeModel,
+          'cpp-compiler',
+          activeDiags.map((d) => ({
+            startLineNumber: Math.max(1, d.line),
+            startColumn: Math.max(1, d.column),
+            endLineNumber: Math.max(1, d.endLineNumber ?? d.line),
+            endColumn: Math.max(2, d.endColumn ?? d.column + 6),
+            message: d.message,
+            severity:
+              d.severity === 'error'
+                ? monaco.MarkerSeverity.Error
+                : monaco.MarkerSeverity.Warning,
+            source: d.source || 'C/C++'
+          }))
+        );
+      }
+    },
+    [activeEditorRef]
+  );
+
+  // Xóa gạch chân lỗi biên dịch cũ khi chuyển sang tệp khác
+  useEffect(() => {
+    const model = activeEditorRef.current?.getModel();
+    if (!model || !activeFile) return;
+    if (activeFile.language !== 'cpp' && activeFile.language !== 'c') {
+      monaco.editor.setModelMarkers(model, 'cpp-compiler', []);
+      return;
+    }
+    const existing = diagnosticsMap[activeFile.uri] || [];
+    monaco.editor.setModelMarkers(
+      model,
+      'cpp-compiler',
+      existing.map((d) => ({
+        startLineNumber: Math.max(1, d.line),
+        startColumn: Math.max(1, d.column),
+        endLineNumber: Math.max(1, d.endLineNumber ?? d.line),
+        endColumn: Math.max(2, d.endColumn ?? d.column + 6),
+        message: d.message,
+        severity:
+          d.severity === 'error'
+            ? monaco.MarkerSeverity.Error
+            : monaco.MarkerSeverity.Warning,
+        source: d.source || 'C/C++'
+      }))
+    );
+  }, [activeFile?.uri]);
+
   const runStandaloneInteractiveStep = async (
     session: {
       id: number;
@@ -2018,10 +2150,24 @@ export default function App() {
             setLogs((prev) => [...prev, { type: 'status', text: `\n[Workspace] ${summary}\n` }]);
             showToast(summary, 'success');
           },
+          onVizFrames: (frames) => {
+            if (frames.length > 0) {
+              setVizFrames(frames);
+              if (dsaModeEnabled) {
+                setVisualizerOpen(true);
+              }
+            }
+          },
+          onDiagnostics: (diags) => {
+            applyCppCompilerDiagnostics(diags, session.activeFile);
+          },
           onFinish: (code, elapsedMs, waitingForInput) => {
             if (interactiveSessionRef.current?.id !== session.id) return;
             setIsRunning(false);
             setLastElapsedMs(elapsedMs);
+            if (!waitingForInput || forceEof) {
+              recordCodingActivity('run');
+            }
 
             const prevOut = session.printedStdout;
             const deltaStdout = stepStdout.startsWith(prevOut)
@@ -2175,6 +2321,12 @@ export default function App() {
       localStorage.setItem('codeide_cpp_standard', next.cppStandard);
       localStorage.setItem('codeide_c_standard', next.cStandard);
       if (next.cppEngine) localStorage.setItem('codeide_cpp_engine', next.cppEngine);
+      if (typeof next.debugLocal === 'boolean') {
+        localStorage.setItem('codeide_cpp_debug_local', String(next.debugLocal));
+      }
+      if (typeof next.timeLimitMs === 'number') {
+        localStorage.setItem('codeide_cpp_time_limit_ms', String(next.timeLimitMs));
+      }
     } catch {
       // ignore
     }
@@ -2984,7 +3136,10 @@ export default function App() {
       .join('\n')
       .trim();
 
-  const executeSingleTestCase = async (tc: TestCaseItem): Promise<TestCaseResult> => {
+  const executeSingleTestCase = async (
+    tc: TestCaseItem,
+    runOpts?: { forceEngine?: 'auto' | 'offline-wasm' | 'cloud'; emitDiagnostics?: boolean }
+  ): Promise<TestCaseResult> => {
     const fileToRun = activeFile;
     if (!fileToRun) {
       return { id: tc.id, status: 'err', actualOutput: '', stderr: 'Chưa mở tệp mã nguồn.' };
@@ -3017,23 +3172,52 @@ export default function App() {
     let stderrBuf = '';
     let exitCode = 0;
     let elapsedMs = 0;
+    let isCompileError = false;
+    let isTimedOut = false;
+    const judgeTimeoutMs = compilerSettings.timeLimitMs || 2000;
 
-    await executeWithPiston(currentFile, latestSnap, compilerSettings, tc.input, {
-      onChunk: (type, text) => {
-        if (type === 'stdout') stdoutBuf += text;
-        if (type === 'stderr') stderrBuf += text;
+    await executeWithPiston(
+      currentFile,
+      latestSnap,
+      compilerSettings,
+      tc.input,
+      {
+        onChunk: (type, text) => {
+          if (type === 'stdout') stdoutBuf += text;
+          if (type === 'stderr') stderrBuf += text;
+        },
+        onDiagnostics:
+          runOpts?.emitDiagnostics !== false
+            ? (diags) => applyCppCompilerDiagnostics(diags, currentFile)
+            : undefined,
+        onFinish: (code, ms, _wait, meta) => {
+          exitCode = code;
+          elapsedMs = meta?.execMs ?? ms;
+          isCompileError = Boolean(meta?.compileError);
+          isTimedOut = Boolean(meta?.timedOut);
+        }
       },
-      onFinish: (code, ms) => {
-        exitCode = code;
-        elapsedMs = ms;
+      {
+        suppressHeader: true,
+        debugLocal: false,
+        disableViz: true,
+        timeoutMs: judgeTimeoutMs,
+        forceEngine: runOpts?.forceEngine
       }
-    });
+    );
 
     const normActual = normalizeJudgeOutput(stdoutBuf);
     const normExpected = normalizeJudgeOutput(tc.expectedOutput);
     const hasExpected = normExpected.length > 0;
-    const status: TestCaseResult['status'] =
-      exitCode !== 0 ? 'err' : !hasExpected || normActual === normExpected ? 'ac' : 'wa';
+    const status: TestCaseResult['status'] = isTimedOut
+      ? 'tle'
+      : isCompileError
+        ? 'ce'
+        : exitCode !== 0
+          ? 're'
+          : !hasExpected || normActual === normExpected
+            ? 'ac'
+            : 'wa';
 
     const result: TestCaseResult = {
       id: tc.id,
@@ -3064,30 +3248,176 @@ export default function App() {
       } else {
         hapticError();
       }
-      showToast(
+      const verdictMsg =
         res.status === 'ac'
           ? `${tc.name}: AC (${res.elapsedMs}ms)`
           : res.status === 'wa'
-            ? `${tc.name}: Wrong Answer`
-            : `${tc.name}: Lỗi thực thi`,
-        res.status === 'ac' ? 'success' : 'error'
-      );
+            ? `${tc.name}: Wrong Answer (WA)`
+            : res.status === 'tle'
+              ? `${tc.name}: Time Limit Exceeded (>${res.elapsedMs}ms)`
+              : res.status === 'ce'
+                ? `${tc.name}: Compile Error (CE)`
+                : `${tc.name}: Runtime Error (RE)`;
+      showToast(verdictMsg, res.status === 'ac' ? 'success' : 'error');
     } finally {
       setIsRunningTests(false);
     }
   };
 
-  const handleRunAllTests = async () => {
-    if (isRunningTests || activeTestCases.length === 0) return;
+  const handleFinishContest = useCallback(
+    (autoExpired = false, overrideSession?: ContestSession) => {
+      const target = overrideSession || activeContest;
+      if (!target || target.finishedAt !== null) return;
+      const finished: ContestSession = {
+        ...target,
+        finishedAt: Date.now()
+      };
+      appendContestHistory(finished);
+      setActiveContest(null);
+      setContestScorecard(finished);
+      const solvedAny = finished.problems.some((p) => p.solved);
+      if (solvedAny) {
+        hapticCelebration();
+        setCelebrateKey((k) => k + 1);
+      } else {
+        hapticMedium();
+      }
+      showToast(
+        autoExpired
+          ? pick('Hết giờ thi! Đã tổng hợp bảng điểm & mở khóa AI.', 'Time is up! Scorecard ready & AI unlocked.')
+          : pick('Đã nộp bài thi thử · AI & Gợi ý đã mở khóa!', 'Contest submitted · AI & Hints unlocked!'),
+        solvedAny ? 'success' : 'info'
+      );
+    },
+    [activeContest, pick, showToast]
+  );
+
+  const handleRunAllTests = async (overrideCases?: TestCaseItem[] | unknown) => {
+    const casesToRun = Array.isArray(overrideCases) ? (overrideCases as TestCaseItem[]) : activeTestCases;
+    if (isRunningTests || casesToRun.length === 0) return;
     hapticMedium();
     setIsRunningTests(true);
     let passed = 0;
+    let maxMs = 0;
+    let stoppedOnCe = false;
+
+    const isCppLang = activeFile?.language === 'cpp' || activeFile?.language === 'c';
+    const useFastOfflineCache =
+      isCppLang &&
+      !compilerSettings.sanitizer &&
+      (compilerSettings.cppEngine === 'offline-wasm' ||
+        (compilerSettings.cppEngine !== 'cloud' && isOfflineCppPreloaded()));
+    const forceEngine = useFastOfflineCache ? 'offline-wasm' : undefined;
+
     try {
-      for (const tc of activeTestCases) {
-        const res = await executeSingleTestCase(tc);
-        if (res.status === 'ac') passed++;
+      // Bước 1: Chạy Test đầu tiên để biên dịch & bắt lỗi CE sớm (Early-Stop)
+      const firstTc = casesToRun[0];
+      const firstRes = await executeSingleTestCase(firstTc, {
+        forceEngine,
+        emitDiagnostics: true
+      });
+      if (typeof firstRes.elapsedMs === 'number' && firstRes.elapsedMs > maxMs) {
+        maxMs = firstRes.elapsedMs;
       }
-      const allPassed = passed === activeTestCases.length && activeTestCases.length > 0;
+      if (firstRes.status === 'ac') passed++;
+
+      const remaining = casesToRun.slice(1);
+      if (firstRes.status === 'ce' && remaining.length > 0) {
+        // Dừng ngay khi lỗi biên dịch — không gửi thêm 7-9 request thừa!
+        stoppedOnCe = true;
+        setTestResultsByFile((prev) => {
+          const cur = { ...(prev[activeTestKey] || {}) };
+          for (const rem of remaining) {
+            cur[rem.id] = {
+              id: rem.id,
+              status: 'ce',
+              actualOutput: '',
+              stderr: firstRes.stderr || pick('Dừng sớm do lỗi biên dịch (CE).', 'Skipped due to Compile Error (CE).'),
+              elapsedMs: 0
+            };
+          }
+          return { ...prev, [activeTestKey]: cur };
+        });
+      } else if (remaining.length > 0) {
+        if (useFastOfflineCache || activeFile?.language === 'python') {
+          // Offline Clang WASM (cache module <5ms/test) & Python Worker: chạy tuần tự cực nhanh
+          for (const tc of remaining) {
+            const res = await executeSingleTestCase(tc, {
+              forceEngine,
+              emitDiagnostics: false
+            });
+            if (typeof res.elapsedMs === 'number' && res.elapsedMs > maxMs) {
+              maxMs = res.elapsedMs;
+            }
+            if (res.status === 'ac') passed++;
+          }
+        } else {
+          // Cloud GCC: chạy song song giới hạn 3 luồng giúp nhanh gấp 3-4x mà không vượt rate-limit
+          const CONCURRENCY = 3;
+          let cursor = 0;
+          const runWorker = async () => {
+            while (cursor < remaining.length) {
+              const tc = remaining[cursor++];
+              const res = await executeSingleTestCase(tc, {
+                forceEngine,
+                emitDiagnostics: false
+              });
+              if (typeof res.elapsedMs === 'number' && res.elapsedMs > maxMs) {
+                maxMs = res.elapsedMs;
+              }
+              if (res.status === 'ac') passed++;
+            }
+          };
+          await Promise.all(
+            Array.from({ length: Math.min(CONCURRENCY, remaining.length) }, () => runWorker())
+          );
+        }
+      }
+
+      const allPassed = !stoppedOnCe && passed === casesToRun.length && casesToRun.length > 0;
+      const actState = loadActivityState();
+      const linkedArenaId = activeFile?.path ? actState.fileToArenaId[activeFile.path] : undefined;
+      if (linkedArenaId) {
+        recordArenaSubmission(linkedArenaId, allPassed, maxMs);
+      } else if (allPassed) {
+        recordCodingActivity('ac');
+      } else {
+        recordCodingActivity('run');
+      }
+
+      // Cập nhật điểm số & tiến độ nếu đang trong phòng thi thử (Contest Mode)
+      if (activeContest && activeContest.finishedAt === null) {
+        const matchedIdx = activeContest.problems.findIndex(
+          (p) =>
+            (activeFile?.path && p.fileName === activeFile.path) ||
+            (linkedArenaId && p.problemId === linkedArenaId)
+        );
+        if (matchedIdx !== -1) {
+          const nowMs = Date.now();
+          const elapsedSec = Math.max(1, Math.floor((nowMs - activeContest.startedAt) / 1000));
+          const nextProblems = activeContest.problems.map((p, i) => {
+            if (i !== matchedIdx) return p;
+            const nextSolved = p.solved || allPassed;
+            return {
+              ...p,
+              attempts: p.attempts + 1,
+              solved: nextSolved,
+              solvedAtSec: p.solved ? p.solvedAtSec : allPassed ? elapsedSec : null,
+              bestMaxMs:
+                allPassed && (p.bestMaxMs === null || maxMs < p.bestMaxMs) ? maxMs : p.bestMaxMs
+            };
+          });
+          const nextSession: ContestSession = { ...activeContest, problems: nextProblems };
+          setActiveContest(nextSession);
+          const allContestSolved = nextProblems.every((p) => p.solved);
+          if (allContestSolved && allPassed) {
+            window.setTimeout(() => {
+              handleFinishContest(false, nextSession);
+            }, 650);
+          }
+        }
+      }
+
       if (allPassed) {
         hapticCelebration();
         setCelebrateKey((k) => k + 1);
@@ -3095,14 +3425,377 @@ export default function App() {
         hapticWarning();
       }
       showToast(
-        allPassed
-          ? `All Passed! (${passed}/${activeTestCases.length} AC)`
-          : `Hoàn tất chấm bài: ${passed}/${activeTestCases.length} AC`,
-        allPassed ? 'success' : 'info'
+        stoppedOnCe
+          ? pick(
+              'Lỗi biên dịch (CE) — Đã dừng sớm và đánh dấu dòng lỗi trong Editor.',
+              'Compile Error (CE) — Stopped early and highlighted errors in Editor.'
+            )
+          : allPassed
+            ? linkedArenaId
+              ? `Chúc mừng! Đã giải AC bài Phòng Luyện (${passed}/${casesToRun.length})!`
+              : `All Passed! (${passed}/${casesToRun.length} AC)`
+            : `Hoàn tất chấm bài: ${passed}/${casesToRun.length} AC`,
+        stoppedOnCe ? 'error' : allPassed ? 'success' : 'info'
       );
     } finally {
       setIsRunningTests(false);
     }
+  };
+
+  const handleStartArenaProblem = async (problem: DsaArenaProblem, openAiTutor = false) => {
+    flushLiveContent();
+    const existing = files.find((f) => f.path === problem.fileName);
+    if (!existing) {
+      if (mode === 'local') {
+        await fetch('/api/files', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: problem.fileName, content: problem.starterCode })
+        });
+      } else {
+        await saveIdbFile(problem.fileName, problem.starterCode);
+      }
+    }
+
+    const updated = await loadWorkspaceForMode(mode);
+    const targetFile = updated.find((f) => f.path === problem.fileName);
+
+    // Nạp đề bài chuẩn Markdown vào Problem Notes cho tệp này
+    const samplesMd = problem.tests
+      .filter((t) => !t.isEdgeCase)
+      .map(
+        (t) =>
+          `**${t.name} Input:**\n\`\`\`\n${t.input}\n\`\`\`\n**Expected Output:**\n\`\`\`\n${t.expectedOutput}\n\`\`\``
+      )
+      .join('\n\n');
+    const noteMd = [
+      `# ${problem.code}: ${problem.title}`,
+      '',
+      problem.statement,
+      '',
+      `### Input\n${problem.inputFormat}`,
+      '',
+      `### Output\n${problem.outputFormat}`,
+      '',
+      `### Giới hạn\n${problem.constraints.map((c) => `- \`${c}\``).join('\n')}`,
+      '',
+      samplesMd
+    ].join('\n');
+
+    try {
+      localStorage.setItem(
+        `localcode.ipad.notes.v1::${problem.fileName}`,
+        JSON.stringify({ markdown: noteMd, images: [], quickInput: '', quickExpected: '' })
+      );
+    } catch {
+      // Ignore storage quota
+    }
+
+    // Nạp toàn bộ test mẫu + test biên vào tab Tests
+    const arenaCases: TestCaseItem[] = problem.tests.map((t, idx) => ({
+      id: `arena_${problem.id}_${idx}`,
+      name: t.name,
+      input: t.input,
+      expectedOutput: t.expectedOutput
+    }));
+    setTestCasesByFile((prev) => ({
+      ...prev,
+      [problem.fileName]: arenaCases
+    }));
+    setTestResultsByFile((prev) => ({
+      ...prev,
+      [problem.fileName]: {}
+    }));
+
+    // Đặt TLE Limit khớp với bài toán & liên kết để khi AC tự cập nhật tiến độ
+    void handleUpdateCompiler({ ...compilerSettings, timeLimitMs: problem.timeLimitMs });
+    linkFileToArenaProblem(problem.fileName, problem.id);
+
+    setShowHomeScreen(false);
+    setLivePreviewOpen(false);
+    if (targetFile) {
+      openFileInActivePane(targetFile);
+    }
+
+    const allowAiTutor = openAiTutor && !contestExamLocked;
+
+    if (breakpoint === 'mobile') {
+      setMobileTab('editor');
+      if (allowAiTutor) {
+        setMobileAiOpen(true);
+      }
+    } else {
+      setBottomOpen(true);
+      setRequestedConsoleTab({ tab: 'tests', seq: Date.now() });
+      setIpadRightTool(allowAiTutor ? 'ai' : 'notes');
+    }
+
+    if (allowAiTutor) {
+      setAiAutoPrompt({
+        id: Date.now(),
+        prompt: pick(
+          `Tôi đang luyện bài "${problem.code}: ${problem.title}". Hãy đóng vai gia sư DSA: chỉ gợi ý hướng tư duy và cấu trúc dữ liệu phù hợp (độ phức tạp mục tiêu ${problem.targetComplexity}), KHÔNG viết đáp án ngay để tôi tự suy nghĩ!`,
+          `I am solving "${problem.code}: ${problem.title}". Act as a DSA tutor: guide my intuition and data structure choice (target ${problem.targetComplexity}) without spoiling the full solution.`
+        ),
+        includeCode: true,
+        includeNotes: true,
+        includeConsole: false,
+        forceMode: 'tutor'
+      });
+    }
+
+    showToast(
+      pick(
+        `Đã nạp "${problem.title}" + ${arenaCases.length} test case!`,
+        `Loaded "${problem.title}" + ${arenaCases.length} test cases!`
+      ),
+      'success'
+    );
+  };
+
+  // Live 1s countdown tick + auto-submit when clock reaches 00:00
+  useEffect(() => {
+    if (!activeContest || activeContest.finishedAt !== null) return;
+    setContestNowMs(Date.now());
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setContestNowMs(now);
+      const left = activeContest.durationSec - Math.floor((now - activeContest.startedAt) / 1000);
+      if (left <= 0) {
+        window.clearInterval(id);
+        handleFinishContest(true, activeContest);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [activeContest, handleFinishContest]);
+
+  // Enforce Exam Lock: auto-close AI panel whenever lock engages
+  useEffect(() => {
+    if (!contestExamLocked) return;
+    setMobileAiOpen(false);
+    setIpadRightTool((cur) => (cur === 'ai' ? null : cur));
+  }, [contestExamLocked]);
+
+  const handleSelectContestProblem = async (index: number, sessionOverride?: ContestSession) => {
+    const targetSession = sessionOverride || activeContest;
+    if (!targetSession) return;
+    const entry = targetSession.problems[index];
+    if (!entry) return;
+    const problem = getArenaProblemById(entry.problemId);
+    if (!problem) return;
+    setActiveContest((prev) => {
+      const base = sessionOverride || prev;
+      return base ? { ...base, activeIndex: index } : null;
+    });
+    await handleStartArenaProblem(problem, false);
+  };
+
+  const handleStartContest = async (presetId: ContestPresetId, examLockEnabled: boolean) => {
+    const session = createContestSession(presetId, examLockEnabled, loadActivityState());
+    setContestScorecard(null);
+    setActiveContest(session);
+    setContestNowMs(session.startedAt);
+    if (examLockEnabled) {
+      setMobileAiOpen(false);
+      setIpadRightTool((cur) => (cur === 'ai' ? null : cur));
+    }
+    await handleSelectContestProblem(0, session);
+    hapticCelebration();
+    showToast(
+      pick(
+        `Bắt đầu ${session.titleVi} (${session.problems.length} bài) — Chúc bạn full AC!`,
+        `Started ${session.titleEn} (${session.problems.length} problems) — Good luck!`
+      ),
+      'success'
+    );
+  };
+
+  const handleImportAiTests = (
+    incoming: Array<{ name: string; input: string; expectedOutput: string }>,
+    runAfter = false
+  ) => {
+    if (!incoming.length) return;
+    const base = activeTestCases.length;
+    const created: TestCaseItem[] = incoming.map((t, idx) => ({
+      id: `ai_edge_${Date.now()}_${idx}`,
+      name: t.name || `AI Edge #${base + idx + 1}`,
+      input: t.input,
+      expectedOutput: t.expectedOutput
+    }));
+    const merged = [...activeTestCases, ...created];
+    handleChangeActiveTestCases(merged);
+    if (breakpoint === 'mobile') {
+      setMobileAiOpen(false);
+      setMobileTab('terminal');
+    } else {
+      setBottomOpen(true);
+    }
+    setRequestedConsoleTab({ tab: 'tests', seq: Date.now() });
+    hapticSuccess();
+    showToast(
+      pick(`Đã nạp ${created.length} test biên từ AI DSA Coach!`, `Imported ${created.length} AI edge-case tests!`),
+      'success'
+    );
+    if (runAfter) {
+      void handleRunAllTests(merged);
+    }
+  };
+
+  const handleTriggerAiCoachAction = (action: 'big-o' | 'edge-tests' | 'auto-viz') => {
+    if (contestExamLocked) {
+      hapticWarning();
+      showToast(
+        pick('Đang trong giờ thi — Trợ lý AI tạm khóa tới khi nộp bài!', 'Contest active — AI is locked until you submit!'),
+        'info'
+      );
+      return;
+    }
+    setShowHomeScreen(false);
+    if (breakpoint === 'mobile') {
+      setMobileAiOpen(true);
+    } else {
+      setIpadRightTool('ai');
+    }
+    setAiAutoPrompt({
+      id: Date.now(),
+      prompt: '',
+      coachAction: action,
+      includeCode: true,
+      includeNotes: true
+    });
+  };
+
+  const handleEvaluateCandidateCode = async (candidateCode: string): Promise<AutoFixJudgeSummary> => {
+    const fileToRun = activeFile;
+    const casesToRun = activeTestCases;
+    if (!fileToRun || fileToRun.language === 'asset' || casesToRun.length === 0) {
+      return { passed: 0, total: casesToRun.length, results: {} };
+    }
+
+    const candidateFile: WorkspaceFile = { ...fileToRun, content: candidateCode };
+    const candidateSnap = liveFiles.map((f) =>
+      f.path === fileToRun.path
+        ? candidateFile
+        : { ...f, content: liveContentMapRef.current[f.path] ?? f.content }
+    );
+    const judgeTimeoutMs = compilerSettings.timeLimitMs || 2000;
+    const results: Record<string, TestCaseResult> = {};
+    let passed = 0;
+
+    for (const tc of casesToRun) {
+      let stdoutBuf = '';
+      let stderrBuf = '';
+      let exitCode = 0;
+      let elapsedMs = 0;
+      let isCompileError = false;
+      let isTimedOut = false;
+
+      await executeWithPiston(
+        candidateFile,
+        candidateSnap,
+        compilerSettings,
+        tc.input,
+        {
+          onChunk: (type, text) => {
+            if (type === 'stdout') stdoutBuf += text;
+            if (type === 'stderr') stderrBuf += text;
+          },
+          onFinish: (code, ms, _wait, meta) => {
+            exitCode = code;
+            elapsedMs = meta?.execMs ?? ms;
+            isCompileError = Boolean(meta?.compileError);
+            isTimedOut = Boolean(meta?.timedOut);
+          }
+        },
+        {
+          suppressHeader: true,
+          debugLocal: false,
+          disableViz: true,
+          timeoutMs: judgeTimeoutMs
+        }
+      );
+
+      const normActual = normalizeJudgeOutput(stdoutBuf);
+      const normExpected = normalizeJudgeOutput(tc.expectedOutput);
+      const hasExpected = normExpected.length > 0;
+      const status: TestCaseResult['status'] = isTimedOut
+        ? 'tle'
+        : isCompileError
+          ? 'ce'
+          : exitCode !== 0
+            ? 're'
+            : !hasExpected || normActual === normExpected
+              ? 'ac'
+              : 'wa';
+
+      results[tc.id] = {
+        id: tc.id,
+        status,
+        actualOutput: stdoutBuf.trimEnd(),
+        stderr: stderrBuf.trim() || undefined,
+        elapsedMs
+      };
+
+      if (isCompileError) {
+        return {
+          passed: 0,
+          total: casesToRun.length,
+          results,
+          compileError: stderrBuf.trim() || 'Compile Error'
+        };
+      }
+      if (status === 'ac') passed++;
+    }
+
+    return { passed, total: casesToRun.length, results };
+  };
+
+  const handleApplyVerifiedFix = (code: string, results: Record<string, TestCaseResult>) => {
+    handleApplyAiCode(code, false);
+    setTestResultsByFile((prev) => ({
+      ...prev,
+      [activeTestKey]: results
+    }));
+    const vals = Object.values(results);
+    const allPassed = vals.length > 0 && vals.every((r) => r.status === 'ac');
+    if (allPassed) {
+      const maxMs = vals.reduce((m, r) => Math.max(m, r.elapsedMs || 0), 0);
+      const actState = loadActivityState();
+      const linkedArenaId = activeFile?.path ? actState.fileToArenaId[activeFile.path] : undefined;
+      if (linkedArenaId) {
+        recordArenaSubmission(linkedArenaId, true, maxMs);
+      } else {
+        recordCodingActivity('ac');
+      }
+      hapticCelebration();
+      setCelebrateKey((k) => k + 1);
+      showToast(
+        pick(`Đã áp dụng bản sửa đã xác minh AC (${vals.length}/${vals.length})!`, `Applied verified AC fix (${vals.length}/${vals.length})!`),
+        'success'
+      );
+    }
+  };
+
+  const handleExplainFailedTest = (tc: TestCaseItem, res: TestCaseResult) => {
+    setShowHomeScreen(false);
+    if (breakpoint === 'mobile') {
+      setMobileAiOpen(true);
+    } else {
+      setIpadRightTool('ai');
+    }
+    const verdict = res.status.toUpperCase();
+    const actual = (res.actualOutput || res.stderr || '(trống)').slice(0, 600);
+    setAiAutoPrompt({
+      id: Date.now(),
+      prompt: pick(
+        `Test "${tc.name}" đang bị ${verdict}${res.elapsedMs !== undefined ? ` (${res.elapsedMs}ms)` : ''}.\n- Input:\n${tc.input.slice(0, 500)}\n- Expected:\n${tc.expectedOutput.slice(0, 500)}\n- Actual:\n${actual}\n\nHãy chỉ chính xác dòng code gây ra sai lệch này, kẻ bảng chạy tay ngắn trên test này và gợi ý cách sửa gọn nhất.`,
+        `Test "${tc.name}" failed with ${verdict}${res.elapsedMs !== undefined ? ` (${res.elapsedMs}ms)` : ''}.\n- Input:\n${tc.input.slice(0, 500)}\n- Expected:\n${tc.expectedOutput.slice(0, 500)}\n- Actual:\n${actual}\n\nPinpoint the exact faulty line, trace key variables in a compact Markdown table on this test, and suggest the cleanest fix.`
+      ),
+      includeCode: true,
+      includeNotes: true,
+      includeTests: true,
+      includeConsole: true
+    });
   };
 
   // Tự động lưu mốc gốc (Local Snapshot) lần đầu mở từng tệp để Time Machine luôn sẵn sàng
@@ -3199,11 +3892,22 @@ export default function App() {
     });
   }, [pick, showToast]);
 
-  const handleToggleRightTool = useCallback((tool: Exclude<IpadRightTool, null>) => {
-    hapticSelection();
-    setShowHomeScreen(false);
-    setIpadRightTool((prev) => (prev === tool ? null : tool));
-  }, []);
+  const handleToggleRightTool = useCallback(
+    (tool: Exclude<IpadRightTool, null>) => {
+      if (tool === 'ai' && contestExamLocked) {
+        hapticWarning();
+        showToast(
+          pick('Đang trong giờ thi — Trợ lý AI tạm khóa tới khi nộp bài!', 'Contest active — AI is locked until you submit!'),
+          'info'
+        );
+        return;
+      }
+      hapticSelection();
+      setShowHomeScreen(false);
+      setIpadRightTool((prev) => (prev === tool ? null : tool));
+    },
+    [contestExamLocked, pick, showToast]
+  );
 
   const handleOpenGitHubPanel = useCallback(() => {
     hapticSelection();
@@ -4316,7 +5020,103 @@ export default function App() {
     />
   ) : null;
 
+  const isActiveFileCppOrC = activeFile?.language === 'cpp' || activeFile?.language === 'c';
+
+  const handleToggleDebugLocal = useCallback(() => {
+    const next = !compilerSettings.debugLocal;
+    void handleUpdateCompiler({ ...compilerSettings, debugLocal: next });
+    showToast(
+      next
+        ? pick('Đã bật -DLOCAL (hiển thị dbg(...) từ debug.h)', 'Enabled -DLOCAL (dbg(...) active)')
+        : pick('Đã tắt -DLOCAL (ẩn toàn bộ dbg(...))', 'Disabled -DLOCAL (dbg(...) muted)'),
+      'info'
+    );
+  }, [compilerSettings, showToast, pick]);
+
+  const handleToggleSanitizer = useCallback(() => {
+    const next = !compilerSettings.sanitizer;
+    void handleUpdateCompiler({ ...compilerSettings, sanitizer: next });
+    showToast(
+      next
+        ? pick(
+            'Đã bật Sanitizer (ASan+UBSan) — Bắt tràn mảng & tràn số int trên Cloud GCC',
+            'Enabled ASan+UBSan — Detects array bounds & int overflow on Cloud GCC'
+          )
+        : pick('Đã tắt Sanitizer (chạy tốc độ tối ưu)', 'Disabled Sanitizer (normal speed)'),
+      'info'
+    );
+  }, [compilerSettings, showToast, pick]);
+
+  const handleChangeTimeLimitMs = useCallback(
+    (ms: number) => {
+      void handleUpdateCompiler({ ...compilerSettings, timeLimitMs: ms });
+    },
+    [compilerSettings]
+  );
+
   const paletteCommands: PaletteCommand[] = [
+    ...(dsaModeEnabled
+      ? [
+          {
+            id: 'dsa-arena',
+            title: pick('Mở Phòng Luyện DSA C/C++ (40 bài Offline)', 'Open C/C++ DSA Arena (40 Offline Problems)'),
+            subtitle: pick('7 chuyên đề kinh điển kèm test biên, gợi ý từng nấc & Streak', '7 tracks with edge tests, progressive hints & streak'),
+            icon: <Trophy size={15} className="text-amber-400" />,
+            action: () => setDsaArenaOpen(true)
+          },
+          {
+            id: 'start-dsa-contest',
+            title: activeContest
+              ? pick('Quay lại phòng thi thử DSA', 'Resume DSA Mock Contest')
+              : pick('Bắt đầu Thi thử DSA (Contest 45p / 60p / 90p)', 'Start DSA Mock Contest'),
+            subtitle: pick('Đếm ngược thời gian, khóa AI & chấm điểm xếp hạng S/A/B/C', 'Timed mock exam with AI lock & S/A/B/C scorecard'),
+            icon: <Trophy size={15} className="text-rose-400" />,
+            action: () => {
+              if (activeContest) {
+                setShowHomeScreen(false);
+                void handleSelectContestProblem(activeContest.activeIndex);
+              } else {
+                setDsaArenaOpen(true);
+              }
+            }
+          },
+          {
+            id: 'cpp-visualizer',
+            title: pick('Mở C++ Algorithm Visualizer (#include "viz.h")', 'Open C++ Algorithm Visualizer'),
+            subtitle: pick('Mô phỏng đồ họa Mảng, Ma trận DP 2D & Đồ thị BFS/Dijkstra', 'Animate Array, 2D DP Matrix & Graph algorithms'),
+            icon: <Activity size={15} className="text-emerald-400" />,
+            action: () => setVisualizerOpen(true)
+          },
+          {
+            id: 'stl-cheatsheet',
+            title: pick('Mở C++ STL & DSA Cheat Sheet (Offline)', 'Open C++ STL & DSA Cheat Sheet (Offline)'),
+            subtitle: pick('Tra nhanh vector, set, map, priority_queue, debug.h & Big-O', 'Quick STL complexity & syntax reference'),
+            icon: <BookOpen size={15} className="text-sky-400" />,
+            action: () => setStlCheatSheetOpen(true)
+          },
+          {
+            id: 'stress-tester',
+            title: pick('Mở C++ Stress Tester (gen + brute + main)', 'Open C++ Stress Tester (gen + brute + main)'),
+            subtitle: pick('Tự chạy test ngẫu nhiên săn test làm sai đầu tiên', 'Auto-run random tests to find counter-examples'),
+            icon: <PaletteIcons.Play size={15} className="text-amber-400" />,
+            action: () => setStressTesterOpen(true)
+          }
+        ]
+      : []),
+    {
+      id: 'ai-big-o',
+      title: pick('AI DSA Coach: Phân tích độ phức tạp Big-O', 'AI DSA Coach: Analyze Big-O Complexity'),
+      subtitle: pick('Đánh giá O(Time)/O(Space), ước lượng Max N & soi bẫy C++', 'Audit Time/Space, Max N & C++ pitfalls'),
+      icon: <Sparkles size={15} className="text-violet-400" />,
+      action: () => handleTriggerAiCoachAction('big-o')
+    },
+    {
+      id: 'ai-edge-tests',
+      title: pick('AI DSA Coach: Sinh 5 Test biên hiểm', 'AI DSA Coach: Generate 5 Edge-Case Tests'),
+      subtitle: pick('Tạo test biên tự động kèm đáp án & nạp thẳng vào tab Tests', 'Auto-craft adversarial tests and inject into Tests'),
+      icon: <Sparkles size={15} className="text-sky-400" />,
+      action: () => handleTriggerAiCoachAction('edge-tests')
+    },
     {
       id: 'go-home',
       title: pick('Về Trang chủ (Home)', 'Go to Home'),
@@ -4349,11 +5149,19 @@ export default function App() {
     },
     {
       id: 'toggle-ai-assistant',
-      title: pick('Mở / Đóng Trợ lý AI Gemini 4', 'Toggle Gemini 4 AI Assistant'),
-      subtitle: pick('Giải thích lỗi, gợi ý thuật toán & review code', 'Explain errors, suggest algorithms & review code'),
+      title: pick('Mở / Đóng Trợ lý AI Pro', 'Toggle AI Pro Assistant'),
+      subtitle: pick('Giải thích lỗi, Auto-Fix tới AC, Big-O & review code', 'Explain errors, Auto-Fix to AC, Big-O & code review'),
       shortcut: '⌘⇧I',
       icon: <Sparkles size={15} className="text-purple-400" />,
       action: () => {
+        if (contestExamLocked) {
+          hapticWarning();
+          showToast(
+            pick('Đang trong giờ thi — Trợ lý AI tạm khóa tới khi nộp bài!', 'Contest active — AI is locked until you submit!'),
+            'info'
+          );
+          return;
+        }
         setShowHomeScreen(false);
         if (breakpoint === 'mobile') {
           setMobileAiOpen((v) => !v);
@@ -4622,6 +5430,102 @@ export default function App() {
         }}
         commands={paletteCommands}
       />
+      {stressTesterOpen && (
+        <Suspense fallback={null}>
+          <StressTesterModal
+            open={stressTesterOpen}
+            onClose={() => setStressTesterOpen(false)}
+            files={liveFiles.map((f) => ({
+              ...f,
+              content: liveContentMapRef.current[f.path] ?? f.content
+            }))}
+            activeFile={activeFile}
+            compilerSettings={compilerSettings}
+            onCreateTemplateFile={handleCreateTemplateFile}
+            onSaveCounterExampleToTests={(inp, exp, name) => {
+              handleSendSampleToTests(inp, exp, name);
+              setBottomOpen(true);
+              setRequestedConsoleTab({ tab: 'tests', seq: Date.now() });
+            }}
+          />
+        </Suspense>
+      )}
+      {stlCheatSheetOpen && (
+        <Suspense fallback={null}>
+          <CppStlCheatSheet
+            open={stlCheatSheetOpen}
+            onClose={() => setStlCheatSheetOpen(false)}
+            onInsertCode={
+              activeFile && activeFile.language !== 'asset' ? handleInsertAiCode : undefined
+            }
+          />
+        </Suspense>
+      )}
+      {dsaArenaOpen && (
+        <Suspense fallback={null}>
+          <DsaArenaModal
+            open={dsaArenaOpen}
+            onClose={() => {
+              setDsaArenaOpen(false);
+              setArenaInitialProblemId(null);
+            }}
+            onStartProblem={handleStartArenaProblem}
+            activeSeason={resolveActiveSeason(visualPrefs.seasonalTheme)}
+            activeContest={activeContest}
+            examLocked={contestExamLocked}
+            initialProblemId={arenaInitialProblemId}
+            onStartContest={handleStartContest}
+            onResumeContest={() => {
+              if (activeContest) {
+                setShowHomeScreen(false);
+                void handleSelectContestProblem(activeContest.activeIndex);
+              }
+            }}
+          />
+        </Suspense>
+      )}
+      {contestScorecard && (
+        <Suspense fallback={null}>
+          <ContestScorecardModal
+            open={Boolean(contestScorecard)}
+            session={contestScorecard}
+            onClose={() => setContestScorecard(null)}
+            onStartNewContest={() => {
+              setContestScorecard(null);
+              setArenaInitialProblemId(null);
+              setDsaArenaOpen(true);
+            }}
+            onReviewProblem={(problemId) => {
+              setContestScorecard(null);
+              setArenaInitialProblemId(problemId);
+              setDsaArenaOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+      {visualizerOpen && (
+        <Suspense fallback={null}>
+          <CppVisualizerModal
+            open={visualizerOpen}
+            onClose={() => setVisualizerOpen(false)}
+            frames={vizFrames}
+            onCreateVizDemo={async (fileName, code) => {
+              await handleCreateTemplateFile(fileName, code);
+              setShowHomeScreen(false);
+              setMobileTab('editor');
+              showToast(
+                pick(`Đã tạo ${fileName} — bấm Run để xem hoạt họa!`, `Created ${fileName} — press Run to animate!`),
+                'success'
+              );
+            }}
+            onAskAiAddViz={
+              isActiveFileCppOrC && aiSettings.showDockButton
+                ? () => handleTriggerAiCoachAction('auto-viz')
+                : undefined
+            }
+          />
+        </Suspense>
+      )}
       {renderBiometricLockOverlay}
     </>
   );
@@ -4672,6 +5576,8 @@ export default function App() {
             }
           }}
           onOpenGitHub={handleOpenGitHubPanel}
+          onOpenDsaArena={() => setDsaArenaOpen(true)}
+          dsaModeEnabled={dsaModeEnabled}
           githubPendingCount={githubPendingCount}
           onOpenFile={(file) => {
             flushLiveContent();
@@ -4835,6 +5741,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  if (contestExamLocked) {
+                    hapticWarning();
+                    showToast(
+                      pick('Đang trong giờ thi — Trợ lý AI tạm khóa tới khi nộp bài!', 'Contest active — AI is locked until you submit!'),
+                      'info'
+                    );
+                    return;
+                  }
                   hapticSelection();
                   setMobileMoreOpen(false);
                   setMobileAiOpen(true);
@@ -4967,6 +5881,16 @@ export default function App() {
               mobileTab === 'editor' ? 'flex tab-content-enter' : 'hidden'
             }`}
           >
+            {dsaModeEnabled && activeContest && activeContest.finishedAt === null && (
+              <ContestHudBar
+                session={activeContest}
+                remainingSec={contestRemainingSec}
+                activeFilePath={activeFile?.path}
+                onSelectProblem={(idx) => void handleSelectContestProblem(idx)}
+                onFinishContest={() => handleFinishContest(false)}
+                compact
+              />
+            )}
             {livePreviewOpen ? (
               <Suspense fallback={null}>
                 <WebPreviewPane
@@ -5104,6 +6028,21 @@ export default function App() {
                   }}
                   onClose={() => setMobileTab('editor')}
                   onAskAiError={aiSettings.showDockButton ? handleAskAiAboutError : undefined}
+                  isCppOrC={isActiveFileCppOrC}
+                  debugLocal={Boolean(compilerSettings.debugLocal)}
+                  onToggleDebugLocal={handleToggleDebugLocal}
+                  sanitizer={Boolean(compilerSettings.sanitizer)}
+                  onToggleSanitizer={handleToggleSanitizer}
+                  timeLimitMs={compilerSettings.timeLimitMs || 2000}
+                  onChangeTimeLimitMs={handleChangeTimeLimitMs}
+                  onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
+                  onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
+                  vizFrameCount={vizFrames.length}
+                  onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
+                  onAskAiEdgeTests={
+                    aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
+                  }
+                  onExplainFailedTest={aiSettings.showDockButton ? handleExplainFailedTest : undefined}
                   isSheet
                 />
               </div>
@@ -5124,7 +6063,6 @@ export default function App() {
               onClick={(e) => e.stopPropagation()}
               style={{
                 backgroundColor: 'var(--bg-panel)',
-                borderTop: '1px solid var(--border-subtle)',
                 boxShadow: '0 -18px 48px -10px rgba(0, 0, 0, 0.55)'
               }}
               className="w-full h-[84dvh] max-h-[calc(100dvh-42px)] rounded-t-3xl overflow-hidden flex flex-col ios-sheet-enter"
@@ -5139,6 +6077,10 @@ export default function App() {
                   projectKey={activeFile?.path || 'workspace'}
                   logs={logs}
                   diagnostics={allDiagnostics}
+                  testCases={activeTestCases}
+                  testResults={activeTestResults}
+                  workspaceFiles={liveFiles}
+                  activeSeason={resolveActiveSeason(visualPrefs.seasonalTheme)}
                   settings={aiSettings}
                   onUpdateSettings={handleUpdateAiSettings}
                   onApplyCodeToFile={handleApplyAiCode}
@@ -5154,6 +6096,9 @@ export default function App() {
                   onConsumeAutoPrompt={(id) =>
                     setAiAutoPrompt((cur) => (cur?.id === id ? null : cur))
                   }
+                  onImportAiTests={handleImportAiTests}
+                  onEvaluateCandidateCode={isActiveFileCppOrC ? handleEvaluateCandidateCode : undefined}
+                  onApplyVerifiedFix={handleApplyVerifiedFix}
                   isSheet
                 />
               </Suspense>
@@ -5274,11 +6219,14 @@ export default function App() {
           ? 'flex-col'
           : 'flex-row';
   const splitIsVertical = splitDirection === 'flex-col';
+  const isVscodeDensity = uiDensity === 'vscode';
   const outerGapClass = zenMode
     ? 'p-4 sm:p-8 gap-0'
-    : uiDensity === 'compact'
-      ? 'gap-1.5'
-      : 'gap-2.5';
+    : isVscodeDensity
+      ? 'gap-0'
+      : uiDensity === 'compact'
+        ? 'gap-1.5'
+        : 'gap-2.5';
   const showRightConsoleDock =
     bottomOpen && consoleDock === 'right' && (breakpoint === 'desktop' || width >= 900);
   const showRightPanel = !zenMode && (ipadRightTool !== null || showRightConsoleDock);
@@ -5297,18 +6245,30 @@ export default function App() {
         style={{
           backgroundColor: 'var(--bg-canvas)',
           color: 'var(--text-primary)',
-          paddingTop: zenMode ? undefined : 'max(6px, env(safe-area-inset-top))',
+          paddingTop: zenMode
+            ? undefined
+            : isVscodeDensity
+              ? 'env(safe-area-inset-top)'
+              : 'max(6px, env(safe-area-inset-top))',
           paddingRight: zenMode
             ? undefined
-            : uiDensity === 'compact'
-              ? 'max(8px, env(safe-area-inset-right))'
-              : 'max(12px, env(safe-area-inset-right))',
-          paddingBottom: zenMode ? undefined : 'max(6px, calc(env(safe-area-inset-bottom) - 6px))',
+            : isVscodeDensity
+              ? 'env(safe-area-inset-right)'
+              : uiDensity === 'compact'
+                ? 'max(8px, env(safe-area-inset-right))'
+                : 'max(12px, env(safe-area-inset-right))',
+          paddingBottom: zenMode
+            ? undefined
+            : isVscodeDensity
+              ? 'env(safe-area-inset-bottom)'
+              : 'max(6px, calc(env(safe-area-inset-bottom) - 6px))',
           paddingLeft: zenMode
             ? undefined
-            : uiDensity === 'compact'
-              ? 'max(8px, env(safe-area-inset-left))'
-              : 'max(12px, env(safe-area-inset-left))'
+            : isVscodeDensity
+              ? 'env(safe-area-inset-left)'
+              : uiDensity === 'compact'
+                ? 'max(8px, env(safe-area-inset-left))'
+                : 'max(12px, env(safe-area-inset-left))'
         }}
         className={`glass-canvas ${
           isNativeMotionAvailable() ? '' : 'ios-view-push'
@@ -5361,7 +6321,7 @@ export default function App() {
       {!zenMode && (() => {
         const activeSeason = resolveActiveSeason(visualPrefs.seasonalTheme);
         return (
-      <header className="h-11 px-1 flex items-center justify-between gap-3 shrink-0 relative z-30">
+      <header className="vscode-header h-11 px-1 flex items-center justify-between gap-3 shrink-0 relative z-30">
         {/* Subtle Seasonal Garland along top chrome edge */}
         <SeasonalHeaderGarland season={activeSeason} />
 
@@ -5413,7 +6373,7 @@ export default function App() {
                   : 'var(--shadow-card)',
             color: 'var(--text-secondary)'
           }}
-          className="relative z-10 hidden sm:flex flex-1 max-w-md h-9 px-3.5 rounded-full items-center justify-between gap-2 text-xs hover:bg-[var(--bg-panel-alt)] transition-colors min-w-0"
+          className="vscode-chrome-pill relative z-10 hidden sm:flex flex-1 max-w-md h-9 px-3.5 rounded-full items-center justify-between gap-2 text-xs hover:bg-[var(--bg-panel-alt)] transition-colors min-w-0"
           title={pick('Mở Command Palette & tìm tệp nhanh (⌘P)', 'Open Command Palette & Quick Open (⌘P)')}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -5445,146 +6405,380 @@ export default function App() {
           </div>
         </button>
 
-        {/* Right Controls — Harmonized 3-Capsule Apple Sequoia Toolbar */}
+        {/* Right Controls — Harmonized h-9 Apple Sequoia Action Cluster */}
         <div className="flex items-center gap-2 shrink-0 relative z-10">
           <HeaderTimer />
 
-          {/* Unified Borderless Utility Capsule: Theme · Zen · Console · Settings */}
+          {/* Unified Borderless Utility Capsule: DSA Arena (when on) · Console · Theme · Settings */}
           <div
             style={{
               backgroundColor: 'var(--bg-panel)',
-              boxShadow: 'var(--shadow-card)'
+              boxShadow:
+                'var(--shadow-card), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 6%, transparent)'
             }}
-            className="h-8 p-0.5 rounded-full flex items-center gap-0.5 shrink-0"
+            className="vscode-chrome-pill h-9 p-1 rounded-full flex items-center gap-0.5 shrink-0"
           >
+            {dsaModeEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticLight();
+                  setDsaArenaOpen(true);
+                }}
+                style={
+                  activeContest
+                    ? {
+                        backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                        color: '#FBBF24'
+                      }
+                    : undefined
+                }
+                className={`relative w-7 h-7 rounded-full flex items-center justify-center active:scale-90 transition-all ${
+                  activeContest
+                    ? ''
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)]'
+                }`}
+                title={
+                  activeContest
+                    ? pick('Phòng Luyện DSA (Đang thi thử)', 'DSA Arena (Contest active)')
+                    : pick('Mở Phòng Luyện DSA & Thi thử', 'Open DSA Arena & Mock Contest')
+                }
+              >
+                <Trophy size={14} strokeWidth={1.85} />
+                {activeContest && (
+                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                hapticLight();
+                setBottomOpen((v) => !v);
+              }}
+              style={
+                bottomOpen
+                  ? {
+                      backgroundColor:
+                        'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+                      color: 'var(--accent-primary)'
+                    }
+                  : undefined
+              }
+              className={`w-7 h-7 rounded-full flex items-center justify-center active:scale-90 transition-all ${
+                bottomOpen
+                  ? ''
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)]'
+              }`}
+              title={pick('Ẩn / Hiện bảng Console & Tests (⌘J)', 'Toggle Console & Tests (⌘J)')}
+            >
+              <PanelBottom size={14.5} strokeWidth={1.85} />
+            </button>
+
             <div className="relative" ref={themeMenuRef}>
               <button
                 type="button"
-                onClick={() => setThemePickerOpen((v) => !v)}
+                onClick={() => {
+                  hapticLight();
+                  setThemePickerOpen((v) => !v);
+                }}
                 style={{
                   backgroundColor: themePickerOpen ? 'var(--bg-panel-alt)' : 'transparent',
                   color: themePickerOpen ? 'var(--text-primary)' : 'var(--text-secondary)'
                 }}
-                className="h-7 px-2.5 rounded-full hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] flex items-center gap-1.5 text-xs font-medium transition-colors"
-                title={`Theme: ${currentThemeObj.name}`}
+                className="relative w-7 h-7 rounded-full hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] flex items-center justify-center active:scale-90 transition-all"
+                title={pick(
+                  `Giao diện & Zen Mode · ${currentThemeObj.name}`,
+                  `Themes & Zen Mode · ${currentThemeObj.name}`
+                )}
               >
+                <Palette size={14.5} strokeWidth={1.85} />
                 <span
-                  className="w-2 h-2 rounded-full shrink-0"
-                  style={{ backgroundColor: currentThemeObj.accentSwatch }}
+                  style={{
+                    backgroundColor: 'var(--accent-primary)',
+                    boxShadow: '0 0 0 1.5px var(--bg-panel)'
+                  }}
+                  className="absolute bottom-1 right-1 w-[6px] h-[6px] rounded-full"
                 />
-                <Palette size={13.5} />
               </button>
 
               {themePickerOpen && (
                 <div
                   style={{
-                    backgroundColor: 'color-mix(in srgb, var(--bg-panel) 88%, transparent)',
-                    backdropFilter: 'blur(36px) saturate(190%)',
-                    WebkitBackdropFilter: 'blur(36px) saturate(190%)',
-                    boxShadow:
-                      '0 24px 60px -16px rgba(0, 0, 0, 0.52), 0 6px 18px -6px rgba(0, 0, 0, 0.24), inset 0 1px 0.5px rgba(255, 255, 255, 0.14)',
+                    background:
+                      'radial-gradient(260px circle at 14% 0%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 70%), radial-gradient(200px circle at 92% 96%, color-mix(in srgb, var(--accent-secondary) 11%, transparent), transparent 70%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
+                    backdropFilter: 'blur(38px) saturate(195%)',
+                    WebkitBackdropFilter: 'blur(38px) saturate(195%)',
+                    boxShadow: '0 34px 86px -18px rgba(0, 0, 0, 0.7)',
                     color: 'var(--text-primary)'
                   }}
-                  className="absolute right-0 mt-2.5 w-80 max-w-[90vw] max-h-[75vh] overflow-y-auto no-scrollbar rounded-[22px] p-3.5 z-50 ios-popover-enter"
+                  className="absolute right-0 mt-2.5 w-[336px] max-w-[92vw] max-h-[80vh] overflow-y-auto no-scrollbar rounded-[28px] p-4 z-50 arena-modal-bloom space-y-3.5"
                 >
-                  <div className="flex items-center justify-between mb-2.5 px-0.5">
-                    <span
-                      className="text-[10.5px] font-semibold uppercase tracking-[0.06em] opacity-70"
-                      style={{ color: 'var(--text-secondary)' }}
+                  {/* Header + Quick All / Dark / Light Filter */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        style={{
+                          backgroundColor:
+                            'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+                          color: 'var(--accent-primary)'
+                        }}
+                        className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                      >
+                        <Palette size={13.5} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[12.5px] font-bold tracking-tight truncate leading-tight">
+                          {pick('Giao diện nhanh', 'Quick Theme')}
+                        </div>
+                        <div
+                          className="text-[10px] truncate opacity-65"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          {currentThemeObj.name}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                      className="p-0.5 rounded-full inline-flex items-center gap-0.5 shrink-0"
                     >
-                      {pick('Chủ đề màu sắc', 'Color Themes')} ({UI_THEMES.length})
-                    </span>
-                    <span
-                      className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-panel-alt)] uppercase font-semibold"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      {currentThemeObj.mode}
-                    </span>
+                      {(
+                        [
+                          { id: 'all', label: pick('Tất cả', 'All') },
+                          { id: 'dark', label: pick('Tối', 'Dark') },
+                          { id: 'light', label: pick('Sáng', 'Light') }
+                        ] as const
+                      ).map((opt) => {
+                        const active = themePickerFilter === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              hapticLight();
+                              setThemePickerFilter(opt.id);
+                            }}
+                            style={
+                              active
+                                ? {
+                                    backgroundColor: 'var(--bg-panel)',
+                                    color: 'var(--text-primary)',
+                                    boxShadow: '0 2px 6px rgba(0, 0, 0, 0.22)'
+                                  }
+                                : { color: 'var(--text-secondary)' }
+                            }
+                            className={`h-6 px-2 rounded-full text-[10px] transition-all ${
+                              active ? 'font-bold' : 'font-medium opacity-75 hover:opacity-100'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1.5 mb-3.5">
-                    {UI_THEMES.map((t) => {
+                  {/* 3-Column Visual Mini-IDE Theme Preview Grid */}
+                  <div className="grid grid-cols-3 gap-2">
+                    {UI_THEMES.filter(
+                      (t) => themePickerFilter === 'all' || t.mode === themePickerFilter
+                    ).map((t) => {
                       const selected = t.id === uiTheme;
                       return (
                         <button
                           key={t.id}
+                          type="button"
                           onClick={() => {
+                            hapticLight();
                             handleChangeUiTheme(t.id);
                             showToast(`Theme: ${t.name}`, 'info');
                           }}
                           style={{
-                            backgroundColor: selected
-                              ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
-                              : 'var(--bg-panel-alt)',
-                            color: 'var(--text-primary)'
+                            backgroundColor: 'var(--bg-panel-alt)',
+                            boxShadow: selected
+                              ? `0 0 0 2px ${t.accentSwatch}, 0 8px 18px -10px ${t.accentSwatch}`
+                              : undefined
                           }}
-                          className="w-full px-2.5 py-2 rounded-[13px] text-left text-[11.5px] font-medium flex items-center justify-between gap-1.5 hover:brightness-105 active:scale-[0.98] transition-all"
+                          className="group p-1.5 rounded-[14px] text-left hover:-translate-y-0.5 hover:brightness-110 active:scale-95 transition-all space-y-1.5"
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className="w-5 h-5 rounded-[7px] flex items-center justify-center shrink-0"
+                          {/* Mini Live IDE Code Preview Swatch */}
+                          <div
+                            style={{ backgroundColor: t.canvasBg }}
+                            className="h-[40px] rounded-[9px] p-1 flex gap-1 relative overflow-hidden"
+                          >
+                            <div
                               style={{ backgroundColor: t.bgSwatch }}
+                              className="w-4 rounded-[4px] p-0.5 flex flex-col gap-0.5 shrink-0"
                             >
                               <span
-                                className="w-2.5 h-2.5 rounded-full"
+                                className="block h-0.5 w-full rounded-full opacity-75"
                                 style={{ backgroundColor: t.accentSwatch }}
                               />
-                            </span>
-                            <span className="truncate">{t.shortName}</span>
+                              <span
+                                className="block h-0.5 w-3/4 rounded-full opacity-25"
+                                style={{ backgroundColor: t.syntax.foreground }}
+                              />
+                            </div>
+                            <div
+                              style={{ backgroundColor: t.bgSwatch }}
+                              className="flex-1 rounded-[4px] p-1 flex flex-col justify-center gap-1"
+                            >
+                              <div className="flex items-center gap-1">
+                                <span
+                                  className="block h-1 w-3.5 rounded-full"
+                                  style={{ backgroundColor: `#${t.syntax.keyword}` }}
+                                />
+                                <span
+                                  className="block h-1 w-5 rounded-full"
+                                  style={{ backgroundColor: `#${t.syntax.type}` }}
+                                />
+                              </div>
+                              <div className="flex items-center gap-1 pl-1">
+                                <span
+                                  className="block h-1 w-6 rounded-full"
+                                  style={{ backgroundColor: `#${t.syntax.string}` }}
+                                />
+                              </div>
+                            </div>
+
+                            {selected && (
+                              <span
+                                style={{ backgroundColor: t.accentSwatch }}
+                                className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full flex items-center justify-center text-white shadow-sm"
+                              >
+                                <Check size={8.5} strokeWidth={3} />
+                              </span>
+                            )}
                           </div>
-                          {selected && <Check size={12} className="shrink-0" style={{ color: t.accentSwatch }} />}
+
+                          <div className="px-0.5 flex items-center justify-between gap-1">
+                            <span
+                              className="text-[10.5px] truncate"
+                              style={{
+                                color: selected ? 'var(--text-primary)' : 'var(--text-secondary)',
+                                fontWeight: selected ? 700 : 500
+                              }}
+                            >
+                              {t.shortName}
+                            </span>
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: t.accentSwatch }}
+                            />
+                          </div>
                         </button>
                       );
                     })}
                   </div>
 
-                  <div className="pt-1 space-y-2">
+                  {/* Quick Accent Swatch Strip */}
+                  <div
+                    style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                    className="px-3 py-2 rounded-[16px] flex items-center justify-between gap-2"
+                  >
                     <span
-                      className="block px-0.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] opacity-70"
+                      className="text-[11px] font-semibold shrink-0"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      {pick('Kiểu bố cục', 'Layout Density')}
+                      {pick('Màu nhấn', 'Accent')}
                     </span>
-                    <div className="ios-segment-track p-0.5 rounded-full grid grid-cols-2 gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setUiDensity('bento')}
-                        style={uiDensity === 'bento' ? undefined : { color: 'var(--text-secondary)' }}
-                        className={`h-7 rounded-full text-[11.5px] transition-all ${
-                          uiDensity === 'bento'
-                            ? 'ios-segment-active font-semibold'
-                            : 'font-medium hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {pick('Bento Bo Góc', 'Bento Rounded')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setUiDensity('compact')}
-                        style={uiDensity === 'compact' ? undefined : { color: 'var(--text-secondary)' }}
-                        className={`h-7 rounded-full text-[11.5px] transition-all ${
-                          uiDensity === 'compact'
-                            ? 'ios-segment-active font-semibold'
-                            : 'font-medium hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {pick('Compact Gọn', 'Compact')}
-                      </button>
+                    <div className="flex items-center gap-2">
+                      {ACCENT_PRESETS.map((ac) => {
+                        const selected = visualPrefs.accentColor === ac.id;
+                        return (
+                          <button
+                            key={ac.id}
+                            type="button"
+                            onClick={() => {
+                              hapticLight();
+                              handleUpdateVisualPrefs({ accentColor: ac.id });
+                            }}
+                            style={{
+                              background:
+                                ac.id === 'auto'
+                                  ? 'conic-gradient(#3B82F6, #10B981, #8B5CF6, #EC4899, #F59E0B, #3B82F6)'
+                                  : ac.primary,
+                              boxShadow: selected
+                                ? `0 0 0 2px var(--bg-panel-alt), 0 0 0 3.75px ${ac.primary}`
+                                : undefined
+                            }}
+                            className="w-4 h-4 rounded-full flex items-center justify-center hover:scale-110 active:scale-95 transition-transform"
+                            title={
+                              ac.id === 'auto'
+                                ? pick('Tự động theo Theme', 'Auto (Theme Accent)')
+                                : ac.label
+                            }
+                          >
+                            {selected && (
+                              <Check size={9} strokeWidth={3} className="text-white drop-shadow-sm" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Layout Density + Hero Focus Mode CTA */}
+                  <div className="space-y-2">
+                    <div
+                      style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                      className="p-0.5 rounded-full grid grid-cols-3 gap-0.5"
+                    >
+                      {(
+                        [
+                          { id: 'bento', label: 'Bento' },
+                          { id: 'compact', label: 'Compact' },
+                          { id: 'vscode', label: 'VS Code' }
+                        ] as const
+                      ).map((opt) => {
+                        const active = uiDensity === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              hapticLight();
+                              setUiDensity(opt.id);
+                            }}
+                            style={
+                              active
+                                ? {
+                                    backgroundColor: 'var(--accent-primary)',
+                                    color: '#FFFFFF',
+                                    boxShadow: '0 4px 12px -4px var(--accent-glow)'
+                                  }
+                                : { color: 'var(--text-secondary)' }
+                            }
+                            className="h-7 rounded-full text-[11px] font-bold transition-all"
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <button
                       type="button"
                       onClick={() => {
+                        hapticLight();
                         toggleFocusMode();
                         setThemePickerOpen(false);
                       }}
                       style={{
-                        backgroundColor: 'var(--bg-panel-alt)',
-                        color: 'var(--text-primary)'
+                        background: isFocusMode
+                          ? 'linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-secondary) 100%)'
+                          : 'radial-gradient(180px circle at 12% 50%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 72%), var(--bg-panel-alt)',
+                        color: isFocusMode ? '#FFFFFF' : 'var(--text-primary)',
+                        boxShadow: isFocusMode
+                          ? '0 10px 24px -10px var(--accent-glow)'
+                          : undefined
                       }}
-                      className="w-full h-8 px-3 rounded-full hover:bg-[var(--bg-elevated)] text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors"
+                      className="arena-sheen-card w-full h-9 px-3.5 rounded-full text-[12px] font-bold flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 transition-all overflow-hidden"
                     >
-                      {isFocusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                      {isFocusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} style={{ color: 'var(--accent-primary)' }} />}
                       <span>
                         {isFocusMode
                           ? pick('Thoát chế độ Tập trung', 'Exit Zen Mode')
@@ -5598,53 +6792,60 @@ export default function App() {
 
             <button
               type="button"
-              onClick={toggleFocusMode}
-              className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] active:scale-95 transition-all"
-              title={pick('Chế độ Tập trung (Zen Mode)', 'Focus Mode (Zen Mode)')}
-            >
-              <Maximize2 size={13.5} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setBottomOpen((v) => !v)}
-              style={
-                bottomOpen
-                  ? {
-                      backgroundColor:
-                        'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
-                      color: 'var(--accent-primary)'
-                    }
-                  : undefined
-              }
-              className={`w-7 h-7 rounded-full flex items-center justify-center active:scale-95 transition-all ${
-                bottomOpen
-                  ? ''
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)]'
-              }`}
-              title={pick('Ẩn / Hiện bảng Console & Tests (⌘J)', 'Toggle Console & Tests (⌘J)')}
-            >
-              <PanelBottom size={14} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] active:scale-95 transition-all"
+              onClick={() => {
+                hapticLight();
+                setSettingsOpen(true);
+              }}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel-alt)] active:scale-90 transition-all"
               title={pick('Cài đặt chi tiết', 'Settings')}
             >
-              <Settings size={14} />
+              <Settings size={14.5} strokeWidth={1.85} />
             </button>
           </div>
+
+          {/* Contextual 1-Click Run All Tests Pill (only when active code file has Test Cases) */}
+          {!isRunning &&
+            activeTestCases.length > 0 &&
+            !isWebLanguage(activeFile?.language) && (
+              <button
+                type="button"
+                disabled={isRunningTests}
+                onClick={() => {
+                  setBottomOpen(true);
+                  setRequestedConsoleTab({ tab: 'tests', seq: Date.now() });
+                  void handleRunAllTests();
+                }}
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  color: 'var(--text-primary)',
+                  boxShadow:
+                    'var(--shadow-card), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                }}
+                className="vscode-chrome-pill h-9 px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5 hover:brightness-110 active:scale-95 disabled:opacity-50 transition-all"
+                title={pick(
+                  `Chạy toàn bộ ${activeTestCases.length} Test Case`,
+                  `Run all ${activeTestCases.length} Test Cases`
+                )}
+              >
+                <CheckCheck size={14} className="text-emerald-400 shrink-0" />
+                <span className="hidden lg:inline">{pick('Chấm', 'Tests')}</span>
+                <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-mono text-[10.5px] font-bold leading-none tabular-nums">
+                  {activeTestCases.length}
+                </span>
+              </button>
+            )}
 
           {isRunning ? (
             <button
               type="button"
               onClick={handleKill}
               style={{
-                boxShadow: '0 6px 18px -6px rgba(244, 63, 94, 0.55)'
+                background: 'linear-gradient(135deg, #F43F5E 0%, #E11D48 100%)',
+                color: '#FFFFFF',
+                boxShadow:
+                  '0 10px 24px -8px rgba(244, 63, 94, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.25)'
               }}
-              className="h-8 px-3.5 rounded-full bg-rose-500 hover:bg-rose-600 text-white font-semibold text-[12.5px] tracking-[-0.01em] flex items-center gap-1.5 active:scale-95 transition-all"
+              className="vscode-chrome-pill arena-sheen-card h-9 px-4 rounded-full font-bold text-[12.5px] tracking-[-0.01em] flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all overflow-hidden"
             >
               <Square size={10.5} fill="currentColor" />
               <span>Stop</span>
@@ -5653,12 +6854,33 @@ export default function App() {
             <button
               type="button"
               onClick={handleRun}
-              style={{
-                boxShadow: '0 6px 18px -6px rgba(16, 185, 129, 0.48)'
-              }}
-              className="h-8 px-3.5 rounded-full run-btn font-semibold text-[12.5px] tracking-[-0.01em] flex items-center gap-1.5 active:scale-95 transition-all"
+              style={
+                isWebLanguage(activeFile?.language)
+                  ? {
+                      background: 'linear-gradient(135deg, #0EA5E9 0%, #2563EB 100%)',
+                      color: '#FFFFFF',
+                      boxShadow:
+                        '0 10px 24px -8px rgba(14, 165, 233, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.28)'
+                    }
+                  : {
+                      background: 'linear-gradient(135deg, #10B981 0%, #059669 100%)',
+                      color: '#FFFFFF',
+                      boxShadow:
+                        '0 10px 24px -8px rgba(16, 185, 129, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.28)'
+                    }
+              }
+              className="vscode-chrome-pill arena-sheen-card h-9 px-4 rounded-full font-bold text-[12.5px] tracking-[-0.01em] flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all overflow-hidden"
+              title={
+                isWebLanguage(activeFile?.language)
+                  ? pick('Mở Live Server xem trước web (⌘Enter)', 'Open Live Server Preview (⌘Enter)')
+                  : pick('Biên dịch & chạy mã nguồn (⌘Enter)', 'Compile & Run code (⌘Enter)')
+              }
             >
-              <Play size={11.5} fill="currentColor" />
+              {isWebLanguage(activeFile?.language) ? (
+                <Radio size={12.5} />
+              ) : (
+                <Play size={11.5} fill="currentColor" />
+              )}
               <span>{isWebLanguage(activeFile?.language) ? 'Go Live' : 'Run'}</span>
             </button>
           )}
@@ -5670,7 +6892,13 @@ export default function App() {
       {/* MAIN WORKSPACE: LEFT PILL RAIL + ROUNDED EXPLORER + ROUNDED EDITOR + RIGHT PILL RAIL */}
       <div
         className={`flex-1 min-h-0 flex ${
-          zenMode ? 'max-w-5xl mx-auto w-full relative z-10' : uiDensity === 'compact' ? 'gap-1.5' : 'gap-2.5'
+          zenMode
+            ? 'max-w-5xl mx-auto w-full relative z-10'
+            : isVscodeDensity
+              ? 'gap-0'
+              : uiDensity === 'compact'
+                ? 'gap-1.5'
+                : 'gap-2.5'
         } relative z-10`}
       >
         {/* SIGNATURE UNIFIED LEFT FLOATING VERTICAL PILL RAIL */}
@@ -5707,7 +6935,13 @@ export default function App() {
           <div
             style={{
               width: sidebarView ? `${sidebarWidth}px` : '0px',
-              marginRight: sidebarView ? '0px' : uiDensity === 'compact' ? '-6px' : '-10px',
+              marginRight: sidebarView
+                ? '0px'
+                : isVscodeDensity
+                  ? '0px'
+                  : uiDensity === 'compact'
+                    ? '-6px'
+                    : '-10px',
               transition: isResizingSidebar
                 ? 'none'
                 : 'width 0.38s cubic-bezier(0.22, 1, 0.36, 1), margin-right 0.38s cubic-bezier(0.22, 1, 0.36, 1)'
@@ -5727,7 +6961,7 @@ export default function App() {
                   ? 'none'
                   : 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease, filter 0.26s ease'
               }}
-              className="shrink-0 h-full ide-card flex flex-col overflow-hidden"
+              className="vscode-sidebar-pane shrink-0 h-full ide-card flex flex-col overflow-hidden"
             >
               <div
                 key={renderedSidebarView}
@@ -5806,14 +7040,27 @@ export default function App() {
         )}
 
         {/* RIGHT COLUMN: EDITOR (+ LIVE SERVER PREVIEW) ON TOP + TERMINAL AT BOTTOM */}
-        <div className={`flex-1 min-w-0 min-h-0 flex flex-col ${uiDensity === 'compact' ? 'gap-1.5' : 'gap-2.5'}`}>
+        <div
+          className={`flex-1 min-w-0 min-h-0 flex flex-col ${
+            isVscodeDensity ? 'gap-0' : uiDensity === 'compact' ? 'gap-1.5' : 'gap-2.5'
+          }`}
+        >
           {/* EDITOR CARD — BORDERLESS FLOATING PILL TABS (CONCENTRIC APPLE BENTO) */}
           <main className="flex-1 min-w-0 min-h-0 ide-card flex flex-col overflow-hidden">
+            {dsaModeEnabled && activeContest && activeContest.finishedAt === null && (
+              <ContestHudBar
+                session={activeContest}
+                remainingSec={contestRemainingSec}
+                activeFilePath={activeFile?.path}
+                onSelectProblem={(idx) => void handleSelectContestProblem(idx)}
+                onFinishContest={() => handleFinishContest(false)}
+              />
+            )}
             <div
               style={{ backgroundColor: 'var(--bg-panel)' }}
-              className="h-11 px-2 flex items-center justify-between gap-2 shrink-0"
+              className="vscode-tab-bar h-11 px-2 flex items-center justify-between gap-2 shrink-0"
             >
-              <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar">
+              <div className="vscode-tab-list flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar">
                 {openTabs.map((tab) => {
                   const isActive = activeFile?.path === tab.path;
                   return (
@@ -5824,9 +7071,9 @@ export default function App() {
                         backgroundColor: isActive ? 'var(--bg-panel-alt)' : 'transparent',
                         color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)'
                       }}
-                      className={`group relative h-8 px-3 rounded-[10px] text-[12.5px] flex items-center gap-2 cursor-pointer shrink-0 transition-colors ${
+                      className={`vscode-editor-tab group relative h-8 px-3 rounded-[10px] text-[12.5px] flex items-center gap-2 cursor-pointer shrink-0 transition-colors ${
                         isActive
-                          ? 'font-semibold'
+                          ? 'vscode-editor-tab-active font-semibold'
                           : 'font-normal opacity-80 hover:opacity-100 hover:bg-[var(--bg-panel-alt)]/55'
                       }`}
                     >
@@ -6251,9 +7498,11 @@ export default function App() {
                 marginTop:
                   bottomOpen && consoleDock === 'bottom'
                     ? '0px'
-                    : uiDensity === 'compact'
-                      ? '-6px'
-                      : '-10px',
+                    : isVscodeDensity
+                      ? '0px'
+                      : uiDensity === 'compact'
+                        ? '-6px'
+                        : '-10px',
                 transition: isResizingBottom
                   ? 'none'
                   : 'height 0.38s cubic-bezier(0.22, 1, 0.36, 1), margin-top 0.38s cubic-bezier(0.22, 1, 0.36, 1)'
@@ -6276,7 +7525,7 @@ export default function App() {
                     ? 'none'
                     : 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease, filter 0.26s ease'
                 }}
-                className="w-full ide-card flex flex-col overflow-hidden relative"
+                className="vscode-bottom-pane w-full ide-card flex flex-col overflow-hidden relative"
               >
                 <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                   <BottomPanel
@@ -6319,6 +7568,21 @@ export default function App() {
                     onToggleDockPosition={handleToggleConsoleDock}
                     requestedTab={requestedConsoleTab}
                     onAskAiError={aiSettings.showDockButton ? handleAskAiAboutError : undefined}
+                    isCppOrC={isActiveFileCppOrC}
+                    debugLocal={Boolean(compilerSettings.debugLocal)}
+                    onToggleDebugLocal={handleToggleDebugLocal}
+                    sanitizer={Boolean(compilerSettings.sanitizer)}
+                    onToggleSanitizer={handleToggleSanitizer}
+                    timeLimitMs={compilerSettings.timeLimitMs || 2000}
+                    onChangeTimeLimitMs={handleChangeTimeLimitMs}
+                    onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
+                    onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
+                    vizFrameCount={vizFrames.length}
+                    onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
+                    onAskAiEdgeTests={
+                      aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
+                    }
+                    onExplainFailedTest={aiSettings.showDockButton ? handleExplainFailedTest : undefined}
                   />
                 </div>
               </section>
@@ -6343,7 +7607,13 @@ export default function App() {
               width: showRightPanel
                 ? `${Math.min(rightPanelWidth, Math.max(280, width - 320))}px`
                 : '0px',
-              marginLeft: showRightPanel ? '0px' : uiDensity === 'compact' ? '-6px' : '-10px',
+              marginLeft: showRightPanel
+                ? '0px'
+                : isVscodeDensity
+                  ? '0px'
+                  : uiDensity === 'compact'
+                    ? '-6px'
+                    : '-10px',
               transition: isResizingRightPanel
                 ? 'none'
                 : 'width 0.38s cubic-bezier(0.22, 1, 0.36, 1), margin-left 0.38s cubic-bezier(0.22, 1, 0.36, 1)'
@@ -6365,7 +7635,7 @@ export default function App() {
                   ? 'none'
                   : 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease, filter 0.26s ease'
               }}
-              className="shrink-0 h-full ide-card flex flex-col overflow-hidden"
+              className="vscode-right-pane shrink-0 h-full ide-card flex flex-col overflow-hidden"
             >
               <div
                 key={renderedRightKind}
@@ -6409,6 +7679,10 @@ export default function App() {
                         projectKey={projectKey}
                         logs={logs}
                         diagnostics={allDiagnostics}
+                        testCases={activeTestCases}
+                        testResults={activeTestResults}
+                        workspaceFiles={liveFiles}
+                        activeSeason={resolveActiveSeason(visualPrefs.seasonalTheme)}
                         settings={aiSettings}
                         onUpdateSettings={handleUpdateAiSettings}
                         onApplyCodeToFile={handleApplyAiCode}
@@ -6423,6 +7697,9 @@ export default function App() {
                         onConsumeAutoPrompt={(id) =>
                           setAiAutoPrompt((cur) => (cur?.id === id ? null : cur))
                         }
+                        onImportAiTests={handleImportAiTests}
+                        onEvaluateCandidateCode={isActiveFileCppOrC ? handleEvaluateCandidateCode : undefined}
+                        onApplyVerifiedFix={handleApplyVerifiedFix}
                       />
                     </Suspense>
                   ) : null
@@ -6483,6 +7760,21 @@ export default function App() {
                     onToggleDockPosition={handleToggleConsoleDock}
                     requestedTab={requestedConsoleTab}
                     onAskAiError={aiSettings.showDockButton ? handleAskAiAboutError : undefined}
+                    isCppOrC={isActiveFileCppOrC}
+                    debugLocal={Boolean(compilerSettings.debugLocal)}
+                    onToggleDebugLocal={handleToggleDebugLocal}
+                    sanitizer={Boolean(compilerSettings.sanitizer)}
+                    onToggleSanitizer={handleToggleSanitizer}
+                    timeLimitMs={compilerSettings.timeLimitMs || 2000}
+                    onChangeTimeLimitMs={handleChangeTimeLimitMs}
+                    onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
+                    onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
+                    vizFrameCount={vizFrames.length}
+                    onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
+                    onAskAiEdgeTests={
+                      aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
+                    }
+                    onExplainFailedTest={aiSettings.showDockButton ? handleExplainFailedTest : undefined}
                   />
                 )}
               </div>
@@ -6686,6 +7978,21 @@ export default function App() {
               }}
               onClose={() => setBottomOpen(false)}
               requestedTab={requestedConsoleTab}
+              isCppOrC={isActiveFileCppOrC}
+              debugLocal={Boolean(compilerSettings.debugLocal)}
+              onToggleDebugLocal={handleToggleDebugLocal}
+              sanitizer={Boolean(compilerSettings.sanitizer)}
+              onToggleSanitizer={handleToggleSanitizer}
+              timeLimitMs={compilerSettings.timeLimitMs || 2000}
+              onChangeTimeLimitMs={handleChangeTimeLimitMs}
+              onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
+              onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
+              vizFrameCount={vizFrames.length}
+              onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
+              onAskAiEdgeTests={
+                aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
+              }
+              onExplainFailedTest={aiSettings.showDockButton ? handleExplainFailedTest : undefined}
               isSheet
             />
           </div>

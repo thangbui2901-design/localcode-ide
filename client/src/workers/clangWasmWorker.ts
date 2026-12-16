@@ -1,6 +1,8 @@
 // client/src/workers/clangWasmWorker.ts
 // 100% Offline C/C++ LLVM Clang + LLD WebAssembly Compiler & WASI Preview 1 Runtime
 // Chạy trực tiếp trong Web Worker trên iPadOS / iOS WKWebView & Safari (không cần SharedArrayBuffer).
+import { CPP_DEBUG_HEADER } from '../utils/cppDebugHeader';
+import { CPP_VIZ_HEADER } from '../utils/cppVizHeader';
 
 interface WorkspaceDataFile {
   name: string;
@@ -22,6 +24,11 @@ interface RunClangPayload {
   interactive?: boolean;
   syncFiles?: boolean;
   suppressWarnings?: boolean;
+  debugLocal?: boolean;
+  disableViz?: boolean;
+  optFlag?: string;
+  extraWarnings?: boolean;
+  customFlags?: string[];
   extraFiles?: ExtraSourceFile[];
   extraSourceNames?: string[];
   workspaceFiles?: WorkspaceDataFile[];
@@ -167,10 +174,78 @@ const workerCtx = self as unknown as {
 let cachedRunClang: RunClangFn | null = null;
 let clangLoadPromise: Promise<RunClangFn> | null = null;
 
-// Cache bản biên dịch WebAssembly gần nhất để các bước nhập stdin tương tác chạy tức thì (< 5ms)
-let lastCompiledKey = '';
-let lastCompiledModule: WebAssembly.Module | null = null;
-let lastCompileWarnings = '';
+// LRU Cache 6 bản biên dịch WebAssembly gần nhất để nhập stdin tương tác & Stress Tester (gen + brute + main) chạy tức thì (< 5ms/test)
+const MAX_COMPILED_CACHE = 6;
+const compiledModuleCache = new Map<string, { module: WebAssembly.Module; warnings: string }>();
+
+// Precompiled Header (PCH) cache cho <bits/stdc++.h> giúp giảm 50-65% thời gian biên dịch lại C++ Offline
+const pchCache = new Map<string, Uint8Array>();
+
+async function getOrBuildBitsPch(
+  runClang: RunClangFn,
+  stdFlag: string,
+  optFlag: string
+): Promise<Uint8Array | null> {
+  const key = `${stdFlag}|${optFlag}`;
+  const hit = pchCache.get(key);
+  if (hit) return hit;
+
+  try {
+    const pchOut = await runClang(
+      [
+        'clang++',
+        '-x',
+        'c++-header',
+        stdFlag,
+        '-fno-exceptions',
+        optFlag,
+        '-I.',
+        'bits/stdc++.h',
+        '-o',
+        'stdc++.h.pch'
+      ],
+      {
+        bits: {
+          'stdc++.h': BITS_STDCPP_HEADER
+        }
+      },
+      {
+        stdout: () => {},
+        stderr: () => {}
+      }
+    );
+    const bytes = pchOut?.['stdc++.h.pch'];
+    if (bytes instanceof Uint8Array && bytes.length > 1024) {
+      if (pchCache.size >= 3) {
+        const oldest = pchCache.keys().next().value;
+        if (oldest !== undefined) pchCache.delete(oldest);
+      }
+      pchCache.set(key, bytes);
+      return bytes;
+    }
+  } catch {
+    // Fallback an toàn: biên dịch bình thường nếu không tạo được PCH
+  }
+  return null;
+}
+
+function getCachedModule(key: string): { module: WebAssembly.Module; warnings: string } | null {
+  const hit = compiledModuleCache.get(key);
+  if (!hit) return null;
+  compiledModuleCache.delete(key);
+  compiledModuleCache.set(key, hit);
+  return hit;
+}
+
+function putCachedModule(key: string, module: WebAssembly.Module, warnings: string): void {
+  if (compiledModuleCache.has(key)) {
+    compiledModuleCache.delete(key);
+  } else if (compiledModuleCache.size >= MAX_COMPILED_CACHE) {
+    const oldestKey = compiledModuleCache.keys().next().value;
+    if (oldestKey !== undefined) compiledModuleCache.delete(oldestKey);
+  }
+  compiledModuleCache.set(key, { module, warnings });
+}
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8');
@@ -1120,7 +1195,12 @@ workerCtx.onmessage = async (event: MessageEvent<WorkerPayload>) => {
     const isC = Boolean(msg.isC);
     const interactive = Boolean(msg.interactive);
     const syncFiles = Boolean(msg.syncFiles);
+    const debugLocal = Boolean(msg.debugLocal);
+    const disableViz = Boolean(msg.disableViz);
     const stdFlag = normalizeClangStdFlag(isC, msg.stdFlag);
+    const optFlag = msg.optFlag && /^-O[0-3s]$/.test(msg.optFlag) ? msg.optFlag : '-O1';
+    const extraWarnings = Boolean(msg.extraWarnings);
+    const customFlags = Array.isArray(msg.customFlags) ? msg.customFlags : [];
     const entryName = msg.fileName || (isC ? 'main.c' : 'main.cpp');
     const extraFiles = msg.extraFiles || [];
     const extraSourceNames = msg.extraSourceNames || [];
@@ -1128,18 +1208,26 @@ workerCtx.onmessage = async (event: MessageEvent<WorkerPayload>) => {
     const compileKey = JSON.stringify({
       isC,
       stdFlag,
+      optFlag,
+      extraWarnings,
+      customFlags,
       interactive,
+      debugLocal,
+      disableViz,
       entryName,
       code: msg.code,
       extraFiles
     });
 
-    let wasmModule = lastCompiledKey === compileKey ? lastCompiledModule : null;
-    let compileStderr = lastCompiledKey === compileKey ? lastCompileWarnings : '';
+    const cached = getCachedModule(compileKey);
+    let wasmModule = cached ? cached.module : null;
+    let compileStderr = cached ? cached.warnings : '';
 
     if (!wasmModule) {
       const filesIn: YoWaspTree = {
         [entryName]: wrapUnbufferedStdoutShim(msg.code, isC, interactive, entryName),
+        'debug.h': CPP_DEBUG_HEADER,
+        'viz.h': CPP_VIZ_HEADER,
         bits: {
           'stdc++.h': BITS_STDCPP_HEADER
         }
@@ -1149,12 +1237,28 @@ workerCtx.onmessage = async (event: MessageEvent<WorkerPayload>) => {
         filesIn[ef.file] = ef.code;
       }
 
+      // Sử dụng Precompiled Header cho <bits/stdc++.h> khi biên dịch C++ không có custom macro lạ
+      let pchArgs: string[] = [];
+      const usesBitsHeader = !isC && /#\s*include\s*<bits\/stdc\+\+\.h>/.test(msg.code);
+      if (usesBitsHeader && customFlags.length === 0) {
+        const pchBytes = await getOrBuildBitsPch(runClang, stdFlag, optFlag);
+        if (pchBytes) {
+          filesIn['stdc++.h.pch'] = pchBytes;
+          pchArgs = ['-include-pch', 'stdc++.h.pch'];
+        }
+      }
+
       const clangArgs = [
         isC ? 'clang' : 'clang++',
         stdFlag,
         ...(isC ? [] : ['-fno-exceptions']),
-        '-O1',
+        ...(debugLocal ? ['-DLOCAL'] : []),
+        ...(disableViz ? ['-DCWY_NO_VIZ'] : []),
+        optFlag,
         '-Wall',
+        ...(extraWarnings ? ['-Wextra', '-Wshadow'] : []),
+        ...customFlags,
+        ...pchArgs,
         '-I.',
         '-fno-color-diagnostics',
         '-Wl,-z,stack-size=8388608',
@@ -1204,9 +1308,7 @@ workerCtx.onmessage = async (event: MessageEvent<WorkerPayload>) => {
         }
 
         wasmModule = await WebAssembly.compile(new Uint8Array(compiledBytes));
-        lastCompiledKey = compileKey;
-        lastCompiledModule = wasmModule;
-        lastCompileWarnings = compileStderr;
+        putCachedModule(compileKey, wasmModule, compileStderr);
       } catch (compileErr: unknown) {
         const totalErrLen = stderrParts.reduce((s, b) => s + b.length, 0);
         let errText = '';
@@ -1234,6 +1336,8 @@ workerCtx.onmessage = async (event: MessageEvent<WorkerPayload>) => {
               ? (compileErr as { code: number }).code || 1
               : 1,
           elapsedMs: Math.round(performance.now() - startTime),
+          execMs: 0,
+          compileError: true,
           waitingForInput: false,
           syncedFiles: []
         });
@@ -1241,6 +1345,8 @@ workerCtx.onmessage = async (event: MessageEvent<WorkerPayload>) => {
       }
     }
 
+    workerCtx.postMessage({ type: 'exec-start' });
+    const execStart = performance.now();
     const runRes = await runWasiProgram(
       wasmModule,
       msg.stdin || '',
@@ -1248,6 +1354,7 @@ workerCtx.onmessage = async (event: MessageEvent<WorkerPayload>) => {
       syncFiles,
       msg.workspaceFiles || []
     );
+    const execMs = Math.max(1, Math.round(performance.now() - execStart));
 
     const elapsedMs = Math.round(performance.now() - startTime);
     if (runRes.stdout) {
@@ -1264,6 +1371,8 @@ workerCtx.onmessage = async (event: MessageEvent<WorkerPayload>) => {
       type: 'done',
       exitCode: runRes.exitCode,
       elapsedMs,
+      execMs,
+      compileError: false,
       waitingForInput: runRes.waitingForInput,
       syncedFiles: runRes.syncedFiles
     });

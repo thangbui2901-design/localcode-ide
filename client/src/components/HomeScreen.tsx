@@ -22,9 +22,18 @@ import {
   List,
   ChevronDown,
   ArrowUpRight,
-  FolderPlus
+  FolderPlus,
+  Trophy,
+  Zap,
+  Lock
 } from 'lucide-react';
 import { DeviceBreakpoint, FileNode, SupportedLanguage, WorkspaceFile } from '../types/ide';
+import {
+  computeCurrentStreak,
+  getTodayDateKey,
+  loadActivityState
+} from '../services/activityTracker';
+import { DSA_ARENA_PROBLEMS } from '../data/dsaArenaProblems';
 import { FileTypeIcon } from './FileTypeIcon';
 import { isNativeMotionAvailable } from '../utils/nativeMotion';
 import { useI18n } from '../utils/i18n';
@@ -67,6 +76,8 @@ interface HomeScreenProps {
   onOpenFile: (file: WorkspaceFile) => void;
   onRunActive?: () => void;
   onOpenGitHub?: () => void;
+  onOpenDsaArena?: () => void;
+  dsaModeEnabled?: boolean;
   githubPendingCount?: number;
   onQuickStart: (kind: QuickStartKind) => void;
   onCreateProject: (projectName: string, template: NewProjectTemplate) => Promise<void> | void;
@@ -438,12 +449,12 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
   const { pick } = useI18n();
   const isSplashReveal = splashPhase !== 'done';
   const revealDelay = isSplashReveal ? `${155 + Math.min(index, 7) * 55}ms` : undefined;
-  const seasonalCardShadow =
+  const cardBg =
     activeSeason === 'christmas'
-      ? `${surfaceShadow}, inset 0 1px 0 rgba(224, 242, 254, 0.24)`
+      ? `radial-gradient(240px circle at 90% 8%, rgba(56, 189, 248, 0.14), transparent 70%), radial-gradient(180px circle at 10% 96%, rgba(16, 185, 129, 0.1), transparent 68%), var(--bg-panel)`
       : activeSeason === 'tet'
-        ? `${surfaceShadow}, inset 0 1px 0 rgba(251, 191, 36, 0.26)`
-        : surfaceShadow;
+        ? `radial-gradient(240px circle at 90% 8%, rgba(244, 63, 94, 0.14), transparent 70%), radial-gradient(180px circle at 10% 96%, rgba(251, 191, 36, 0.11), transparent 68%), var(--bg-panel)`
+        : `radial-gradient(240px circle at 90% 8%, color-mix(in srgb, ${item.langTint} 15%, transparent), transparent 70%), var(--bg-panel)`;
   const windowDots =
     activeSeason === 'christmas'
       ? [
@@ -464,8 +475,8 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
       onPointerLeave={handleSpotlightLeave}
       onClick={onOpen}
       style={{
-        backgroundColor: 'var(--bg-panel)',
-        boxShadow: seasonalCardShadow,
+        background: cardBg,
+        boxShadow: surfaceShadow,
         transitionDelay: revealDelay,
         animationDelay: allowStagger ? `${70 + Math.min(index, 10) * 32}ms` : undefined
       }}
@@ -475,23 +486,22 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
           : allowStagger
             ? 'home-stagger transition-all duration-300'
             : 'transition-all duration-300'
-      } group spotlight-card relative rounded-[22px] overflow-hidden flex flex-col cursor-pointer hover:-translate-y-1 active:scale-[0.985]`}
+      } group spotlight-card arena-sheen-card relative rounded-[24px] overflow-hidden flex flex-col cursor-pointer hover:-translate-y-1.5 active:scale-[0.985]`}
     >
       {/* SEASONAL TOP RIM & CORNER STICKER PACK */}
       <SeasonalCardTopDecor season={activeSeason} cardIndex={index} />
 
-      {/* MINI CODE / DOCUMENT PREVIEW WINDOW (SWIFT PLAYGROUNDS × CRAFT STYLE) */}
+      {/* BORDERLESS MINI CODE / DOCUMENT PREVIEW WINDOW (PRESERVES CODE PREVIEW 100%) */}
       <div
         style={{
           background:
             activeSeason === 'christmas'
-              ? `radial-gradient(155px circle at 92% 10%, color-mix(in srgb, #38BDF8 15%, transparent), transparent 72%), radial-gradient(130px circle at 10% 90%, color-mix(in srgb, #10B981 10%, transparent), transparent 70%), color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel-alt))`
+              ? `radial-gradient(155px circle at 92% 10%, color-mix(in srgb, #38BDF8 14%, transparent), transparent 72%), color-mix(in srgb, var(--bg-canvas) 54%, var(--bg-panel-alt))`
               : activeSeason === 'tet'
-                ? `radial-gradient(155px circle at 92% 10%, color-mix(in srgb, #F43F5E 15%, transparent), transparent 72%), radial-gradient(130px circle at 10% 90%, color-mix(in srgb, #FBBF24 11%, transparent), transparent 70%), color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel-alt))`
-                : `radial-gradient(150px circle at 92% 10%, color-mix(in srgb, ${item.langTint} 13%, transparent), transparent 72%), color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel-alt))`,
-          boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 4.5%, transparent)'
+                ? `radial-gradient(155px circle at 92% 10%, color-mix(in srgb, #F43F5E 14%, transparent), transparent 72%), color-mix(in srgb, var(--bg-canvas) 54%, var(--bg-panel-alt))`
+                : `radial-gradient(155px circle at 92% 10%, color-mix(in srgb, ${item.langTint} 13%, transparent), transparent 72%), color-mix(in srgb, var(--bg-canvas) 54%, var(--bg-panel-alt))`
         }}
-        className="m-2.5 mb-0 h-[126px] sm:h-[146px] rounded-[15px] overflow-hidden relative flex flex-col select-none"
+        className="m-2.5 mb-0 h-[126px] sm:h-[146px] rounded-[16px] overflow-hidden relative flex flex-col select-none"
       >
         {/* Subtle Miniature Window Header */}
         <div className="px-3 pt-2.5 pb-1.5 flex items-center justify-between gap-2 shrink-0">
@@ -601,7 +611,7 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
           className="pointer-events-none absolute inset-x-0 bottom-0 h-8"
           style={{
             background:
-              'linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel-alt)) 100%)'
+              'linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--bg-canvas) 54%, var(--bg-panel-alt)) 100%)'
           }}
         />
       </div>
@@ -903,6 +913,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenFile,
   onRunActive: _onRunActive,
   onOpenGitHub,
+  onOpenDsaArena,
+  dsaModeEnabled = true,
   githubPendingCount = 0,
   onQuickStart,
   onCreateProject,
@@ -928,6 +940,72 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const { isEn, pick } = useI18n();
   const [filter, setFilter] = useState<ProjectFilter>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [activityTick, setActivityTick] = useState(0);
+
+  useEffect(() => {
+    const onUpdate = () => setActivityTick((t) => t + 1);
+    window.addEventListener('lci:activity-updated', onUpdate);
+    return () => window.removeEventListener('lci:activity-updated', onUpdate);
+  }, []);
+
+  const activitySnapshot = useMemo(() => {
+    void activityTick;
+    const state = loadActivityState();
+    const solvedIds = Object.entries(state.arena).filter(([, p]) => p.solved).length;
+    const streak = computeCurrentStreak(state.days);
+    const totalAc = Object.values(state.days).reduce((s, d) => s + (d.acCount || 0), 0);
+    const nextProblem =
+      DSA_ARENA_PROBLEMS.find((p) => !state.arena[p.id]?.solved) || DSA_ARENA_PROBLEMS[0];
+    let easySolved = 0;
+    let medSolved = 0;
+    let hardSolved = 0;
+    for (const p of DSA_ARENA_PROBLEMS) {
+      if (!state.arena[p.id]?.solved) continue;
+      if (p.difficulty === 'easy') easySolved++;
+      else if (p.difficulty === 'medium') medSolved++;
+      else hardSolved++;
+    }
+
+    // Current Mon..Sun week energy pods
+    const now = new Date();
+    const todayKey = getTodayDateKey(now);
+    const jsDay = now.getDay(); // 0=Sun..6=Sat
+    const diffToMon = jsDay === 0 ? -6 : 1 - jsDay;
+    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMon);
+    const dayLabelsVi = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+    const dayLabelsEn = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+    const weekDays = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+      const dateKey = getTodayDateKey(d);
+      const entry = state.days[dateKey];
+      const score = entry ? (entry.runs || 0) + (entry.acCount || 0) * 3 + (entry.commits || 0) * 2 : 0;
+      return {
+        dateKey,
+        labelVi: dayLabelsVi[i],
+        labelEn: dayLabelsEn[i],
+        isToday: dateKey === todayKey,
+        isFuture: d.getTime() > new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime(),
+        active: score > 0,
+        runs: entry?.runs || 0,
+        acCount: entry?.acCount || 0
+      };
+    });
+    const activeWeekDays = weekDays.filter((w) => w.active).length;
+
+    return {
+      solvedCount: solvedIds,
+      totalProblems: DSA_ARENA_PROBLEMS.length,
+      easySolved,
+      medSolved,
+      hardSolved,
+      nextProblem,
+      streak,
+      bestStreak: Math.max(streak, state.bestStreak || 0),
+      totalAc,
+      weekDays,
+      activeWeekDays
+    };
+  }, [activityTick]);
   const [searchQuery, setSearchQuery] = useState('');
   const [swipedRowId, setSwipedRowId] = useState<string | null>(null);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
@@ -944,6 +1022,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const mainScrollRef = useRef<HTMLElement>(null);
 
   const pinnedSet = useMemo(() => new Set(pinnedPaths), [pinnedPaths]);
+
+  useEffect(() => {
+    if (!actionTarget && !renameTarget) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActionTarget(null);
+        setRenameTarget(null);
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [actionTarget, renameTarget]);
 
   useEffect(() => {
     if (!createMenuOpen) return;
@@ -1125,8 +1215,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     [hasFolders, pick]
   );
 
-  const surfaceShadow =
-    'var(--shadow-card), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 5.5%, transparent)';
+  const surfaceShadow = '0 18px 42px -18px rgba(0, 0, 0, 0.45)';
 
   return (
     <div
@@ -1251,15 +1340,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         style={{
           paddingLeft: 'max(20px, env(safe-area-inset-left))',
           paddingRight: 'max(20px, env(safe-area-inset-right))',
-          paddingBottom: 'calc(84px + max(10px, env(safe-area-inset-bottom)))'
+          paddingBottom: 'calc(84px + max(10px, env(safe-area-inset-bottom)))',
+          WebkitMaskImage:
+            'linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.55) 10px, black 22px, black 100%)',
+          maskImage:
+            'linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.55) 10px, black 22px, black 100%)'
         }}
         className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar"
       >
-        <div className="max-w-[1120px] mx-auto pt-4 sm:pt-7 space-y-6">
+        <div className="max-w-[1120px] mx-auto pt-6 sm:pt-7 space-y-6">
           {/* ===== SECTION 1: SERENE EDITORIAL HEADER + 2 SCULPTED ACTIONS ===== */}
           <section
             style={{ transitionDelay: splashPhase !== 'done' ? '85ms' : undefined }}
-            className="home-reveal-item flex flex-col sm:flex-row sm:items-end justify-between gap-4 relative z-20"
+            className="home-reveal-item flex flex-col sm:flex-row sm:items-end justify-between gap-4 relative z-30"
           >
             <div className="min-w-0">
               {((workspaces &&
@@ -1296,22 +1389,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           onApplyWallpaperPreset?.(hasSeasonalWp ? 'none' : targetWp)
                         }
                         style={{
-                          backgroundColor:
+                          background:
                             activeSeason === 'christmas'
-                              ? 'color-mix(in srgb, #38BDF8 12%, var(--bg-panel))'
-                              : 'color-mix(in srgb, #F43F5E 12%, var(--bg-panel))',
+                              ? 'radial-gradient(150px circle at 14% 50%, rgba(56, 189, 248, 0.22), transparent 72%), radial-gradient(120px circle at 92% 50%, rgba(16, 185, 129, 0.16), transparent 72%), var(--bg-panel)'
+                              : 'radial-gradient(150px circle at 14% 50%, rgba(244, 63, 94, 0.22), transparent 72%), radial-gradient(120px circle at 92% 50%, rgba(251, 191, 36, 0.18), transparent 72%), var(--bg-panel)',
                           color: 'var(--text-primary)',
-                          boxShadow:
-                            'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)'
+                          boxShadow: '0 10px 26px -12px rgba(0, 0, 0, 0.45)'
                         }}
-                        className="h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 hover:brightness-105 active:scale-95 transition-all"
+                        className="arena-sheen-card h-8 pl-2.5 pr-2 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 overflow-hidden hover:-translate-y-0.5 hover:brightness-110 active:scale-95 transition-all"
                         title={
                           hasSeasonalWp
                             ? pick('Tắt hình nền lễ hội', 'Turn off festive wallpaper')
                             : pick('Thử hình nền lễ hội ngay', 'Try matching festive wallpaper')
                         }
                       >
-                        <span aria-hidden="true">
+                        <span aria-hidden="true" className="text-[13px] leading-none">
                           {activeSeason === 'christmas' ? '🎄' : '🧧'}
                         </span>
                         <span>
@@ -1321,13 +1413,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         </span>
                         {onApplyWallpaperPreset && (
                           <span
-                            className="text-[10px] opacity-65 hidden sm:inline"
-                            style={{ color: 'var(--text-secondary)' }}
+                            style={{
+                              backgroundColor: hasSeasonalWp
+                                ? 'color-mix(in srgb, var(--accent-primary) 22%, transparent)'
+                                : 'color-mix(in srgb, var(--text-primary) 9%, transparent)',
+                              color: hasSeasonalWp
+                                ? 'var(--accent-primary)'
+                                : 'var(--text-secondary)'
+                            }}
+                            className="px-2 py-0.5 rounded-full text-[10px] font-semibold hidden sm:inline"
                           >
-                            ·{' '}
                             {hasSeasonalWp
-                              ? pick('Đang bật nền', 'Wallpaper on')
-                              : pick('Bật nền', 'Try bg')}
+                              ? pick('Đang bật nền', 'BG On')
+                              : pick('Bật nền', 'Try BG')}
                           </span>
                         )}
                       </button>
@@ -1398,12 +1496,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 {createMenuOpen && (
                   <div
                     style={{
-                      backgroundColor: 'var(--bg-panel)',
+                      background:
+                        'radial-gradient(240px circle at 85% 0%, color-mix(in srgb, var(--accent-primary) 13%, transparent), transparent 70%), var(--bg-panel)',
                       color: 'var(--text-primary)',
-                      boxShadow:
-                        '0 22px 54px -14px rgba(0,0,0,0.45), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)'
+                      boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.6)'
                     }}
-                    className="absolute right-0 mt-2 w-[276px] rounded-[20px] p-2 z-50 backdrop-blur-2xl ios-modal-enter origin-top-right"
+                    className="absolute right-0 mt-2 w-[276px] rounded-[22px] p-2.5 z-50 backdrop-blur-2xl arena-modal-bloom origin-top-right"
                   >
                     <button
                       type="button"
@@ -1504,6 +1602,532 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
           </section>
 
+          {/* ===== SECTION 1.5: BORDERLESS BENTO — PHÒNG LUYỆN DSA + TECH-CARTOON STREAK ===== */}
+          {onOpenDsaArena && (
+            <section
+              aria-disabled={!dsaModeEnabled}
+              style={{ transitionDelay: splashPhase !== 'done' ? '115ms' : undefined }}
+              className={`home-reveal-item relative z-10 grid grid-cols-1 md:grid-cols-12 gap-4 ${
+                dsaModeEnabled ? '' : 'pointer-events-none select-none'
+              }`}
+            >
+              {/* CARD 1: BORDERLESS SEAMLESS PHÒNG LUYỆN DSA C/C++ */}
+              <div
+                role="button"
+                tabIndex={dsaModeEnabled ? 0 : -1}
+                aria-disabled={!dsaModeEnabled}
+                onPointerMove={dsaModeEnabled ? handleSpotlightMove : undefined}
+                onPointerLeave={dsaModeEnabled ? handleSpotlightLeave : undefined}
+                onClick={dsaModeEnabled ? onOpenDsaArena : undefined}
+                onKeyDown={(e) => {
+                  if (!dsaModeEnabled) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onOpenDsaArena();
+                  }
+                }}
+                style={{
+                  background:
+                    activeSeason === 'christmas'
+                      ? 'radial-gradient(320px circle at 88% 10%, rgba(56, 189, 248, 0.16), transparent 68%), radial-gradient(260px circle at 8% 96%, rgba(16, 185, 129, 0.14), transparent 66%), var(--bg-panel)'
+                      : activeSeason === 'tet'
+                        ? 'radial-gradient(320px circle at 88% 10%, rgba(244, 63, 94, 0.16), transparent 68%), radial-gradient(260px circle at 8% 96%, rgba(251, 191, 36, 0.14), transparent 66%), var(--bg-panel)'
+                        : 'radial-gradient(320px circle at 88% 10%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 68%), radial-gradient(220px circle at 10% 95%, color-mix(in srgb, var(--accent-primary) 9%, transparent), transparent 65%), var(--bg-panel)',
+                  boxShadow: '0 18px 42px -18px rgba(0, 0, 0, 0.45)',
+                  opacity: dsaModeEnabled ? 1 : 0.4,
+                  filter: dsaModeEnabled ? undefined : 'grayscale(0.68) saturate(0.55)'
+                }}
+                className={`md:col-span-7 relative rounded-[24px] overflow-hidden p-5 transition-all duration-300 flex flex-col justify-between gap-4 ${
+                  dsaModeEnabled
+                    ? 'group spotlight-card arena-sheen-card cursor-pointer hover:-translate-y-1 active:scale-[0.99]'
+                    : 'cursor-not-allowed'
+                }`}
+              >
+                <SeasonalCardTopDecor season={activeSeason} cardIndex={0} />
+
+                {/* Subtle Floating Holographic Algorithm Nodes Backdrop */}
+                <svg
+                  width="110"
+                  height="96"
+                  viewBox="0 0 110 96"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-2 right-24 opacity-[0.1] group-hover:opacity-[0.18] arena-sticker-bob transition-opacity"
+                >
+                  <line x1="20" y1="68" x2="54" y2="24" stroke="var(--accent-primary)" strokeWidth="2.5" strokeLinecap="round" />
+                  <line x1="54" y1="24" x2="88" y2="62" stroke="var(--accent-primary)" strokeWidth="2.5" strokeLinecap="round" />
+                  <line x1="20" y1="68" x2="88" y2="62" stroke="var(--accent-primary)" strokeWidth="1.6" strokeDasharray="4 4" />
+                  <circle cx="54" cy="24" r="9" fill="var(--accent-primary)" />
+                  <circle cx="20" cy="68" r="7" fill="var(--accent-primary)" opacity="0.72" />
+                  <circle cx="88" cy="62" r="7" fill="var(--accent-primary)" opacity="0.72" />
+                </svg>
+
+                {/* Header Row */}
+                <div
+                  className={`flex items-start justify-between gap-3 relative z-10 ${
+                    activeSeason !== 'none' ? 'pr-9' : ''
+                  }`}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span
+                        style={{ color: 'var(--accent-primary)' }}
+                        className="text-[11px] font-bold uppercase tracking-[0.08em] inline-flex items-center gap-1.5"
+                      >
+                        <Trophy size={12} />
+                        <span>DSA Arena · C/C++</span>
+                      </span>
+                      <span
+                        style={{ color: 'var(--text-secondary)' }}
+                        className="text-[11px] font-mono opacity-55"
+                      >
+                        7 {pick('chuyên đề', 'tracks')}
+                      </span>
+                    </div>
+
+                    <h2
+                      className="text-[19px] sm:text-[20px] font-bold tracking-[-0.02em] leading-snug"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      {pick('Phòng Luyện Thuật Toán Offline', 'Offline DSA Practice Arena')}
+                    </h2>
+                  </div>
+
+                  <span
+                    style={{
+                      backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 55%, var(--bg-panel-alt))',
+                      color: 'var(--text-primary)'
+                    }}
+                    className="px-3 py-1 rounded-full font-mono text-[11.5px] font-bold tabular-nums shrink-0"
+                  >
+                    {activitySnapshot.solvedCount}
+                    <span className="opacity-45">/{activitySnapshot.totalProblems} AC</span>
+                  </span>
+                </div>
+
+                {/* Borderless Frosted Next-Up Bar */}
+                {activitySnapshot.nextProblem && (
+                  <div
+                    style={{
+                      backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 48%, var(--bg-panel-alt))'
+                    }}
+                    className="relative z-10 px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-2.5 group-hover:brightness-105 transition-all"
+                  >
+                    <div className="min-w-0 flex items-center gap-2.5">
+                      <span className="relative flex h-2 w-2 shrink-0">
+                        {dsaModeEnabled && (
+                          <span
+                            style={{ backgroundColor: 'var(--accent-primary)' }}
+                            className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-60"
+                          />
+                        )}
+                        <span
+                          style={{ backgroundColor: 'var(--accent-primary)' }}
+                          className="relative inline-flex rounded-full h-2 w-2"
+                        />
+                      </span>
+                      <span className="text-[11.5px] opacity-55 shrink-0 hidden sm:inline">
+                        {pick('Tiếp theo:', 'Next up:')}
+                      </span>
+                      <span
+                        className="text-[12.5px] font-semibold truncate"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {activitySnapshot.nextProblem.code} · {activitySnapshot.nextProblem.title}
+                      </span>
+                    </div>
+                    <span
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, var(--accent-primary) 14%, transparent)',
+                        color: 'var(--accent-primary)'
+                      }}
+                      className="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-semibold shrink-0"
+                    >
+                      {activitySnapshot.nextProblem.targetComplexity}
+                    </span>
+                  </div>
+                )}
+
+                {/* Seamless Footer Progress & Glowing CTA */}
+                <div className="relative z-10 flex items-center justify-between gap-3 pt-0.5">
+                  <div className="flex-1 min-w-0 space-y-2 max-w-[260px]">
+                    <div className="w-full h-1.5 rounded-full bg-black/20 dark:bg-white/10 overflow-hidden">
+                      <div
+                        style={{
+                          width: `${Math.max(
+                            activitySnapshot.solvedCount > 0 ? 5 : 0,
+                            Math.round(
+                              (activitySnapshot.solvedCount /
+                                Math.max(1, activitySnapshot.totalProblems)) *
+                                100
+                            )
+                          )}%`,
+                          background:
+                            'linear-gradient(90deg, var(--accent-primary), #38BDF8)'
+                        }}
+                        className="h-full rounded-full transition-all duration-700"
+                      />
+                    </div>
+                    <div className="flex items-center gap-3 text-[11px] font-mono opacity-80 tabular-nums">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                        {activitySnapshot.easySolved}/15
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                        {activitySnapshot.medSolved}/20
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+                        {activitySnapshot.hardSolved}/5
+                      </span>
+                    </div>
+                  </div>
+
+                  <span
+                    style={
+                      dsaModeEnabled
+                        ? {
+                            backgroundColor: 'var(--accent-primary)',
+                            color: '#FFFFFF',
+                            boxShadow:
+                              '0 8px 20px -6px color-mix(in srgb, var(--accent-primary) 65%, transparent)'
+                          }
+                        : {
+                            backgroundColor: 'var(--bg-panel-alt)',
+                            color: 'var(--text-secondary)'
+                          }
+                    }
+                    className={`h-9 px-4 rounded-full text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition-all shrink-0 ${
+                      dsaModeEnabled ? 'group-hover:brightness-110 group-hover:scale-[1.03] active:scale-95' : ''
+                    }`}
+                  >
+                    {dsaModeEnabled ? (
+                      <>
+                        <span>{pick('Vào luyện', 'Open Arena')}</span>
+                        <ArrowUpRight
+                          size={14}
+                          className="transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <Lock size={12.5} />
+                        <span>{pick('Đang tắt', 'Disabled')}</span>
+                      </>
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              {/* CARD 2: TECH-CARTOON CYBER-BOT STREAK & 7-DAY ENERGY PODS (BORDERLESS!) */}
+              <div
+                onPointerMove={dsaModeEnabled ? handleSpotlightMove : undefined}
+                onPointerLeave={dsaModeEnabled ? handleSpotlightLeave : undefined}
+                style={{
+                  background:
+                    activitySnapshot.streak > 0
+                      ? 'radial-gradient(240px circle at 16% 18%, rgba(245, 158, 11, 0.2), transparent 68%), radial-gradient(220px circle at 92% 92%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 68%), var(--bg-panel)'
+                      : 'radial-gradient(240px circle at 16% 18%, rgba(56, 189, 248, 0.16), transparent 68%), radial-gradient(220px circle at 90% 90%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 68%), var(--bg-panel)',
+                  boxShadow: '0 18px 42px -18px rgba(0, 0, 0, 0.45)',
+                  opacity: dsaModeEnabled ? 1 : 0.4,
+                  filter: dsaModeEnabled ? undefined : 'grayscale(0.68) saturate(0.55)'
+                }}
+                className={`md:col-span-5 relative rounded-[24px] overflow-hidden p-5 flex flex-col justify-between gap-4 transition-all duration-300 ${
+                  dsaModeEnabled ? 'group spotlight-card arena-sheen-card hover:-translate-y-1' : ''
+                }`}
+              >
+                <SeasonalCardTopDecor season={activeSeason} cardIndex={2} />
+
+                {/* Top: Animated Tech-Cartoon Cyber-Flame Bot Mascot + Streak Counter */}
+                <div
+                  className={`flex items-center gap-3.5 relative z-10 ${
+                    activeSeason !== 'none' ? 'pr-8' : ''
+                  }`}
+                >
+                  {/* Handcrafted Animated Tech-Cartoon Mascot ("Sparky Code-Flame Bot") */}
+                  <div className="relative w-[66px] h-[66px] shrink-0 flex items-center justify-center">
+                    <svg
+                      viewBox="0 0 80 80"
+                      className="w-[66px] h-[66px] overflow-visible"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <linearGradient id="cyberFlameBody" x1="0%" y1="0%" x2="100%" y2="100%">
+                          <stop
+                            offset="0%"
+                            stopColor={activitySnapshot.streak > 0 ? '#FDE047' : '#38BDF8'}
+                          />
+                          <stop
+                            offset="55%"
+                            stopColor={activitySnapshot.streak > 0 ? '#F97316' : '#10B981'}
+                          />
+                          <stop
+                            offset="100%"
+                            stopColor={activitySnapshot.streak > 0 ? '#FB7185' : '#0EA5E9'}
+                          />
+                        </linearGradient>
+                        <radialGradient id="cyberFlameAura" cx="50%" cy="50%" r="50%">
+                          <stop
+                            offset="0%"
+                            stopColor={activitySnapshot.streak > 0 ? '#F59E0B' : '#38BDF8'}
+                            stopOpacity="0.45"
+                          />
+                          <stop
+                            offset="100%"
+                            stopColor={activitySnapshot.streak > 0 ? '#F59E0B' : '#10B981'}
+                            stopOpacity="0"
+                          />
+                        </radialGradient>
+                      </defs>
+
+                      {/* Pulsing Cyber Plasma Glow */}
+                      <circle
+                        cx="40"
+                        cy="42"
+                        r="32"
+                        fill="url(#cyberFlameAura)"
+                        className="arena-glow-pulse"
+                      />
+
+                      {/* Rotating Holographic Orbit Ring + Nodes */}
+                      <g className="arena-orbit-spin">
+                        <circle
+                          cx="40"
+                          cy="42"
+                          r="32"
+                          fill="none"
+                          stroke={activitySnapshot.streak > 0 ? '#FBBF24' : '#38BDF8'}
+                          strokeWidth="1.4"
+                          strokeDasharray="6 6 2 6"
+                          opacity="0.52"
+                        />
+                        <circle
+                          cx="72"
+                          cy="42"
+                          r="3"
+                          fill={activitySnapshot.streak > 0 ? '#FDE047' : '#38BDF8'}
+                        />
+                        <circle
+                          cx="14"
+                          cy="24"
+                          r="2.2"
+                          fill={activitySnapshot.streak > 0 ? '#FB7185' : '#34D399'}
+                        />
+                      </g>
+
+                      {/* Levitating Cute Tech-Cartoon Bot */}
+                      <g className="arena-mascot-float">
+                        {/* Cute Cyber Antenna */}
+                        <line
+                          x1="40"
+                          y1="14"
+                          x2="40"
+                          y2="20"
+                          stroke="url(#cyberFlameBody)"
+                          strokeWidth="2.4"
+                          strokeLinecap="round"
+                        />
+                        <circle
+                          cx="40"
+                          cy="11.5"
+                          r="3.2"
+                          fill={activitySnapshot.streak > 0 ? '#FDE047' : '#38BDF8'}
+                        />
+
+                        {/* Playful Flame-Crest Rounded Robot Head */}
+                        <path
+                          d="M40 17 C49 17, 58 24, 59 35 C60 47, 53 59, 40 60 C27 59, 20 47, 21 35 C22 24, 31 17, 40 17 Z"
+                          fill="url(#cyberFlameBody)"
+                        />
+                        {/* Glossy Cartoon Highlight */}
+                        <ellipse
+                          cx="31"
+                          cy="25"
+                          rx="5"
+                          ry="2.6"
+                          transform="rotate(-24 31 25)"
+                          fill="#FFFFFF"
+                          opacity="0.45"
+                        />
+
+                        {/* Side Ear Cyber Pods */}
+                        <rect x="16.5" y="34" width="5" height="11" rx="2.5" fill="#0F172A" opacity="0.72" />
+                        <rect x="58.5" y="34" width="5" height="11" rx="2.5" fill="#0F172A" opacity="0.72" />
+
+                        {/* Dark Glass Visor Screen */}
+                        <rect
+                          x="25"
+                          y="30"
+                          width="30"
+                          height="20"
+                          rx="9.5"
+                          fill="#091319"
+                        />
+
+                        {/* Cute Blinking Neon Eyes */}
+                        <g className="arena-mascot-blink">
+                          <rect
+                            x="31.5"
+                            y="35.5"
+                            width="4.8"
+                            height="6.8"
+                            rx="2.4"
+                            fill={activitySnapshot.streak > 0 ? '#FDE047' : '#38BDF8'}
+                          />
+                          <rect
+                            x="43.7"
+                            y="35.5"
+                            width="4.8"
+                            height="6.8"
+                            rx="2.4"
+                            fill={activitySnapshot.streak > 0 ? '#FDE047' : '#38BDF8'}
+                          />
+                          <circle cx="33" cy="37.2" r="1.1" fill="#FFFFFF" />
+                          <circle cx="45.2" cy="37.2" r="1.1" fill="#FFFFFF" />
+                        </g>
+
+                        {/* Cute Rosy Cyber Cheeks + Happy Smile */}
+                        <ellipse cx="29.5" cy="43.5" rx="2" ry="1.2" fill="#FB7185" opacity="0.65" />
+                        <ellipse cx="50.5" cy="43.5" rx="2" ry="1.2" fill="#FB7185" opacity="0.65" />
+                        <path
+                          d="M36.8 44.2 Q 40 47.2, 43.2 44.2"
+                          fill="none"
+                          stroke="#A7F3D0"
+                          strokeWidth="1.7"
+                          strokeLinecap="round"
+                        />
+                      </g>
+                    </svg>
+                  </div>
+
+                  {/* Crisp Counter + Status Pill */}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-baseline gap-1.5">
+                      <span
+                        className="text-[28px] font-extrabold font-mono tabular-nums leading-none tracking-tight"
+                        style={{
+                          color: activitySnapshot.streak > 0 ? '#FBBF24' : 'var(--text-primary)'
+                        }}
+                      >
+                        {activitySnapshot.streak}
+                      </span>
+                      <span
+                        className="text-[12.5px] font-semibold"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {pick('ngày liên tiếp', 'day streak')}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span
+                        style={{
+                          backgroundColor:
+                            activitySnapshot.streak > 0
+                              ? 'rgba(245, 158, 11, 0.16)'
+                              : 'color-mix(in srgb, var(--accent-primary) 15%, transparent)',
+                          color: activitySnapshot.streak > 0 ? '#FBBF24' : 'var(--accent-primary)'
+                        }}
+                        className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1"
+                      >
+                        <Zap size={10} fill="currentColor" />
+                        <span>
+                          {activitySnapshot.streak > 0
+                            ? pick('Đang giữ chuỗi!', 'On fire!')
+                            : pick('Sẵn sàng châm lửa', 'Ready to spark')}
+                        </span>
+                      </span>
+                      <span
+                        className="text-[10.5px] font-mono opacity-60 tabular-nums"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {pick(
+                          `Kỷ lục ${activitySnapshot.bestStreak} · ${activitySnapshot.totalAc} AC`,
+                          `Best ${activitySnapshot.bestStreak} · ${activitySnapshot.totalAc} AC`
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bottom: 7-Day Cyber Energy Pods (T2 -> CN) — Clean, Alive, Borderless */}
+                <div
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 45%, var(--bg-panel-alt))'
+                  }}
+                  className="relative z-10 rounded-2xl px-3.5 py-3 space-y-2"
+                >
+                  <div className="grid grid-cols-7 gap-2">
+                    {activitySnapshot.weekDays.map((day) => {
+                      return (
+                        <div
+                          key={day.dateKey}
+                          className="flex flex-col items-center gap-1.5"
+                          title={`${day.dateKey}: ${day.runs} runs · ${day.acCount} AC`}
+                        >
+                          <div
+                            style={{
+                              background: day.active
+                                ? 'linear-gradient(180deg, #34D399 0%, var(--accent-primary) 100%)'
+                                : day.isToday
+                                  ? 'color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel))'
+                                  : 'color-mix(in srgb, var(--text-primary) 7%, transparent)',
+                              boxShadow: day.active
+                                ? '0 4px 12px -2px color-mix(in srgb, var(--accent-primary) 65%, transparent)'
+                                : day.isToday
+                                  ? '0 0 0 2px color-mix(in srgb, var(--accent-primary) 45%, transparent)'
+                                  : undefined
+                            }}
+                            className={`w-full max-w-[32px] h-8 rounded-xl flex items-center justify-center transition-all duration-300 hover:scale-110 ${
+                              day.isFuture ? 'opacity-45' : ''
+                            }`}
+                          >
+                            {day.active ? (
+                              <Zap size={13} fill="#FFFFFF" color="#FFFFFF" />
+                            ) : day.isToday ? (
+                              <span
+                                style={{ backgroundColor: 'var(--accent-primary)' }}
+                                className="w-2 h-2 rounded-full animate-pulse"
+                              />
+                            ) : (
+                              <span className="w-2.5 h-[2.5px] rounded-full bg-current opacity-20" />
+                            )}
+                          </div>
+                          <span
+                            style={{
+                              color: day.isToday
+                                ? 'var(--accent-primary)'
+                                : day.active
+                                  ? 'var(--text-primary)'
+                                  : 'var(--text-secondary)'
+                            }}
+                            className={`text-[10px] font-mono leading-none ${
+                              day.isToday || day.active ? 'font-bold' : 'opacity-55'
+                            }`}
+                          >
+                            {pick(day.labelVi, day.labelEn)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[10px] opacity-60 pt-0.5">
+                    <span style={{ color: 'var(--text-secondary)' }}>
+                      {pick('Năng lượng tuần này', 'Weekly energy')}
+                    </span>
+                    <span
+                      className="font-mono font-semibold tabular-nums"
+                      style={{ color: 'var(--accent-primary)' }}
+                    >
+                      {activitySnapshot.activeWeekDays}/7 {pick('ngày', 'days')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* ===== SECTION 2: QUIET FILTER STRIP + PLAYGROUNDS CARD GALLERY ===== */}
           <section
             style={{ transitionDelay: splashPhase !== 'done' ? '145ms' : undefined }}
@@ -1537,9 +2161,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 <div
                   style={{
-                    backgroundColor: 'var(--bg-panel)',
-                    boxShadow:
-                      'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 5.5%, transparent)'
+                    backgroundColor: 'var(--bg-panel)'
                   }}
                   className="w-40 sm:w-52 h-8 px-3 rounded-full flex items-center gap-2 transition-shadow focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/35"
                 >
@@ -1571,9 +2193,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 {/* Subtle Grid / List View Switcher */}
                 <div
                   style={{
-                    backgroundColor: 'var(--bg-panel)',
-                    boxShadow:
-                      'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 5.5%, transparent)'
+                    backgroundColor: 'var(--bg-panel)'
                   }}
                   className="p-0.5 rounded-full flex items-center gap-0.5 shrink-0"
                 >
@@ -1650,7 +2270,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         background: `radial-gradient(150px circle at 90% 10%, color-mix(in srgb, ${starter.tint} 12%, transparent), transparent 72%), var(--bg-panel)`,
                         boxShadow: surfaceShadow
                       }}
-                      className="rounded-[22px] p-5 text-left flex flex-col justify-between gap-6 hover:-translate-y-1 active:scale-[0.98] transition-all duration-300"
+                      className="arena-sheen-card rounded-[24px] p-5 text-left flex flex-col justify-between gap-6 hover:-translate-y-1.5 active:scale-[0.98] transition-all duration-300 overflow-hidden"
                     >
                       <div
                         style={{ backgroundColor: 'var(--bg-panel-alt)' }}
@@ -1891,83 +2511,135 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
       </nav>
 
-      {/* BORDERLESS APPLE ACTION SHEET FOR PROJECT OPTIONS */}
+      {/* BORDERLESS SCULPTED BENTO FILE ACTION SHEET */}
       {actionTarget && (
         <div
           onClick={() => setActionTarget(null)}
           style={{
             paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
-            paddingLeft: 'max(12px, env(safe-area-inset-left))',
-            paddingRight: 'max(12px, env(safe-area-inset-right))'
+            paddingLeft: 'max(14px, env(safe-area-inset-left))',
+            paddingRight: 'max(14px, env(safe-area-inset-right))'
           }}
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-md flex items-end sm:items-center justify-center pt-3 ios-backdrop-enter"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-end sm:items-center justify-center pt-3 ios-backdrop-enter"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
-              backgroundColor: 'var(--bg-panel)',
+              background: `radial-gradient(280px circle at 14% 0%, color-mix(in srgb, ${actionTarget.langTint} 20%, transparent), transparent 72%), radial-gradient(220px circle at 92% 100%, color-mix(in srgb, var(--accent-primary) 10%, transparent), transparent 70%), var(--bg-panel)`,
               color: 'var(--text-primary)',
-              boxShadow:
-                '0 24px 60px -16px rgba(0,0,0,0.45), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)'
+              boxShadow: '0 32px 80px -18px rgba(0, 0, 0, 0.62)'
             }}
-            className="w-full max-w-sm rounded-[24px] overflow-hidden ios-modal-enter"
+            className="w-full max-w-[360px] rounded-[28px] p-4 space-y-3 overflow-hidden arena-modal-bloom"
           >
-            <div className="sm:hidden pt-2.5 pb-1 flex justify-center">
+            {/* Mobile Sheet Handle */}
+            <div className="sm:hidden -mt-1 pb-0.5 flex justify-center">
               <span
-                className="w-9 h-1 rounded-full opacity-30"
+                className="w-10 h-1 rounded-full opacity-25"
                 style={{ backgroundColor: 'var(--text-secondary)' }}
               />
             </div>
 
-            <div
-              style={{
-                borderBottom: '1px solid color-mix(in srgb, var(--text-primary) 6%, transparent)'
-              }}
-              className="px-4 py-3.5 flex items-center justify-between gap-3"
-            >
+            {/* Borderless File Identity Header */}
+            <div className="flex items-center justify-between gap-3 px-0.5">
               <div className="flex items-center gap-3 min-w-0">
                 <div
-                  style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                  className="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0"
+                  style={{
+                    background: `radial-gradient(48px circle at 30% 25%, color-mix(in srgb, ${actionTarget.langTint} 26%, transparent), transparent 75%), var(--bg-panel-alt)`,
+                    boxShadow: '0 10px 24px -12px rgba(0, 0, 0, 0.5)'
+                  }}
+                  className="w-12 h-12 rounded-[16px] flex items-center justify-center shrink-0"
                 >
                   {actionTarget.isFolder ? (
-                    <BlueFolderIcon size="w-5 h-4" />
+                    <BlueFolderIcon size="w-6 h-5" />
                   ) : (
-                    <FileTypeIcon fileName={actionTarget.name} size={20} />
+                    <FileTypeIcon fileName={actionTarget.name} size={24} />
                   )}
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[14px] font-semibold truncate">{actionTarget.name}</div>
-                  <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                    {actionTarget.timeLabel} · {actionTarget.sizeLabel}
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[15px] font-bold tracking-[-0.015em] truncate">
+                      {actionTarget.name}
+                    </span>
+                    {actionTarget.isPinned && (
+                      <Pin size={11} className="text-amber-400 fill-amber-400/75 shrink-0" />
+                    )}
+                  </div>
+                  <div
+                    className="flex items-center gap-1.5 mt-1 text-[11px] flex-wrap"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    <span
+                      style={{
+                        backgroundColor: `color-mix(in srgb, ${actionTarget.langTint} 16%, var(--bg-panel-alt))`,
+                        color: actionTarget.langTint
+                      }}
+                      className="px-2 py-0.5 rounded-full text-[9.5px] font-bold uppercase tracking-wider shrink-0"
+                    >
+                      {actionTarget.isFolder
+                        ? `${actionTarget.fileCount} ${pick('tệp', 'files')}`
+                        : actionTarget.langBadge}
+                    </span>
+                    <span className="opacity-75 truncate">
+                      {actionTarget.timeLabel} · {actionTarget.sizeLabel}
+                    </span>
                   </div>
                 </div>
               </div>
+
               <button
                 type="button"
                 onClick={() => setActionTarget(null)}
                 style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-                className="w-7 h-7 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] transition-colors shrink-0"
+                className="w-8 h-8 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 transition-all shrink-0"
+                aria-label={pick('Đóng', 'Close')}
               >
                 <X size={14} />
               </button>
             </div>
 
-            <div className="p-2 space-y-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const t = actionTarget;
-                  setActionTarget(null);
-                  if (t.entryFile) onOpenFile(t.entryFile);
-                  else onOpenProjects();
+            {/* Subtle Code Snippet Peek (when file has content) */}
+            {!actionTarget.isFolder && actionTarget.previewSummary && (
+              <div
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 55%, var(--bg-panel-alt))',
+                  color: 'var(--text-secondary)'
                 }}
-                className="w-full px-3.5 py-2.5 rounded-[14px] text-[13.5px] font-medium flex items-center gap-3 hover:bg-[var(--bg-panel-alt)] transition-colors"
+                className="px-3 py-2 rounded-[14px] font-mono text-[11px] truncate opacity-80"
               >
-                <ExternalLink size={15.5} style={{ color: 'var(--accent-primary)' }} />
-                <span>{pick('Mở trong trình soạn thảo', 'Open in Editor')}</span>
-              </button>
+                {actionTarget.previewSummary}
+              </div>
+            )}
 
+            {/* Primary Hero CTA Pill */}
+            <button
+              type="button"
+              onClick={() => {
+                const t = actionTarget;
+                setActionTarget(null);
+                if (t.entryFile) onOpenFile(t.entryFile);
+                else onOpenProjects();
+              }}
+              style={{
+                backgroundColor: 'var(--accent-primary)',
+                color: '#FFFFFF',
+                boxShadow: '0 12px 28px -10px var(--accent-glow)'
+              }}
+              className="arena-sheen-card group w-full h-11 px-4 rounded-[16px] text-[13.5px] font-bold flex items-center justify-between gap-2 hover:brightness-110 active:scale-[0.98] transition-all overflow-hidden"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <ExternalLink size={15.5} className="shrink-0" />
+                <span className="truncate">
+                  {pick('Mở trong trình soạn thảo', 'Open in Editor')}
+                </span>
+              </span>
+              <ArrowUpRight
+                size={15.5}
+                className="shrink-0 opacity-85 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform"
+              />
+            </button>
+
+            {/* 3-Tile Sculpted Bento Quick Actions */}
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -1975,17 +2647,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   setActionTarget(null);
                   onTogglePin(t.path);
                 }}
-                className="w-full px-3.5 py-2.5 rounded-[14px] text-[13.5px] font-medium flex items-center gap-3 hover:bg-[var(--bg-panel-alt)] transition-colors"
+                style={{
+                  background: actionTarget.isPinned
+                    ? 'radial-gradient(90px circle at 50% 0%, rgba(245, 158, 11, 0.22), transparent 75%), var(--bg-panel-alt)'
+                    : 'var(--bg-panel-alt)'
+                }}
+                className="group rounded-[18px] px-2 py-3 flex flex-col items-center justify-center gap-2 hover:-translate-y-0.5 hover:brightness-110 active:scale-95 transition-all"
               >
-                {actionTarget.isPinned ? (
-                  <PinOff size={15.5} className="text-amber-400" />
-                ) : (
-                  <Pin size={15.5} className="text-amber-400" />
-                )}
-                <span>
-                  {actionTarget.isPinned
-                    ? pick('Bỏ ghim', 'Unpin')
-                    : pick('Ghim lên đầu danh sách', 'Pin to top')}
+                <span
+                  style={{
+                    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                    color: '#F59E0B'
+                  }}
+                  className="w-9 h-9 rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform"
+                >
+                  {actionTarget.isPinned ? <PinOff size={16} /> : <Pin size={16} />}
+                </span>
+                <span className="text-[11.5px] font-semibold truncate max-w-full">
+                  {actionTarget.isPinned ? pick('Bỏ ghim', 'Unpin') : pick('Ghim lên', 'Pin')}
                 </span>
               </button>
 
@@ -1997,10 +2676,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   setRenameTarget(t);
                   setRenameValue(t.name);
                 }}
-                className="w-full px-3.5 py-2.5 rounded-[14px] text-[13.5px] font-medium flex items-center gap-3 hover:bg-[var(--bg-panel-alt)] transition-colors"
+                style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                className="group rounded-[18px] px-2 py-3 flex flex-col items-center justify-center gap-2 hover:-translate-y-0.5 hover:brightness-110 active:scale-95 transition-all"
               >
-                <Pencil size={15.5} className="text-violet-400" />
-                <span>{pick('Đổi tên', 'Rename')}</span>
+                <span
+                  style={{
+                    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+                    color: '#A78BFA'
+                  }}
+                  className="w-9 h-9 rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform"
+                >
+                  <Pencil size={15.5} />
+                </span>
+                <span className="text-[11.5px] font-semibold truncate max-w-full">
+                  {pick('Đổi tên', 'Rename')}
+                </span>
               </button>
 
               <button
@@ -2010,36 +2700,45 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   setActionTarget(null);
                   onExportProjectZip(t.path, t.isFolder);
                 }}
-                className="w-full px-3.5 py-2.5 rounded-[14px] text-[13.5px] font-medium flex items-center gap-3 hover:bg-[var(--bg-panel-alt)] transition-colors"
+                style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                className="group rounded-[18px] px-2 py-3 flex flex-col items-center justify-center gap-2 hover:-translate-y-0.5 hover:brightness-110 active:scale-95 transition-all"
               >
-                <FileArchive size={15.5} className="text-emerald-400" />
-                <span>{pick('Xuất tệp .ZIP', 'Export .ZIP')}</span>
-              </button>
-
-              <div
-                className="pt-1 mt-1"
-                style={{
-                  borderTop: '1px solid color-mix(in srgb, var(--text-primary) 6%, transparent)'
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    const t = actionTarget;
-                    setActionTarget(null);
-                    onDeleteEntry(t.path);
+                <span
+                  style={{
+                    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                    color: '#34D399'
                   }}
-                  className="w-full px-3.5 py-2.5 rounded-[14px] text-[13.5px] font-semibold flex items-center gap-3 text-rose-400 hover:bg-rose-500/12 transition-colors"
+                  className="w-9 h-9 rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform"
                 >
-                  <Trash2 size={15.5} />
-                  <span>
-                    {actionTarget.isFolder
-                      ? pick('Xóa dự án', 'Delete project')
-                      : pick('Xóa tệp', 'Delete file')}
-                  </span>
-                </button>
-              </div>
+                  <FileArchive size={16} />
+                </span>
+                <span className="text-[11.5px] font-semibold truncate max-w-full">
+                  {pick('Xuất .ZIP', 'Export ZIP')}
+                </span>
+              </button>
             </div>
+
+            {/* Borderless Separated Danger Pill */}
+            <button
+              type="button"
+              onClick={() => {
+                const t = actionTarget;
+                setActionTarget(null);
+                onDeleteEntry(t.path);
+              }}
+              style={{
+                backgroundColor: 'rgba(244, 63, 94, 0.11)',
+                color: '#FB7185'
+              }}
+              className="w-full h-10 px-3.5 rounded-[16px] text-[13px] font-semibold flex items-center justify-center gap-2 hover:bg-rose-500/20 active:scale-[0.98] transition-all"
+            >
+              <Trash2 size={14.5} />
+              <span>
+                {actionTarget.isFolder
+                  ? pick('Xóa dự án này', 'Delete project')
+                  : pick('Xóa tệp này', 'Delete file')}
+              </span>
+            </button>
           </div>
         </div>
       )}
@@ -2211,28 +2910,39 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       {renameTarget && (
         <div
           onClick={() => setRenameTarget(null)}
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-md flex items-end sm:items-center justify-center p-2 sm:p-4 ios-backdrop-enter"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-end sm:items-center justify-center p-2 sm:p-4 ios-backdrop-enter"
         >
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSubmitRename}
             style={{
-              backgroundColor: 'var(--bg-panel)',
+              background:
+                'radial-gradient(240px circle at 15% 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 72%), var(--bg-panel)',
               color: 'var(--text-primary)',
-              boxShadow:
-                '0 24px 60px -16px rgba(0,0,0,0.45), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)'
+              boxShadow: '0 32px 80px -18px rgba(0, 0, 0, 0.62)'
             }}
-            className="w-full max-w-sm rounded-[24px] p-5 space-y-4 ios-modal-enter"
+            className="w-full max-w-sm rounded-[26px] p-5 space-y-4 arena-modal-bloom"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-[15.5px] font-bold tracking-tight">
-                {renameTarget.isFolder ? pick('Đổi tên dự án', 'Rename project') : pick('Đổi tên tệp', 'Rename file')}
-              </h3>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  style={{
+                    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+                    color: '#A78BFA'
+                  }}
+                  className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                >
+                  <Pencil size={14.5} />
+                </span>
+                <h3 className="text-[15.5px] font-bold tracking-tight truncate">
+                  {renameTarget.isFolder ? pick('Đổi tên dự án', 'Rename project') : pick('Đổi tên tệp', 'Rename file')}
+                </h3>
+              </div>
               <button
                 type="button"
                 onClick={() => setRenameTarget(null)}
                 style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-                className="w-7 h-7 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] transition-colors"
+                className="w-8 h-8 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] active:scale-90 transition-all shrink-0"
               >
                 <X size={14} />
               </button>
@@ -2247,7 +2957,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 backgroundColor: 'var(--bg-panel-alt)',
                 color: 'var(--text-primary)'
               }}
-              className="w-full h-10 px-3.5 rounded-[14px] text-[13.5px] outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/45 transition-shadow"
+              className="w-full h-11 px-4 rounded-[16px] text-[13.5px] font-mono outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/45 transition-shadow"
             />
 
             <div className="flex gap-2">
@@ -2255,14 +2965,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 type="button"
                 onClick={() => setRenameTarget(null)}
                 style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-                className="flex-1 h-10 rounded-[14px] text-[13px] font-semibold hover:text-[var(--text-primary)] transition-colors"
+                className="flex-1 h-10 rounded-[14px] text-[13px] font-semibold hover:text-[var(--text-primary)] active:scale-95 transition-all"
               >
                 {pick('Hủy', 'Cancel')}
               </button>
               <button
                 type="submit"
-                style={{ backgroundColor: 'var(--accent-primary)' }}
-                className="flex-1 h-10 rounded-[14px] text-white text-[13px] font-semibold hover:brightness-110 active:scale-[0.98] transition-all"
+                style={{
+                  backgroundColor: 'var(--accent-primary)',
+                  boxShadow: '0 10px 24px -10px var(--accent-glow)'
+                }}
+                className="arena-sheen-card flex-1 h-10 rounded-[14px] text-white text-[13px] font-bold hover:brightness-110 active:scale-95 transition-all overflow-hidden"
               >
                 {pick('Lưu tên mới', 'Save Name')}
               </button>

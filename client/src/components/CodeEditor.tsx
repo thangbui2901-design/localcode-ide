@@ -2,20 +2,20 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as monaco from 'monaco-editor';
 import { emmetHTML, emmetCSS } from 'emmet-monaco-es';
 import {
-  FilePlus2,
-  Sparkles,
-  Play,
-  Save,
-  Terminal,
+  FileCode2,
+  Blocks,
   Globe,
   Copy,
   Check,
   Image as ImageIcon,
-  FolderPlus
+  FolderPlus,
+  ArrowUpRight
 } from 'lucide-react';
 import { EditorSettings, SupportedLanguage, WorkspaceFile } from '../types/ide';
 import { getAllSnippets } from '../services/snippetsStore';
 import { formatCodeAsync } from '../services/codeFormatter';
+import { useI18n } from '../utils/i18n';
+import { hapticLight } from '../utils/iosNative';
 
 export interface EditorCodeSelection {
   filePath: string;
@@ -225,6 +225,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   onQuickCreateTemplate,
   onQuickCreateWebProject
 }) => {
+  const { pick } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const suppressChangeRef = useRef(false);
@@ -711,134 +712,260 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   }
 
   if (!file) {
+    const isApplePlatform =
+      typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+    const modKey = isApplePlatform ? '⌘' : 'Ctrl';
+
+    const starterTiles: Array<{
+      id: string;
+      title: string;
+      subtitle: string;
+      ext: string;
+      accent: string;
+      icon: React.ReactNode;
+      featured?: boolean;
+      onClick: () => void;
+    }> = [];
+
+    if (onQuickCreateTemplate) {
+      starterTiles.push(
+        {
+          id: 'cpp-dsa',
+          title: pick('C++ Mẫu', 'C++ Starter'),
+          subtitle: 'Fast I/O · STL ready',
+          ext: '.cpp',
+          accent: 'var(--accent-primary)',
+          featured: true,
+          icon: <FileCode2 size={18} />,
+          onClick: () => {
+            hapticLight();
+            onQuickCreateTemplate(
+              `main_${Date.now().toString().slice(-3)}.cpp`,
+              `#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    cout << "Hello Code With You!\\n";\n    return 0;\n}\n`
+            );
+          }
+        },
+        {
+          id: 'cpp-oop',
+          title: pick('Class OOP', 'C++ Class OOP'),
+          subtitle: pick('Đóng gói · Nhập/Xuất', 'Class · Encapsulation'),
+          ext: '.cpp',
+          accent: '#A78BFA',
+          icon: <Blocks size={18} />,
+          onClick: () => {
+            hapticLight();
+            onQuickCreateTemplate(
+              `oop_${Date.now().toString().slice(-3)}.cpp`,
+              `#include <iostream>\n#include <string>\nusing namespace std;\n\nclass SinhVien {\nprivate:\n    string maSV;\n    string hoTen;\npublic:\n    void nhap() {\n        getline(cin, maSV);\n        getline(cin, hoTen);\n    }\n    void xuat() const {\n        cout << maSV << " - " << hoTen << "\\n";\n    }\n};\n\nint main() {\n    SinhVien sv;\n    sv.nhap();\n    sv.xuat();\n    return 0;\n}\n`
+            );
+          }
+        },
+        {
+          id: 'html-single',
+          title: pick('HTML Đơn lẻ', 'Single HTML'),
+          subtitle: pick('Xem trước Live Server', 'Instant Live Preview'),
+          ext: '.html',
+          accent: '#10B981',
+          icon: <Globe size={18} />,
+          onClick: () => {
+            hapticLight();
+            onQuickCreateTemplate(
+              `index_${Date.now().toString().slice(-3)}.html`,
+              `<!DOCTYPE html>\n<html lang="vi">\n<head>\n  <meta charset="UTF-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n  <title>Live Server Demo</title>\n</head>\n<body>\n  <h1>Xin chào Live Server!</h1>\n  <script>\n    console.log("Web đã chạy!");\n  </script>\n</body>\n</html>\n`
+            );
+          }
+        }
+      );
+
+      if (onQuickCreateWebProject) {
+        starterTiles.push({
+          id: 'web-starter',
+          title: pick('Web Starter', 'Web Project'),
+          subtitle: pick('HTML · CSS · JS (3 tệp)', 'HTML · CSS · JS (3 files)'),
+          ext: '3 files',
+          accent: '#38BDF8',
+          icon: <FolderPlus size={18} />,
+          onClick: () => {
+            hapticLight();
+            onQuickCreateWebProject();
+          }
+        });
+      }
+    }
+
+    const quickHints = [
+      { keys: [modKey, '↵'], label: pick('Chạy code', 'Run') },
+      { keys: [modKey, 'S'], label: pick('Lưu tệp', 'Save') },
+      { keys: [modKey, 'K'], label: pick('Bảng lệnh', 'Commands') }
+    ];
+
     return (
       <div
-        style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
-        className="flex-1 min-h-0 flex items-center justify-center p-4 sm:p-6 select-none overflow-y-auto"
+        style={{
+          background:
+            'radial-gradient(520px circle at 50% 18%, color-mix(in srgb, var(--accent-primary) 11%, transparent), transparent 68%), radial-gradient(380px circle at 82% 85%, rgba(56, 189, 248, 0.07), transparent 65%), var(--bg-panel)',
+          color: 'var(--text-primary)'
+        }}
+        className="flex-1 min-h-0 flex items-center justify-center p-5 sm:p-8 select-none overflow-y-auto no-scrollbar"
       >
-        <div
-          style={{
-            backgroundColor: 'var(--bg-panel-alt)',
-            boxShadow: 'var(--shadow-card)'
-          }}
-          className="w-full max-w-md rounded-3xl p-5 sm:p-6 space-y-5 tab-content-enter"
-        >
-          <div className="flex flex-col items-center text-center gap-2.5">
-            <div className="w-12 h-12 rounded-2xl accent-btn flex items-center justify-center shadow-md">
-              <Sparkles size={22} />
+        <div className="w-full max-w-[540px] flex flex-col items-center gap-7 tab-content-enter">
+          {/* HANDCRAFTED BORDERLESS STUDIO EMBLEM + EDITORIAL TITLE */}
+          <div className="flex flex-col items-center text-center gap-3.5">
+            <div className="relative flex items-center justify-center">
+              <div
+                style={{
+                  background:
+                    'radial-gradient(circle, color-mix(in srgb, var(--accent-primary) 30%, transparent) 0%, transparent 70%)'
+                }}
+                className="absolute -inset-4 rounded-full blur-xl opacity-80 pointer-events-none"
+              />
+              <div
+                style={{
+                  background:
+                    'radial-gradient(110px circle at 25% 15%, color-mix(in srgb, var(--accent-primary) 24%, transparent), transparent 72%), var(--bg-panel-alt)',
+                  boxShadow: '0 20px 44px -18px rgba(0, 0, 0, 0.55)'
+                }}
+                className="relative w-[76px] h-[66px] rounded-[22px] flex items-center justify-center"
+              >
+                <svg viewBox="0 0 72 58" className="w-[54px] h-[44px] arena-sticker-bob" aria-hidden="true">
+                  {/* Soft floating code card backdrop */}
+                  <rect x="6" y="7" width="60" height="44" rx="11" fill="var(--accent-primary)" opacity="0.14" />
+                  {/* Top traffic dots */}
+                  <circle cx="15" cy="15" r="2.1" fill="#FB7185" opacity="0.85" />
+                  <circle cx="22" cy="15" r="2.1" fill="#FBBF24" opacity="0.85" />
+                  <circle cx="29" cy="15" r="2.1" fill="#34D399" opacity="0.85" />
+                  {/* Crisp geometric code brackets </> */}
+                  <path
+                    d="M25 27 L18 33 L25 39"
+                    fill="none"
+                    stroke="var(--accent-primary)"
+                    strokeWidth="3.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M47 27 L54 33 L47 39"
+                    fill="none"
+                    stroke="var(--accent-primary)"
+                    strokeWidth="3.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <line
+                    x1="39.5"
+                    y1="24.5"
+                    x2="32.5"
+                    y2="41.5"
+                    stroke="#38BDF8"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                    opacity="0.92"
+                  />
+                </svg>
+              </div>
             </div>
-            <div>
-              <h3 className="text-base font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-                Chưa có tệp nào đang mở
+
+            <div className="space-y-1.5">
+              <h3 className="text-[21px] sm:text-[23px] font-bold tracking-[-0.03em]">
+                {pick('Sẵn sàng viết code', 'Ready to code')}
               </h3>
-              <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                Chọn tệp ở thanh bên trái hoặc khởi tạo nhanh mẫu C++, OOP hoặc Web Project
+              <p
+                className="text-[12.5px] sm:text-[13px] leading-relaxed max-w-[380px] opacity-70"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {pick(
+                  'Chọn tệp ở thanh bên trái hoặc khởi tạo nhanh một khung mẫu bên dưới',
+                  'Pick a file from Explorer or spin up a fresh starter template below'
+                )}
               </p>
             </div>
           </div>
 
-          {onQuickCreateTemplate && (
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onQuickCreateTemplate(
-                    `main_${Date.now().toString().slice(-3)}.cpp`,
-                    `#include <iostream>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    \n    cout << "Hello Code IDE!\\n";\n    return 0;\n}\n`
-                  )
-                }
-                className="h-10 px-3 rounded-2xl accent-btn text-xs font-semibold flex items-center justify-center gap-1.5 btn-lift"
-              >
-                <FilePlus2 size={14} />
-                <span>C++ Mẫu</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  onQuickCreateTemplate(
-                    `oop_${Date.now().toString().slice(-3)}.cpp`,
-                    `#include <iostream>\n#include <string>\nusing namespace std;\n\nclass SinhVien {\nprivate:\n    string maSV;\n    string hoTen;\npublic:\n    void nhap() {\n        getline(cin, maSV);\n        getline(cin, hoTen);\n    }\n    void xuat() const {\n        cout << maSV << " - " << hoTen << "\\n";\n    }\n};\n\nint main() {\n    SinhVien sv;\n    sv.nhap();\n    sv.xuat();\n    return 0;\n}\n`
-                  )
-                }
-                style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-                className="h-10 px-3 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5 btn-lift"
-              >
-                <FilePlus2 size={14} style={{ color: 'var(--accent-primary)' }} />
-                <span>Class OOP</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  onQuickCreateTemplate(
-                    `index_${Date.now().toString().slice(-3)}.html`,
-                    `<!DOCTYPE html>\n<html lang="vi">\n<head>\n  <meta charset="UTF-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n  <title>Live Server Demo</title>\n</head>\n<body>\n  <h1>Xin chào Live Server!</h1>\n  <script>\n    console.log("Web đã chạy!");\n  </script>\n</body>\n</html>\n`
-                  )
-                }
-                style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-                className="h-10 px-3 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5 btn-lift"
-              >
-                <Globe size={14} className="text-emerald-500" />
-                <span>HTML Đơn Lẻ</span>
-              </button>
-
-              {onQuickCreateWebProject && (
+          {/* 2x2 BORDERLESS BENTO STARTER TILES */}
+          {starterTiles.length > 0 && (
+            <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {starterTiles.map((tile, idx) => (
                 <button
+                  key={tile.id}
                   type="button"
-                  onClick={onQuickCreateWebProject}
-                  style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-                  className="h-10 px-3 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5 btn-lift"
+                  onClick={tile.onClick}
+                  style={{
+                    background: tile.featured
+                      ? `radial-gradient(210px circle at 0% 0%, color-mix(in srgb, ${tile.accent} 24%, transparent), transparent 72%), var(--bg-panel-alt)`
+                      : `radial-gradient(190px circle at 0% 0%, color-mix(in srgb, ${tile.accent} 16%, transparent), transparent 72%), var(--bg-panel-alt)`,
+                    boxShadow: '0 14px 32px -18px rgba(0, 0, 0, 0.45)',
+                    animationDelay: `${idx * 45}ms`
+                  }}
+                  className="arena-card-rise arena-sheen-card group relative rounded-[20px] p-4 text-left flex items-center gap-3.5 hover:-translate-y-1 hover:brightness-105 active:scale-[0.98] transition-all duration-200 overflow-hidden"
                 >
-                  <FolderPlus size={14} className="text-sky-400" />
-                  <span>Web Starter (3 tệp)</span>
+                  <div
+                    style={{
+                      backgroundColor: `color-mix(in srgb, ${tile.accent} 16%, var(--bg-panel))`,
+                      color: tile.accent
+                    }}
+                    className="w-11 h-11 rounded-[15px] flex items-center justify-center shrink-0 group-hover:scale-110 group-hover:-rotate-3 transition-transform duration-200"
+                  >
+                    {tile.icon}
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[13.5px] font-bold tracking-tight truncate">
+                        {tile.title}
+                      </span>
+                      <span
+                        style={{
+                          backgroundColor: `color-mix(in srgb, ${tile.accent} 14%, transparent)`,
+                          color: tile.accent
+                        }}
+                        className="px-1.5 py-[1px] rounded-md font-mono text-[9.5px] font-bold shrink-0"
+                      >
+                        {tile.ext}
+                      </span>
+                    </div>
+                    <div
+                      className="text-[11px] font-mono truncate opacity-65"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {tile.subtitle}
+                    </div>
+                  </div>
+
+                  <ArrowUpRight
+                    size={15}
+                    style={{ color: tile.accent }}
+                    className="opacity-45 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0"
+                  />
                 </button>
-              )}
+              ))}
             </div>
           )}
 
-          <div
-            style={{ backgroundColor: 'var(--bg-elevated)' }}
-            className="p-3.5 rounded-2xl space-y-2 text-xs"
-          >
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2" style={{ color: 'var(--text-secondary)' }}>
-                <Play size={13} style={{ color: 'var(--accent-primary)' }} />
-                <span>Chạy code / Bật Live Server</span>
-              </span>
-              <kbd
-                style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
-                className="px-2 py-0.5 rounded-lg font-mono text-[11px] font-semibold"
-              >
-                Ctrl + Enter / F5
-              </kbd>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2" style={{ color: 'var(--text-secondary)' }}>
-                <Save size={13} style={{ color: 'var(--accent-primary)' }} />
-                <span>Lưu tệp hiện tại</span>
-              </span>
-              <kbd
-                style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
-                className="px-2 py-0.5 rounded-lg font-mono text-[11px] font-semibold"
-              >
-                Ctrl + S
-              </kbd>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2" style={{ color: 'var(--text-secondary)' }}>
-                <Terminal size={13} style={{ color: 'var(--accent-primary)' }} />
-                <span>Gõ tắt Emmet HTML/CSS</span>
-              </span>
-              <kbd
-                style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
-                className="px-2 py-0.5 rounded-lg font-mono text-[11px] font-semibold"
-              >
-                ! hoặc .box*3 + Tab
-              </kbd>
-            </div>
+          {/* AIRY HORIZONTAL TACTILE 3D KEYCAP SHORTCUT DOCK */}
+          <div className="flex items-center justify-center flex-wrap gap-x-5 gap-y-2.5 pt-1">
+            {quickHints.map((hint) => (
+              <div key={hint.label} className="inline-flex items-center gap-2 text-[11.5px]">
+                <span className="inline-flex items-center gap-1">
+                  {hint.keys.map((k) => (
+                    <kbd
+                      key={k}
+                      style={{
+                        backgroundColor: 'var(--bg-panel-alt)',
+                        color: 'var(--text-primary)',
+                        boxShadow:
+                          'inset 0 -2px 0 rgba(0, 0, 0, 0.28), 0 4px 10px -4px rgba(0, 0, 0, 0.35)'
+                      }}
+                      className="min-w-[24px] h-[24px] px-1.5 rounded-[8px] font-mono text-[11px] font-bold inline-flex items-center justify-center"
+                    >
+                      {k}
+                    </kbd>
+                  ))}
+                </span>
+                <span style={{ color: 'var(--text-secondary)' }} className="opacity-70 font-medium">
+                  {hint.label}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       </div>
@@ -859,10 +986,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         <div
           style={{
             backgroundColor: 'var(--bg-panel)',
-            border: '1px solid var(--border-subtle)',
-            color: 'var(--text-primary)'
+            color: 'var(--text-primary)',
+            boxShadow: '0 18px 42px -12px rgba(0, 0, 0, 0.5)'
           }}
-          className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 px-4 py-2 rounded-2xl backdrop-blur-xl shadow-2xl flex items-center gap-2 ios-popover-enter"
+          className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 px-4 py-2 rounded-full backdrop-blur-xl flex items-center gap-2 ios-popover-enter"
         >
           <span className="text-xs font-bold opacity-60">Aa</span>
           <span className="font-mono text-base font-extrabold" style={{ color: 'var(--accent-primary)' }}>

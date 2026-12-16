@@ -39,7 +39,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         backgroundColor: 'transparent',
         color: 'var(--text-secondary)'
       }}
-      className="h-6 text-[11px] px-1.5 flex items-center justify-between select-none shrink-0"
+      className="vscode-statusbar h-7 text-[11px] px-1.5 flex items-center justify-between select-none shrink-0"
     >
       <div className="flex items-center gap-2.5 min-w-0">
         <button
@@ -49,7 +49,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
             backgroundColor: 'var(--bg-panel)',
             color: 'var(--text-primary)'
           }}
-          className="px-2 py-0.5 rounded-lg flex items-center gap-1.5 font-medium cursor-pointer hover:bg-[var(--bg-panel-alt)] transition-colors"
+          className="h-[22px] px-2.5 rounded-full flex items-center gap-1.5 font-medium cursor-pointer hover:brightness-110 active:scale-95 transition-all"
         >
           {mode === 'standalone' ? (
             <Cloud size={11} className="text-sky-400" />
@@ -87,7 +87,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
             type="button"
             onClick={onOpenShortcutsHud}
             style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
-            className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold hover:bg-[var(--bg-panel-alt)] transition-colors"
+            className="hidden sm:inline-flex items-center gap-1 h-[22px] px-2.5 rounded-full text-[10.5px] font-semibold hover:brightness-110 active:scale-95 transition-all"
             title={pick('Xem bảng phím tắt Magic Keyboard (hoặc giữ phím ⌘)', 'View keyboard shortcuts (or hold ⌘)')}
           >
             <Command size={10} style={{ color: 'var(--accent-primary)' }} />
@@ -115,7 +115,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
                   ? '#10B981'
                   : 'var(--text-primary)'
             }}
-            className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold hover:bg-[var(--bg-panel-alt)] transition-colors cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1 h-[22px] px-2.5 rounded-full text-[10.5px] font-semibold hover:brightness-110 active:scale-95 transition-all cursor-pointer"
             title={pick('Chuyển nhanh engine biên dịch C/C++ (Tự động / Offline Clang WASM / Cloud GCC)', 'Switch C/C++ engine (Auto / Offline Clang WASM / Cloud GCC)')}
           >
             {compilerSettings.cppEngine === 'offline-wasm' ? (
@@ -178,7 +178,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         {lang === 'python' && (
           <span
             style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
-            className="px-2 py-0.5 rounded-lg font-semibold"
+            className="h-[22px] px-2.5 rounded-full inline-flex items-center text-[10.5px] font-semibold"
           >
             Python 3
           </span>

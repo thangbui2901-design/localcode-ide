@@ -42,7 +42,7 @@ export interface TestCaseItem {
 
 export interface TestCaseResult {
   id: string;
-  status: 'idle' | 'running' | 'ac' | 'wa' | 'err';
+  status: 'idle' | 'running' | 'ac' | 'wa' | 'tle' | 're' | 'ce' | 'err';
   actualOutput: string;
   stderr?: string;
   elapsedMs?: number;
@@ -77,9 +77,17 @@ export interface EditorSettings {
 
 export type CppCompilerEngine = 'auto' | 'offline-wasm' | 'cloud';
 
+export type CppOptimizationLevel = 'O0' | 'O1' | 'O2' | 'O3';
+
 export interface CompilerSettings {
   cStandard: string;
   cppStandard: string;
   pistonUrl?: string;
   cppEngine?: CppCompilerEngine;
+  debugLocal?: boolean;
+  timeLimitMs?: number;
+  optimizationLevel?: CppOptimizationLevel;
+  sanitizer?: boolean;
+  extraWarnings?: boolean;
+  customFlags?: string;
 }

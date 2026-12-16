@@ -16,6 +16,7 @@ import {
   scanNativeDocumentText
 } from '../../utils/nativeIpadBridge';
 import { hapticSuccess } from '../../utils/iosNative';
+import { parseSamplesFromText } from '../../utils/ojSampleParser';
 
 interface ProblemNoteData {
   markdown: string;
@@ -44,18 +45,10 @@ const DEFAULT_NOTE: ProblemNoteData = {
 };
 
 function extractSamplesFromMarkdown(md: string): Array<{ input: string; expected: string }> {
-  const results: Array<{ input: string; expected: string }> = [];
-  // Match Input: ```...``` Output: ```...``` pairs
-  const regex =
-    /(?:input|đầu vào)[^\n]*\n+```[^\n]*\n([\s\S]*?)```[\s\S]*?(?:output|expected|đầu ra)[^\n]*\n+```[^\n]*\n([\s\S]*?)```/gi;
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(md)) !== null) {
-    results.push({
-      input: m[1].trimEnd(),
-      expected: m[2].trimEnd()
-    });
-  }
-  return results;
+  return parseSamplesFromText(md).map((s) => ({
+    input: s.input,
+    expected: s.expectedOutput
+  }));
 }
 
 export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
@@ -190,7 +183,35 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
     }
   };
 
-  // Minimal safe markdown renderer for clean preview
+  const renderInlineMd = (line: string): React.ReactNode => {
+    const tokens = line.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+    return tokens.map((tok, idx) => {
+      if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+        return (
+          <code
+            key={idx}
+            style={{
+              backgroundColor: 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel))',
+              color: 'var(--accent-primary)'
+            }}
+            className="px-1.5 py-0.5 rounded-md font-mono text-[11px] font-semibold"
+          >
+            {tok.slice(1, -1)}
+          </code>
+        );
+      }
+      if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+        return (
+          <strong key={idx} className="font-bold" style={{ color: 'var(--text-primary)' }}>
+            {tok.slice(2, -2)}
+          </strong>
+        );
+      }
+      return <React.Fragment key={idx}>{tok}</React.Fragment>;
+    });
+  };
+
+  // Minimal safe markdown renderer for clean borderless preview
   const renderMarkdownBlocks = (text: string) => {
     const lines = text.split('\n');
     const nodes: React.ReactNode[] = [];
@@ -207,8 +228,10 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
           nodes.push(
             <pre
               key={`code-${i}`}
-              style={{ backgroundColor: 'var(--bg-canvas)' }}
-              className="my-2 p-2.5 rounded-xl font-mono text-[11px] overflow-x-auto leading-relaxed"
+              style={{
+                backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 75%, var(--bg-panel))'
+              }}
+              className="my-2.5 p-3 rounded-[16px] font-mono text-[11.5px] overflow-x-auto leading-relaxed"
             >
               {codeBuf.join('\n')}
             </pre>
@@ -224,35 +247,35 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
 
       if (line.startsWith('### ')) {
         nodes.push(
-          <h3 key={i} className="text-xs font-bold mt-3 mb-1">
-            {line.slice(4)}
+          <h3 key={i} className="text-[12.5px] font-bold mt-3 mb-1 tracking-tight">
+            {renderInlineMd(line.slice(4))}
           </h3>
         );
       } else if (line.startsWith('## ')) {
         nodes.push(
-          <h2 key={i} className="text-sm font-bold mt-3 mb-1">
-            {line.slice(3)}
+          <h2 key={i} className="text-[14px] font-bold mt-3.5 mb-1 tracking-tight">
+            {renderInlineMd(line.slice(3))}
           </h2>
         );
       } else if (line.startsWith('# ')) {
         nodes.push(
-          <h1 key={i} className="text-base font-extrabold mt-1 mb-1.5">
-            {line.slice(2)}
+          <h1 key={i} className="text-[16px] font-extrabold mt-0.5 mb-2 tracking-[-0.02em]">
+            {renderInlineMd(line.slice(2))}
           </h1>
         );
       } else if (line.trim().startsWith('- ') || line.trim().startsWith('* ')) {
         nodes.push(
-          <div key={i} className="flex gap-2 text-xs leading-relaxed my-0.5 pl-1">
-            <span style={{ color: 'var(--accent-primary)' }}>•</span>
-            <span>{line.trim().slice(2)}</span>
+          <div key={i} className="flex gap-2 text-[12.5px] leading-relaxed my-1 pl-1">
+            <span style={{ color: 'var(--accent-primary)' }} className="font-bold">•</span>
+            <span>{renderInlineMd(line.trim().slice(2))}</span>
           </div>
         );
       } else if (!line.trim()) {
         nodes.push(<div key={i} className="h-2" />);
       } else {
         nodes.push(
-          <p key={i} className="text-xs leading-relaxed my-0.5" style={{ color: 'var(--text-primary)' }}>
-            {line}
+          <p key={i} className="text-[12.5px] leading-relaxed my-0.5" style={{ color: 'var(--text-secondary)' }}>
+            {renderInlineMd(line)}
           </p>
         );
       }
@@ -263,18 +286,28 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
 
   return (
     <div
-      style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
+      style={{
+        background:
+          'radial-gradient(360px circle at 88% 2%, color-mix(in srgb, var(--accent-primary) 12%, transparent), transparent 68%), var(--bg-panel)',
+        color: 'var(--text-primary)'
+      }}
       className="h-full flex flex-col overflow-hidden"
       onPaste={handlePaste}
     >
-      {/* Borderless Header matching AI & Console */}
-      <div
-        style={{ backgroundColor: 'var(--bg-panel)' }}
-        className="h-11 px-3 flex items-center justify-between gap-2 shrink-0"
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <FileText size={14} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
-          <span className="text-[12.5px] font-bold tracking-tight truncate">
+      {/* Borderless Sculpted Header */}
+      <div className="px-3.5 pt-3 pb-2 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            style={{
+              background:
+                'radial-gradient(28px circle at 30% 25%, color-mix(in srgb, var(--accent-primary) 26%, transparent), transparent 75%), var(--bg-panel-alt)',
+              color: 'var(--accent-primary)'
+            }}
+            className="w-8 h-8 rounded-[11px] flex items-center justify-center shrink-0"
+          >
+            <FileText size={15} />
+          </div>
+          <span className="text-[13.5px] font-bold tracking-tight truncate">
             {pick('Đề bài & Ghi chú', 'Problem & Notes')}
           </span>
         </div>
@@ -286,35 +319,61 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
               disabled={isScanningOcr}
               onClick={() => void handleNativeOcrScan()}
               style={{
-                backgroundColor: 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))',
+                backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
                 color: 'var(--accent-primary)'
               }}
-              className="h-7 px-2.5 rounded-full text-[10.5px] font-bold flex items-center gap-1 hover:brightness-110 transition-all disabled:opacity-50"
+              className="h-7 px-2.5 rounded-full text-[10.5px] font-bold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all disabled:opacity-50"
               title={pick('Chụp & quét chữ đề bài từ giấy/bảng bằng Apple VisionKit (Offline OCR)', 'Scan problem statement from paper/board via Apple VisionKit OCR')}
             >
               <ScanText size={11.5} />
-              <span>{isScanningOcr ? pick('Đang quét...', 'Scanning...') : 'OCR'}</span>
+              <span>{isScanningOcr ? pick('Quét...', 'Scan...') : 'OCR'}</span>
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setPreviewMode((v) => !v)}
-            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
-            className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold flex items-center gap-1 hover:bg-[var(--bg-elevated)] transition-colors"
+          <div
+            style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+            className="p-0.5 rounded-full inline-flex items-center gap-0.5"
           >
-            {previewMode ? <Edit3 size={11} /> : <Eye size={11} />}
-            <span>{previewMode ? pick('Sửa', 'Edit') : pick('Xem đẹp', 'Preview')}</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setPreviewMode(false)}
+              style={
+                !previewMode
+                  ? { backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }
+                  : { color: 'var(--text-secondary)' }
+              }
+              className={`h-6 px-2.5 rounded-full text-[10.5px] flex items-center gap-1 transition-all ${
+                !previewMode ? 'font-bold shadow-sm' : 'font-medium opacity-75 hover:opacity-100'
+              }`}
+            >
+              <Edit3 size={10.5} />
+              <span>{pick('Sửa', 'Edit')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewMode(true)}
+              style={
+                previewMode
+                  ? { backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }
+                  : { color: 'var(--text-secondary)' }
+              }
+              className={`h-6 px-2.5 rounded-full text-[10.5px] flex items-center gap-1 transition-all ${
+                previewMode ? 'font-bold shadow-sm' : 'font-medium opacity-75 hover:opacity-100'
+              }`}
+            >
+              <Eye size={10.5} />
+              <span>{pick('Xem', 'View')}</span>
+            </button>
+          </div>
 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            style={{ color: 'var(--text-secondary)' }}
-            className="w-7 h-7 rounded-full hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+            className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 flex items-center justify-center transition-all"
             title={pick('Chèn ảnh đề bài (hoặc dán Ctrl+V / Cmd+V)', 'Attach problem image (or paste Ctrl+V / Cmd+V)')}
           >
-            <ImagePlus size={13.5} />
+            <ImagePlus size={13} />
           </button>
           <input
             ref={fileInputRef}
@@ -331,22 +390,37 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
           <button
             type="button"
             onClick={onClose}
-            style={{ color: 'var(--text-secondary)' }}
-            className="w-7 h-7 rounded-full hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+            className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 flex items-center justify-center transition-all"
           >
-            <X size={14} />
+            <X size={13.5} />
           </button>
         </div>
       </div>
 
-      {/* Scrollable Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar p-3 space-y-3">
+      {/* Scrollable Body with Soft Top Feather */}
+      <div
+        style={{
+          WebkitMaskImage:
+            'linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.72) 8px, black 16px, black 100%)',
+          maskImage:
+            'linear-gradient(to bottom, transparent 0px, rgba(0, 0, 0, 0.72) 8px, black 16px, black 100%)'
+        }}
+        className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3.5 pt-2 pb-4 space-y-3"
+      >
         {/* Attached Problem Screenshots */}
         {data.images.length > 0 && (
           <div className="space-y-2">
             {data.images.map((src, idx) => (
-              <div key={idx} className="relative group rounded-xl overflow-hidden bg-black/20">
-                <img src={src} alt={`Attachment ${idx + 1}`} className="w-full h-auto max-h-56 object-contain" />
+              <div
+                key={idx}
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 70%, var(--bg-panel-alt))',
+                  boxShadow: '0 12px 28px -16px rgba(0, 0, 0, 0.5)'
+                }}
+                className="relative group rounded-[18px] overflow-hidden p-1.5"
+              >
+                <img src={src} alt={`Attachment ${idx + 1}`} className="w-full h-auto max-h-56 object-contain rounded-[14px]" />
                 <button
                   type="button"
                   onClick={() =>
@@ -355,7 +429,7 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
                       images: prev.images.filter((_, i) => i !== idx)
                     }))
                   }
-                  className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/65 text-rose-300 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+                  className="absolute top-3 right-3 w-7 h-7 rounded-full bg-black/70 backdrop-blur-md text-rose-300 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-rose-500 hover:text-white transition-all flex items-center justify-center"
                   title={pick('Xóa ảnh', 'Remove image')}
                 >
                   <Trash2 size={12} />
@@ -365,9 +439,17 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
           </div>
         )}
 
-        {/* Markdown Editor or Rendered View */}
+        {/* Markdown Editor or Borderless Rendered Reading Card */}
         {previewMode ? (
-          <div className="select-text">{renderMarkdownBlocks(data.markdown)}</div>
+          <div
+            style={{
+              backgroundColor: 'var(--bg-panel-alt)',
+              boxShadow: '0 12px 28px -18px rgba(0, 0, 0, 0.45)'
+            }}
+            className="arena-problem-swap p-4 rounded-[20px] select-text"
+          >
+            {renderMarkdownBlocks(data.markdown)}
+          </div>
         ) : (
           <textarea
             value={data.markdown}
@@ -377,52 +459,72 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
               'Paste problem statement, complexity notes, or screenshots (Cmd+V)...'
             )}
             style={{
-              backgroundColor: 'var(--bg-panel-alt)',
+              backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 58%, var(--bg-panel-alt))',
               color: 'var(--text-primary)'
             }}
-            className="w-full min-h-[210px] p-3 rounded-xl text-xs leading-relaxed outline-none resize-y font-mono select-text"
+            className="w-full min-h-[220px] p-3.5 rounded-[20px] text-[12px] leading-[1.65] outline-none resize-y font-mono select-text placeholder:opacity-50"
           />
         )}
 
-        {/* Smart Extracted Samples Banner — Borderless */}
+        {/* Smart Extracted Samples Banner — Borderless Aurora Card */}
         {detectedSamples.length > 0 && (
           <div
-            style={{ backgroundColor: 'var(--bg-active)' }}
-            className="p-2.5 rounded-xl space-y-2"
+            style={{
+              background:
+                'radial-gradient(200px circle at 10% 50%, color-mix(in srgb, var(--accent-primary) 20%, transparent), transparent 72%), var(--bg-panel-alt)',
+              boxShadow: '0 12px 28px -18px rgba(0, 0, 0, 0.45)'
+            }}
+            className="p-3 rounded-[20px] flex items-center justify-between gap-2.5"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold flex items-center gap-1.5" style={{ color: 'var(--accent-primary)' }}>
-                <Sparkles size={12} />
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel))',
+                  color: 'var(--accent-primary)'
+                }}
+                className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0"
+              >
+                <Sparkles size={13} />
+              </span>
+              <span className="text-[11.5px] font-bold truncate" style={{ color: 'var(--text-primary)' }}>
                 {pick(
-                  `Tìm thấy ${detectedSamples.length} Sample trong đề bài`,
-                  `Found ${detectedSamples.length} sample${detectedSamples.length > 1 ? 's' : ''} in notes`
+                  `Tìm thấy ${detectedSamples.length} Sample trong đề`,
+                  `Found ${detectedSamples.length} sample${detectedSamples.length > 1 ? 's' : ''}`
                 )}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  detectedSamples.forEach((s, idx) => {
-                    onSendSampleToTests(s.input, s.expected, `Sample #${idx + 1}`);
-                  });
-                }}
-                style={{ backgroundColor: 'var(--accent-primary)' }}
-                className="px-2.5 py-1 rounded-full text-white text-[10px] font-bold flex items-center gap-1 btn-lift"
-              >
-                <FlaskConical size={11} />
-                <span>{pick('Đưa vào Tests', 'Send to Tests')}</span>
-              </button>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                detectedSamples.forEach((s, idx) => {
+                  onSendSampleToTests(s.input, s.expected, `Sample #${idx + 1}`);
+                });
+                hapticSuccess();
+              }}
+              style={{
+                backgroundColor: 'var(--accent-primary)',
+                color: '#FFFFFF',
+                boxShadow: '0 8px 18px -8px var(--accent-glow)'
+              }}
+              className="arena-sheen-card h-7 px-3 rounded-full text-[10.5px] font-bold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all shrink-0 overflow-hidden"
+            >
+              <FlaskConical size={11} />
+              <span>{pick('Đưa vào Tests', 'Send to Tests')}</span>
+            </button>
           </div>
         )}
 
-        {/* Quick Manual Sample -> Tests Sender — Borderless */}
+        {/* Quick Manual Sample -> Tests Sender — Borderless Bento Card */}
         <div
-          style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-          className="p-2.5 rounded-xl space-y-2"
+          style={{
+            backgroundColor: 'var(--bg-panel-alt)',
+            boxShadow: '0 12px 28px -18px rgba(0, 0, 0, 0.45)'
+          }}
+          className="p-3.5 rounded-[20px] space-y-2.5"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>
-              {pick('Gửi nhanh Sample sang tab Tests', 'Quick-send Sample to Tests')}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+              {pick('Gửi nhanh Sample sang Tests', 'Quick Sample → Tests')}
             </span>
             <button
               type="button"
@@ -430,10 +532,14 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
                 if (!data.quickInput.trim() && !data.quickExpected.trim()) return;
                 onSendSampleToTests(data.quickInput, data.quickExpected);
                 setData((prev) => ({ ...prev, quickInput: '', quickExpected: '' }));
+                hapticSuccess();
               }}
               disabled={!data.quickInput.trim() && !data.quickExpected.trim()}
-              style={{ backgroundColor: 'var(--accent-primary)' }}
-              className="px-2.5 py-1 rounded-full text-white text-[10px] font-bold disabled:opacity-40 flex items-center gap-1"
+              style={{
+                backgroundColor: 'var(--accent-primary)',
+                color: '#FFFFFF'
+              }}
+              className="h-7 px-3 rounded-full text-[10.5px] font-bold disabled:opacity-40 inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all"
             >
               <FlaskConical size={11} />
               <span>{pick('Thêm Test', 'Add Test')}</span>
@@ -441,22 +547,44 @@ export const ProblemNotesPane: React.FC<ProblemNotesPaneProps> = ({
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <textarea
-              value={data.quickInput}
-              onChange={(e) => setData((prev) => ({ ...prev, quickInput: e.target.value }))}
-              placeholder="Sample Input..."
-              rows={3}
-              style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
-              className="w-full p-2 rounded-lg text-[11px] font-mono outline-none resize-none select-text"
-            />
-            <textarea
-              value={data.quickExpected}
-              onChange={(e) => setData((prev) => ({ ...prev, quickExpected: e.target.value }))}
-              placeholder="Expected Output..."
-              rows={3}
-              style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
-              className="w-full p-2 rounded-lg text-[11px] font-mono outline-none resize-none select-text"
-            />
+            <div className="space-y-1">
+              <div
+                className="text-[9.5px] font-bold uppercase tracking-wider px-1 opacity-60"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Input
+              </div>
+              <textarea
+                value={data.quickInput}
+                onChange={(e) => setData((prev) => ({ ...prev, quickInput: e.target.value }))}
+                placeholder="Sample Input..."
+                rows={3}
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel))',
+                  color: 'var(--text-primary)'
+                }}
+                className="w-full p-2.5 rounded-[14px] text-[11px] font-mono outline-none resize-none select-text placeholder:opacity-50"
+              />
+            </div>
+            <div className="space-y-1">
+              <div
+                className="text-[9.5px] font-bold uppercase tracking-wider px-1 opacity-60"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Expected
+              </div>
+              <textarea
+                value={data.quickExpected}
+                onChange={(e) => setData((prev) => ({ ...prev, quickExpected: e.target.value }))}
+                placeholder="Expected Output..."
+                rows={3}
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel))',
+                  color: 'var(--text-primary)'
+                }}
+                className="w-full p-2.5 rounded-[14px] text-[11px] font-mono outline-none resize-none select-text placeholder:opacity-50"
+              />
+            </div>
           </div>
         </div>
       </div>

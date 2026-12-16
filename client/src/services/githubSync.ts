@@ -544,7 +544,8 @@ export async function fetchRemoteTreeFiles(
   repo: string,
   branch: string,
   onProgress?: (done: number, total: number) => void,
-  lang: 'vi' | 'en' = 'vi'
+  lang: 'vi' | 'en' = 'vi',
+  persistBaseline = true
 ): Promise<GitHubRemoteSnapshot> {
   let headSha: string;
   try {
@@ -618,7 +619,9 @@ export async function fetchRemoteTreeFiles(
     fetchedAt: Date.now(),
     isEmpty: false
   };
-  saveRemoteBaseline(owner, repo, branch, snapshot);
+  if (persistBaseline) {
+    saveRemoteBaseline(owner, repo, branch, snapshot);
+  }
   return snapshot;
 }
 

@@ -30,10 +30,20 @@ import {
   CloudUpload,
   CloudDownload,
   Fingerprint,
-  Search
+  Search,
+  Trophy,
+  SlidersHorizontal
 } from 'lucide-react';
 import { CompilerSettings, CppCompilerEngine, EditorSettings, ExecutionMode } from '../types/ide';
-import { AiSettings, AiThinkingLevel, GEMINI_MODELS } from '../services/geminiAi';
+import {
+  AI_PROVIDERS,
+  AiSettings,
+  AiThinkingLevel,
+  getProviderPreset,
+  resolveActiveProvider,
+  resolveEffectiveApiKey,
+  resolveEffectiveModelId
+} from '../services/geminiAi';
 import { GitHubSettings } from '../services/githubSync';
 import { GitHubLogo } from './GitHubLogo';
 import {
@@ -77,9 +87,9 @@ import { CustomSelect } from './CustomSelect';
 import { SnippetsSettingsSection } from './SnippetsSettingsSection';
 
 export type { UiThemeId };
-export type UiDensity = 'bento' | 'compact';
+export type UiDensity = 'bento' | 'compact' | 'vscode';
 
-type SettingsTab = 'appearance' | 'editor' | 'snippets' | 'compiler' | 'ai' | 'data';
+type SettingsTab = 'general' | 'appearance' | 'editor' | 'snippets' | 'compiler' | 'ai' | 'data';
 
 interface SettingsModalProps {
   open: boolean;
@@ -302,7 +312,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const { lang, setLang, pick } = useI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const wallpaperInputRef = useRef<HTMLInputElement | null>(null);
-  const [activeTab, setActiveTab] = useState<SettingsTab>('appearance');
+  const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [showAiApiKey, setShowAiApiKey] = useState(false);
   const [soundProfile, setSoundProfile] = useState<KeySoundProfile>(() => getSavedSoundProfile());
   const [soundVolume, setSoundVolume] = useState<number>(() => getSavedSoundVolume());
@@ -449,9 +459,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     icon: React.ReactNode;
   }> = [
     {
+      id: 'general',
+      label: pick('Chung', 'General'),
+      subtitle: pick('Ngôn ngữ, chế độ DSA, hiệu năng & cảm giác phản hồi', 'Language, DSA mode, performance & feedback'),
+      mobileLabel: pick('Chung', 'General'),
+      icon: <SlidersHorizontal size={15} />
+    },
+    {
       id: 'appearance',
       label: pick('Giao diện', 'Appearance'),
-      subtitle: pick('Ngôn ngữ, chủ đề màu sắc, kính mờ và cảm giác gõ phím', 'Language, color themes, frosted glass & haptics'),
+      subtitle: pick('Chủ đề màu sắc, màu nhấn, hình nền & trang trí lễ hội', 'Color themes, accent, wallpaper & seasonal'),
       mobileLabel: pick('Giao diện', 'Look'),
       icon: <Palette size={15} />
     },
@@ -485,8 +502,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     },
     {
       id: 'data',
-      label: pick('Dữ liệu', 'Data'),
-      subtitle: pick('Đồng bộ tệp iPadOS, sao lưu & thông tin ứng dụng', 'iPadOS Files sync, backups & app info'),
+      label: pick('Dữ liệu & Bảo mật', 'Data & Security'),
+      subtitle: pick('GitHub Cloud, bảo mật iPadOS, sao lưu & thông tin ứng dụng', 'GitHub Cloud, iPadOS security, backups & app info'),
       mobileLabel: pick('Dữ liệu', 'Data'),
       icon: <Database size={15} />
     }
@@ -518,10 +535,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          backgroundColor: 'var(--bg-canvas)',
+          background:
+            'radial-gradient(420px circle at 92% 0%, color-mix(in srgb, var(--accent-primary) 11%, transparent), transparent 68%), var(--bg-canvas)',
           color: 'var(--text-primary)',
-          boxShadow:
-            '0 28px 80px -20px rgba(0, 0, 0, 0.52), 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)',
+          boxShadow: '0 34px 92px -20px rgba(0, 0, 0, 0.65)',
           transform: sheetTransform,
           opacity: !entered && !closing ? 0 : 1,
           transition: isDragging
@@ -531,7 +548,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               : 'transform 0.34s var(--ease-ios-spring), opacity 0.22s var(--ease-ios-out)',
           willChange: isDragging || !entered || closing ? 'transform, opacity' : undefined
         }}
-        className="w-full sm:max-w-[780px] h-[88vh] sm:h-[620px] max-h-[88vh] rounded-t-3xl sm:rounded-[24px] flex flex-col overflow-hidden"
+        className="w-full sm:max-w-[800px] h-[88vh] sm:h-[630px] max-h-[88vh] rounded-t-[28px] sm:rounded-[28px] flex flex-col overflow-hidden"
       >
         {/* ==================== MOBILE HEADER (< md) ==================== */}
         <div style={{ backgroundColor: 'var(--bg-panel)' }} className="md:hidden shrink-0">
@@ -576,7 +593,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="px-3.5 pb-3">
             <div
               style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-              className="p-1 rounded-2xl grid grid-cols-6 gap-0.5"
+              className="p-1 rounded-2xl flex items-center gap-1 overflow-x-auto no-scrollbar"
             >
               {navItems.map((tab) => {
                 const active = activeTab === tab.id;
@@ -590,7 +607,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       color: active ? 'var(--accent-primary)' : 'var(--text-secondary)',
                       boxShadow: active ? '0 2px 6px -2px rgba(0, 0, 0, 0.16)' : undefined
                     }}
-                    className="py-1.5 px-0.5 rounded-xl text-[9.5px] font-semibold flex flex-col items-center justify-center gap-1 transition-all"
+                    className="py-1.5 px-2.5 min-w-[58px] shrink-0 rounded-xl text-[9.5px] font-semibold flex flex-col items-center justify-center gap-1 transition-all"
                   >
                     <span>{tab.icon}</span>
                     <span className="truncate max-w-full">{tab.mobileLabel}</span>
@@ -662,22 +679,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* RIGHT DETAIL CONTENT COLUMN */}
           <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
             {/* Clean Borderless Right Header */}
-            <div className="hidden md:flex h-13 px-6 pt-4 pb-2 items-center justify-between gap-4 shrink-0">
-              <h3
-                className="text-[16px] font-bold tracking-tight"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                {activeNav.label}
-              </h3>
+            <div className="hidden md:flex h-[54px] px-6 pt-4 pb-2 items-center justify-between gap-4 shrink-0">
+              <div className="min-w-0">
+                <h3
+                  className="text-[16px] font-bold tracking-tight truncate"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  {activeNav.label}
+                </h3>
+              </div>
 
               <button
                 type="button"
                 onClick={requestAnimatedClose}
-                style={{ color: 'var(--text-secondary)' }}
-                className="w-8 h-8 rounded-full hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors shrink-0"
+                style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-secondary)' }}
+                className="w-8 h-8 rounded-full hover:brightness-110 hover:text-[var(--text-primary)] active:scale-90 flex items-center justify-center transition-all shrink-0"
                 title={pick('Đóng Cài đặt (Esc)', 'Close Settings (Esc)')}
               >
-                <X size={16} strokeWidth={2} />
+                <X size={15} strokeWidth={2} />
               </button>
             </div>
 
@@ -686,11 +705,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               style={{ paddingBottom: 'max(24px, env(safe-area-inset-bottom))' }}
               className="flex-1 min-w-0 overflow-y-auto no-scrollbar px-4 sm:px-6 pt-2 sm:pt-1 space-y-5 tab-content-enter"
             >
-              {/* ==================== TAB 1: GIAO DIỆN ==================== */}
-              {activeTab === 'appearance' && (
+              {/* ==================== TAB 1: CHUNG (GENERAL) ==================== */}
+              {activeTab === 'general' && (
                 <>
-                  {/* Language Switcher (Tiếng Việt / English) */}
-                  <SettingsGroup title={pick('Ngôn ngữ hiển thị', 'Interface Language')}>
+                  {/* GROUP 1: NGÔN NGỮ & CHẾ ĐỘ HỌC TẬP */}
+                  <SettingsGroup title={pick('Ngôn ngữ & Học tập', 'Language & Study')}>
+                    {/* Language Switcher */}
                     <div className="min-h-[48px] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span
@@ -704,7 +724,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </span>
                         <div className="min-w-0">
                           <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                            {pick('Ngôn ngữ', 'Language')}
+                            {pick('Ngôn ngữ hiển thị', 'Interface Language')}
                           </div>
                           <div className="text-[11px] opacity-75" style={{ color: 'var(--text-secondary)' }}>
                             {pick('Đổi ngay lập tức toàn giao diện IDE', 'Switch IDE interface language instantly')}
@@ -723,8 +743,160 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ]}
                       />
                     </div>
+
+                    {/* Master Switch: DSA Practice Mode (Home Arena + Streak + Stress/Viz/STL) */}
+                    {visualPrefs && onUpdateVisualPrefs && (
+                      <>
+                        <RowDivider />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = visualPrefs.dsaMode === false;
+                            onUpdateVisualPrefs({ dsaMode: next });
+                            hapticLight();
+                          }}
+                          className="w-full min-h-[52px] px-4 py-2.5 flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-panel-alt)]/65 transition-colors"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              style={{
+                                backgroundColor:
+                                  visualPrefs.dsaMode !== false
+                                    ? 'rgba(245, 158, 11, 0.16)'
+                                    : 'var(--bg-panel-alt)',
+                                color:
+                                  visualPrefs.dsaMode !== false
+                                    ? '#F59E0B'
+                                    : 'var(--text-secondary)'
+                              }}
+                              className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 transition-colors"
+                            >
+                              <Trophy size={14} />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                                {pick('Chế độ Phòng luyện DSA', 'DSA Practice Mode')}
+                              </div>
+                              <div className="text-[11px] opacity-75 truncate" style={{ color: 'var(--text-secondary)' }}>
+                                {pick(
+                                  'Hiện Phòng luyện & Streak ngoài Home cùng nút Stress · Viz · STL',
+                                  'Show Home DSA Arena & Streak plus Stress · Viz · STL tools'
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <span
+                            style={{
+                              backgroundColor:
+                                visualPrefs.dsaMode !== false
+                                  ? 'var(--accent-primary)'
+                                  : 'var(--bg-elevated)'
+                            }}
+                            className="w-[42px] h-[24px] rounded-full p-[3px] flex items-center transition-colors duration-200 shrink-0"
+                          >
+                            <span
+                              style={{ transition: 'transform 0.28s var(--ease-ios-bounce)' }}
+                              className={`w-[18px] h-[18px] rounded-full bg-white shadow-sm ${
+                                visualPrefs.dsaMode !== false ? 'translate-x-[18px]' : 'translate-x-0'
+                              }`}
+                            />
+                          </span>
+                        </button>
+                      </>
+                    )}
                   </SettingsGroup>
 
+                  {/* GROUP 2: HIỆU NĂNG & CẢM GIÁC PHẢN HỒI */}
+                  <SettingsGroup title={pick('Hiệu năng & Cảm giác', 'Performance & Feedback')}>
+                    {visualPrefs && onUpdateVisualPrefs && (
+                      <>
+                        <IOSSwitchRow
+                          label={pick('Chế độ hiệu năng', 'Performance Mode')}
+                          description={pick('Tắt kính mờ & giảm animation', 'Disable blur & animations')}
+                          checked={Boolean(visualPrefs.performanceMode)}
+                          onChange={(v) => onUpdateVisualPrefs({ performanceMode: v })}
+                        />
+                        <RowDivider />
+                      </>
+                    )}
+
+                    <IOSSwitchRow
+                      label={pick('Âm thanh gõ phím', 'Typing Sound Effects')}
+                      checked={typingSound}
+                      onChange={(v) => {
+                        onChangeTypingSound?.(v);
+                        if (v) playSoftKeyClick('normal', soundProfile, soundVolume);
+                      }}
+                    />
+
+                    {typingSound && (
+                      <div className="px-3.5 pb-3 pt-0.5">
+                        <div
+                          style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                          className="rounded-xl px-3.5 py-3 space-y-3"
+                        >
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                              {pick('Chất âm', 'Sound Profile')}
+                            </span>
+                            <SegmentedControl
+                              value={soundProfile}
+                              onChange={handleSelectProfile}
+                              options={soundProfiles}
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => handleChangeVolume(soundVolume > 0 ? 0 : 0.5, true)}
+                              style={{ color: soundVolume === 0 ? 'var(--text-secondary)' : 'var(--accent-primary)' }}
+                              className="w-6 h-6 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--bg-elevated)] transition-colors"
+                              title={soundVolume === 0 ? pick('Bật tiếng', 'Unmute') : pick('Tắt tiếng', 'Mute')}
+                            >
+                              {soundVolume === 0 ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                            </button>
+                            <AppleSlider
+                              min={0}
+                              max={100}
+                              step={5}
+                              value={volumePercent}
+                              onChange={(val) => handleChangeVolume(val / 100, false)}
+                              onCommit={() => playSoftKeyClick('normal', soundProfile, soundVolume)}
+                            />
+                            <span
+                              className="text-[11px] font-mono font-semibold w-8 text-right tabular-nums"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {volumePercent}%
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {onChangeHapticsEnabled && (
+                      <>
+                        <RowDivider />
+                        <IOSSwitchRow
+                          label={pick('Rung phản hồi Taptic', 'Taptic Haptic Feedback')}
+                          description="iOS / iPadOS"
+                          checked={hapticsEnabled}
+                          onChange={(v) => {
+                            onChangeHapticsEnabled(v);
+                            if (v) hapticLight();
+                          }}
+                        />
+                      </>
+                    )}
+                  </SettingsGroup>
+                </>
+              )}
+
+              {/* ==================== TAB 2: GIAO DIỆN (APPEARANCE) ==================== */}
+              {activeTab === 'appearance' && (
+                <>
                   {/* Compact Apple Sequoia Theme Gallery */}
                   <SettingsGroup
                     title={pick('Chủ đề màu sắc', 'Color Themes')}
@@ -857,7 +1029,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 title={ac.id === 'auto' ? pick('Tự động theo Theme', 'Auto (Theme Accent)') : ac.label}
                               >
                                 {selected && (
-                                  <Check size={10.5} strokeWidth={3} className="text-white drop-shadow-xs" />
+                                  <Check size={10.5} strokeWidth={3} className="text-white drop-shadow-sm" />
                                 )}
                               </button>
                             );
@@ -1024,17 +1196,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </SettingsGroup>
                   )}
 
-                  {/* Display & Sensory Feedback */}
-                  <SettingsGroup title={pick('Hiển thị & Phản hồi', 'Display & Feedback')}>
-                    {visualPrefs && onUpdateVisualPrefs && (
-                      <>
-                        <div className="min-h-[44px] px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
+                  {/* GROUP 3: KHÔNG GIAN & LỄ HỘI */}
+                  {((visualPrefs && onUpdateVisualPrefs) || onChangeUiDensity) && (
+                    <SettingsGroup title={pick('Không gian & Lễ hội', 'Layout & Seasonal')}>
+                      {onChangeUiDensity && (
+                        <div className="min-h-[44px] px-4 py-2.5 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                              {pick('Bố cục giao diện', 'Interface Density')}
+                            </div>
+                            <div className="text-[11px] opacity-75" style={{ color: 'var(--text-secondary)' }}>
+                              {pick(
+                                'Bo góc thoáng (Bento), gọn nhẹ (Compact) hoặc vuông phẳng (VS Code)',
+                                'Rounded Bento cards, Compact, or sharp flush VS Code'
+                              )}
+                            </div>
+                          </div>
+                          <SegmentedControl
+                            value={uiDensity}
+                            onChange={onChangeUiDensity}
+                            options={[
+                              { id: 'bento', label: 'Bento' },
+                              { id: 'compact', label: 'Compact' },
+                              { id: 'vscode', label: 'VS Code' }
+                            ]}
+                          />
+                        </div>
+                      )}
+
+                      {onChangeUiDensity && visualPrefs && onUpdateVisualPrefs && <RowDivider />}
+
+                      {visualPrefs && onUpdateVisualPrefs && (
+                        <div className="min-h-[46px] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
                           <div className="min-w-0">
                             <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
                               {pick('Trang trí lễ hội', 'Seasonal Theme')}
                             </div>
-                            <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                              {pick('Chỉ hiện nhẹ ngoài Home, không ảnh hưởng Editor', 'Subtle Home ambiance only, clean Editor')}
+                            <div className="text-[11px] opacity-75" style={{ color: 'var(--text-secondary)' }}>
+                              {pick('Chỉ hiện nhẹ ngoài Home, giữ sạch Editor', 'Subtle Home ambiance only, clean Editor')}
                             </div>
                           </div>
                           <SegmentedControl
@@ -1048,119 +1247,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             ]}
                           />
                         </div>
-                        <RowDivider />
-                        <IOSSwitchRow
-                          label={pick('Chế độ hiệu năng', 'Performance Mode')}
-                          description={pick('Tắt kính mờ & giảm animation', 'Disable blur & animations')}
-                          checked={Boolean(visualPrefs.performanceMode)}
-                          onChange={(v) => onUpdateVisualPrefs({ performanceMode: v })}
-                        />
-                        <RowDivider />
-                        <IOSSwitchRow
-                          label={pick('Phát sáng dòng đang gõ', 'Active Line Glow')}
-                          checked={visualPrefs.glowCaret}
-                          onChange={(v) => onUpdateVisualPrefs({ glowCaret: v })}
-                        />
-                        <RowDivider />
-                      </>
-                    )}
-
-                      {onChangeUiDensity && (
-                        <>
-                          <div className="min-h-[44px] px-4 py-2 flex items-center justify-between gap-3">
-                            <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                              {pick('Bố cục', 'Density')}
-                            </span>
-                            <SegmentedControl
-                              value={uiDensity}
-                              onChange={onChangeUiDensity}
-                              options={[
-                                { id: 'bento', label: 'Bento' },
-                                { id: 'compact', label: 'Compact' }
-                              ]}
-                            />
-                          </div>
-                          <RowDivider />
-                        </>
-                      )}
-
-                      <IOSSwitchRow
-                        label={pick('Âm thanh gõ phím', 'Typing Sound Effects')}
-                        checked={typingSound}
-                        onChange={(v) => {
-                          onChangeTypingSound?.(v);
-                          if (v) playSoftKeyClick('normal', soundProfile, soundVolume);
-                        }}
-                      />
-
-                      {typingSound && (
-                        <div className="px-3.5 pb-3 pt-0.5">
-                          <div
-                            style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                            className="rounded-xl px-3.5 py-3 space-y-3"
-                          >
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <span className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                                {pick('Chất âm', 'Sound Profile')}
-                              </span>
-                              <SegmentedControl
-                                value={soundProfile}
-                                onChange={handleSelectProfile}
-                                options={soundProfiles}
-                              />
-                            </div>
-
-                            <div className="flex items-center gap-3">
-                              <button
-                                type="button"
-                                onClick={() => handleChangeVolume(soundVolume > 0 ? 0 : 0.5, true)}
-                                style={{ color: soundVolume === 0 ? 'var(--text-secondary)' : 'var(--accent-primary)' }}
-                                className="w-6 h-6 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--bg-elevated)] transition-colors"
-                                title={soundVolume === 0 ? pick('Bật tiếng', 'Unmute') : pick('Tắt tiếng', 'Mute')}
-                              >
-                                {soundVolume === 0 ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                              </button>
-                              <AppleSlider
-                                min={0}
-                                max={100}
-                                step={5}
-                                value={volumePercent}
-                                onChange={(val) => handleChangeVolume(val / 100, false)}
-                                onCommit={() => playSoftKeyClick('normal', soundProfile, soundVolume)}
-                              />
-                              <span
-                                className="text-[11px] font-mono font-semibold w-8 text-right tabular-nums"
-                                style={{ color: 'var(--text-secondary)' }}
-                              >
-                                {volumePercent}%
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {onChangeHapticsEnabled && (
-                        <>
-                          <RowDivider />
-                          <IOSSwitchRow
-                            label={pick('Rung phản hồi Taptic', 'Taptic Haptic Feedback')}
-                            description="iOS / iPadOS"
-                            checked={hapticsEnabled}
-                            onChange={(v) => {
-                              onChangeHapticsEnabled(v);
-                              if (v) hapticLight();
-                            }}
-                          />
-                        </>
                       )}
                     </SettingsGroup>
-                  </>
-                )}
+                  )}
+                </>
+              )}
 
                 {/* ==================== TAB 2: SOẠN THẢO ==================== */}
                 {activeTab === 'editor' && (
                   <>
-                    <SettingsGroup title={pick('Hiển thị', 'Display')}>
+                    <SettingsGroup title={pick('Chữ & Hiển thị', 'Typography & Display')}>
                       {/* Font Size Stepper */}
                       <div className="min-h-[44px] px-4 py-2 flex items-center justify-between gap-3">
                         <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
@@ -1269,6 +1365,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         checked={editorSettings.minimap}
                         onChange={(v) => onUpdateEditor((prev) => ({ ...prev, minimap: v }))}
                       />
+                      {visualPrefs && onUpdateVisualPrefs && (
+                        <>
+                          <RowDivider />
+                          <IOSSwitchRow
+                            label={pick('Phát sáng dòng đang gõ', 'Active Line Glow')}
+                            description={pick('Tạo điểm nhấn dòng con trỏ hiện tại', 'Highlight active cursor line')}
+                            checked={visualPrefs.glowCaret}
+                            onChange={(v) => onUpdateVisualPrefs({ glowCaret: v })}
+                          />
+                        </>
+                      )}
                     </SettingsGroup>
 
                     <SettingsGroup title={pick('Thông minh', 'Intelligence')}>
@@ -1315,7 +1422,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* ==================== TAB 3: BIÊN DỊCH ==================== */}
               {activeTab === 'compiler' && (
                 <>
-                  <SettingsGroup title={pick('Cấu hình chung', 'General')}>
+                  <SettingsGroup title={pick('Trình biên dịch C/C++', 'C/C++ Compiler')}>
                     <div className="min-h-[44px] px-4 py-2 flex items-center justify-between gap-3">
                       <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
                         {pick('Chế độ chạy', 'Execution Mode')}
@@ -1361,7 +1468,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         options={[
                           { id: 'gnu++14', label: 'C++14' },
                           { id: 'gnu++17', label: 'C++17' },
-                          { id: 'gnu++20', label: 'C++20' }
+                          { id: 'gnu++20', label: 'C++20' },
+                          { id: 'gnu++23', label: 'C++23' }
                         ]}
                       />
                     </div>
@@ -1382,27 +1490,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ]}
                       />
                     </div>
-
-                    <RowDivider />
-
-                    <div className="px-4 py-2.5 flex items-center justify-between gap-3">
-                      <span className="text-[13px] font-medium shrink-0" style={{ color: 'var(--text-primary)' }}>
-                        API Endpoint
-                      </span>
-                      <input
-                        type="text"
-                        value={compilerSettings.pistonUrl || ''}
-                        onChange={(e) =>
-                          onUpdateCompiler({ ...compilerSettings, pistonUrl: e.target.value })
-                        }
-                        style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
-                        className="w-56 sm:w-64 h-8 px-3 rounded-[10px] text-xs font-mono outline-none select-text"
-                      />
-                    </div>
                   </SettingsGroup>
 
                   {onPreloadOfflineCpp && (
-                    <SettingsGroup title={pick('Ngoại tuyến', 'Offline Runtime')}>
+                    <SettingsGroup title={pick('Ngoại tuyến (Offline WASM)', 'Offline Runtime')}>
                       <div className="px-4 py-3 space-y-2.5">
                         <div className="flex items-center justify-between gap-3">
                           <div className="flex items-center gap-3 min-w-0">
@@ -1495,18 +1586,99 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
                     </SettingsGroup>
                   )}
+
+                  <SettingsGroup title={pick('Tối ưu & Kiểm tra lỗi (C/C++ Pro)', 'Optimization & Diagnostics')}>
+                    <div className="min-h-[44px] px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                          {pick('Mức tối ưu hóa', 'Optimization Level')}
+                        </div>
+                        <div className="text-[11px] opacity-70" style={{ color: 'var(--text-secondary)' }}>
+                          {pick('Mặc định -O2 khi chấm DSA (-O0 để biên dịch nhanh nhất)', 'Default -O2 for DSA speed (-O0 for fastest builds)')}
+                        </div>
+                      </div>
+                      <SegmentedControl
+                        value={compilerSettings.optimizationLevel || 'O2'}
+                        onChange={(lvl) =>
+                          onUpdateCompiler({ ...compilerSettings, optimizationLevel: lvl })
+                        }
+                        options={[
+                          { id: 'O0', label: '-O0' },
+                          { id: 'O1', label: '-O1' },
+                          { id: 'O2', label: '-O2' },
+                          { id: 'O3', label: '-O3' }
+                        ]}
+                      />
+                    </div>
+
+                    <RowDivider />
+
+                    <IOSSwitchRow
+                      label={pick('Bật Sanitizer (ASan + UBSan)', 'Sanitizer (ASan + UBSan)')}
+                      description={pick(
+                        'Tự bắt tràn mảng a[n], tràn số int (2.1e9) & con trỏ null (chạy trên Cloud GCC)',
+                        'Detect out-of-bounds arrays, signed int overflow & null dereference (Cloud GCC)'
+                      )}
+                      checked={Boolean(compilerSettings.sanitizer)}
+                      onChange={(next) =>
+                        onUpdateCompiler({ ...compilerSettings, sanitizer: next })
+                      }
+                    />
+
+                    <RowDivider />
+
+                    <IOSSwitchRow
+                      label={pick('Cảnh báo nghiêm ngặt (-Wextra -Wshadow)', 'Strict Warnings (-Wextra -Wshadow)')}
+                      description={pick(
+                        'Phát hiện biến trùng tên che khuất, biến chưa dùng & so sánh sai dấu',
+                        'Warn on shadowed variables, unused values & signed/unsigned mismatch'
+                      )}
+                      checked={Boolean(compilerSettings.extraWarnings)}
+                      onChange={(next) =>
+                        onUpdateCompiler({ ...compilerSettings, extraWarnings: next })
+                      }
+                    />
+
+                    <RowDivider />
+
+                    <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                          {pick('Cờ biên dịch tùy chỉnh', 'Custom Compiler Flags')}
+                        </div>
+                        <div className="text-[11px] opacity-70" style={{ color: 'var(--text-secondary)' }}>
+                          {pick('Thêm cờ hợp lệ bắt đầu bằng dấu - (vd: -DDEBUG -lm)', 'Extra flags starting with - (e.g. -DDEBUG -lm)')}
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        value={compilerSettings.customFlags || ''}
+                        onChange={(e) =>
+                          onUpdateCompiler({ ...compilerSettings, customFlags: e.target.value })
+                        }
+                        placeholder="-DDEBUG -lm"
+                        style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+                        className="w-full sm:w-56 h-8 px-3 rounded-full text-xs font-mono outline-none select-text placeholder:opacity-45"
+                      />
+                    </div>
+                  </SettingsGroup>
                 </>
               )}
 
-              {/* ==================== TAB 4: TRỢ LÝ AI (GEMINI 4) ==================== */}
-              {activeTab === 'ai' && aiSettings && onUpdateAiSettings && (
+              {/* ==================== TAB 4: TRỢ LÝ AI PRO ==================== */}
+              {activeTab === 'ai' && aiSettings && onUpdateAiSettings && (() => {
+                const activeProv = resolveActiveProvider(aiSettings);
+                const provPreset = getProviderPreset(activeProv);
+                const effectiveKey = resolveEffectiveApiKey(aiSettings);
+                const effectiveMod = resolveEffectiveModelId(aiSettings);
+                return (
                 <>
-                  {/* GROUP 1: CONNECTION & MODEL (UNIFIED SEQUOIA CARD) */}
+                  {/* GROUP 1: PROVIDER, CONNECTION & MODEL */}
                   <SettingsGroup
-                    title={pick('Kết nối & Mô hình', 'Connection & Model')}
+                    title={pick('Nhà cung cấp & Mô hình AI Pro', 'AI Pro Provider & Model')}
                     action={
                       <a
-                        href="https://aistudio.google.com/apikey"
+                        href={provPreset.keyUrl}
                         target="_blank"
                         rel="noreferrer"
                         style={{ color: 'var(--accent-primary)' }}
@@ -1517,66 +1689,140 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </a>
                     }
                   >
-                    {/* Row 1: Gemini API Key */}
-                    <div className="px-4 py-3 flex items-center gap-3 flex-wrap sm:flex-nowrap">
-                      <div className="flex items-center gap-2.5 shrink-0 min-w-[115px]">
-                        <span
-                          style={{
-                            backgroundColor:
-                              'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))',
-                            color: 'var(--accent-primary)'
-                          }}
-                          className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-                        >
-                          <KeyRound size={13.5} />
-                        </span>
-                        <span className="text-[13px] font-medium inline-flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
-                          <span>API Key</span>
-                          {isNativeIpadBridgeAvailable() && aiSettings.apiKey.trim() && (
-                            <span
-                              style={{ backgroundColor: 'rgba(16, 185, 129, 0.14)', color: '#10B981' }}
-                              className="px-1.5 py-0.5 rounded-full text-[9px] font-semibold"
+                    {/* Row 0: 5-Provider Switcher */}
+                    <div className="px-4 py-3 space-y-2">
+                      <span className="text-[12px] font-semibold block" style={{ color: 'var(--text-secondary)' }}>
+                        {pick('Nhà cung cấp AI', 'AI Provider')}
+                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {AI_PROVIDERS.map((prov) => {
+                          const selected = activeProv === prov.id;
+                          return (
+                            <button
+                              key={prov.id}
+                              type="button"
+                              onClick={() =>
+                                onUpdateAiSettings({
+                                  provider: prov.id,
+                                  providerModelId:
+                                    prov.id === 'gemini'
+                                      ? aiSettings.providerModelId
+                                      : prov.models[0]?.id || ''
+                                })
+                              }
+                              style={{
+                                backgroundColor: selected
+                                  ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
+                                  : 'var(--bg-panel-alt)',
+                                color: selected ? 'var(--accent-primary)' : 'var(--text-secondary)'
+                              }}
+                              className={`h-7 px-3 rounded-full text-[11.5px] transition-all ${
+                                selected ? 'font-bold' : 'font-medium hover:text-[var(--text-primary)]'
+                              }`}
                             >
-                              Keychain
-                            </span>
-                          )}
-                        </span>
+                              {prov.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[11px] opacity-70" style={{ color: 'var(--text-secondary)' }}>
+                        {provPreset.description}
+                      </p>
+                    </div>
+
+                    <RowDivider />
+
+                    {/* Row 1: Active Provider API Key */}
+                    <div className="px-4 py-3 space-y-2">
+                      <div className="flex items-center gap-3 flex-wrap sm:flex-nowrap">
+                        <div className="flex items-center gap-2.5 shrink-0 min-w-[115px]">
+                          <span
+                            style={{
+                              backgroundColor:
+                                'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))',
+                              color: 'var(--accent-primary)'
+                            }}
+                            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                          >
+                            <KeyRound size={13.5} />
+                          </span>
+                          <span className="text-[13px] font-medium inline-flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                            <span>API Key</span>
+                            {isNativeIpadBridgeAvailable() && effectiveKey && (
+                              <span
+                                style={{ backgroundColor: 'rgba(16, 185, 129, 0.14)', color: '#10B981' }}
+                                className="px-1.5 py-0.5 rounded-full text-[9px] font-semibold"
+                              >
+                                Keychain
+                              </span>
+                            )}
+                          </span>
+                        </div>
+
+                        <div
+                          style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                          className="flex-1 min-w-[180px] h-8 px-3 rounded-full flex items-center gap-2"
+                        >
+                          <input
+                            type={showAiApiKey ? 'text' : 'password'}
+                            value={activeProv === 'gemini' ? aiSettings.apiKey : aiSettings.providerApiKey || ''}
+                            onChange={(e) =>
+                              activeProv === 'gemini'
+                                ? onUpdateAiSettings({ apiKey: e.target.value })
+                                : onUpdateAiSettings({ providerApiKey: e.target.value })
+                            }
+                            placeholder={`Dán khóa ${provPreset.keyPlaceholder}`}
+                            style={{ color: 'var(--text-primary)' }}
+                            className="flex-1 min-w-0 bg-transparent font-mono text-[11.5px] outline-none select-text"
+                          />
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              effectiveKey ? 'bg-emerald-500' : 'bg-amber-500'
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!showAiApiKey && isNativeIpadBridgeAvailable() && isBiometricSecretsLockEnabled()) {
+                                const auth = await authenticateNativeBiometric(
+                                  pick('Xác thực để xem API Key', 'Authenticate to reveal API Key')
+                                );
+                                if (!auth.authenticated) return;
+                              }
+                              setShowAiApiKey((v) => !v);
+                            }}
+                            style={{ color: 'var(--text-secondary)' }}
+                            className="p-0.5 hover:text-[var(--text-primary)]"
+                          >
+                            {showAiApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                          </button>
+                        </div>
                       </div>
 
-                      <div
-                        style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                        className="flex-1 min-w-[180px] h-8 px-3 rounded-full flex items-center gap-2"
-                      >
+                      {activeProv === 'gemini' && (
                         <input
-                          type={showAiApiKey ? 'text' : 'password'}
-                          value={aiSettings.apiKey}
-                          onChange={(e) => onUpdateAiSettings({ apiKey: e.target.value })}
-                          placeholder={pick('Dán khóa AIzaSy...', 'Paste AIzaSy key...')}
-                          style={{ color: 'var(--text-primary)' }}
-                          className="flex-1 min-w-0 bg-transparent font-mono text-[11.5px] outline-none select-text"
+                          type="password"
+                          value={aiSettings.extraApiKeys || ''}
+                          onChange={(e) => onUpdateAiSettings({ extraApiKeys: e.target.value })}
+                          placeholder={pick(
+                            'API Key Gemini dự phòng xoay vòng khi 429 (ngăn cách bởi dấu phẩy, tùy chọn)',
+                            'Optional backup Gemini keys (comma-separated) for 429 rotation'
+                          )}
+                          style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+                          className="w-full h-8 px-3 rounded-full font-mono text-[11px] outline-none select-text placeholder:opacity-55"
                         />
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            aiSettings.apiKey.trim() ? 'bg-emerald-500' : 'bg-amber-500'
-                          }`}
+                      )}
+
+                      {activeProv === 'openai-compat' && (
+                        <input
+                          type="text"
+                          value={aiSettings.providerBaseUrl || ''}
+                          onChange={(e) => onUpdateAiSettings({ providerBaseUrl: e.target.value })}
+                          placeholder="Base URL (vd: https://api.openai.com/v1/chat/completions)"
+                          style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
+                          className="w-full h-8 px-3 rounded-full font-mono text-[11px] outline-none select-text placeholder:opacity-55"
                         />
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (!showAiApiKey && isNativeIpadBridgeAvailable() && isBiometricSecretsLockEnabled()) {
-                              const auth = await authenticateNativeBiometric(
-                                pick('Xác thực để xem Gemini API Key', 'Authenticate to reveal Gemini API Key')
-                              );
-                              if (!auth.authenticated) return;
-                            }
-                            setShowAiApiKey((v) => !v);
-                          }}
-                          style={{ color: 'var(--text-secondary)' }}
-                          className="p-0.5 hover:text-[var(--text-primary)]"
-                        >
-                          {showAiApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
-                        </button>
-                      </div>
+                      )}
                     </div>
 
                     <RowDivider />
@@ -1585,18 +1831,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="px-4 py-3 space-y-2.5">
                       <div className="flex items-center justify-between">
                         <span className="text-[12px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                          {pick('Mô hình Gemini', 'Gemini Model')}
+                          {pick(`Mô hình ${provPreset.shortLabel}`, `${provPreset.shortLabel} Model`)}
                         </span>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                        {GEMINI_MODELS.map((m) => {
-                          const selected = aiSettings.modelId === m.id;
+                        {provPreset.models.map((m) => {
+                          const selected = effectiveMod === m.id;
                           return (
                             <button
                               key={m.id}
                               type="button"
-                              onClick={() => onUpdateAiSettings({ modelId: m.id })}
+                              onClick={() =>
+                                activeProv === 'gemini'
+                                  ? onUpdateAiSettings({ modelId: m.id })
+                                  : onUpdateAiSettings({ providerModelId: m.id })
+                              }
                               style={{
                                 backgroundColor: selected
                                   ? 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))'
@@ -1643,10 +1893,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           type="text"
                           value={aiSettings.customModelId}
                           onChange={(e) =>
-                            onUpdateAiSettings({
-                              customModelId: e.target.value,
-                              modelId: e.target.value.trim() ? '__custom__' : aiSettings.modelId
-                            })
+                            activeProv === 'gemini'
+                              ? onUpdateAiSettings({
+                                  customModelId: e.target.value,
+                                  modelId: e.target.value.trim() ? '__custom__' : aiSettings.modelId
+                                })
+                              : onUpdateAiSettings({
+                                  customModelId: e.target.value,
+                                  providerModelId: e.target.value.trim()
+                                    ? '__custom__'
+                                    : aiSettings.providerModelId
+                                })
                           }
                           placeholder={pick('Hoặc nhập Custom Model ID...', 'Or custom Model ID...')}
                           style={{
@@ -1658,29 +1915,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {aiSettings.customModelId.trim() && (
                           <button
                             type="button"
-                            onClick={() => onUpdateAiSettings({ modelId: '__custom__' })}
+                            onClick={() =>
+                              activeProv === 'gemini'
+                                ? onUpdateAiSettings({ modelId: '__custom__' })
+                                : onUpdateAiSettings({ providerModelId: '__custom__' })
+                            }
                             style={{
                               backgroundColor:
-                                aiSettings.modelId === '__custom__'
+                                (activeProv === 'gemini'
+                                  ? aiSettings.modelId === '__custom__'
+                                  : aiSettings.providerModelId === '__custom__')
                                   ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
                                   : 'var(--bg-panel-alt)',
                               color:
-                                aiSettings.modelId === '__custom__'
+                                (activeProv === 'gemini'
+                                  ? aiSettings.modelId === '__custom__'
+                                  : aiSettings.providerModelId === '__custom__')
                                   ? 'var(--accent-primary)'
                                   : 'var(--text-secondary)'
                             }}
                             className="h-8 px-3 rounded-full text-[11px] font-semibold shrink-0 transition-colors"
                           >
-                            {aiSettings.modelId === '__custom__' ? pick('Đang dùng', 'Active') : pick('Dùng', 'Use')}
+                            {(activeProv === 'gemini'
+                              ? aiSettings.modelId === '__custom__'
+                              : aiSettings.providerModelId === '__custom__')
+                              ? pick('Đang dùng', 'Active')
+                              : pick('Dùng', 'Use')}
                           </button>
                         )}
                       </div>
                     </div>
                   </SettingsGroup>
 
-                  {/* GROUP 2: BEHAVIOR */}
-                  <SettingsGroup title={pick('Hành vi', 'Behavior')}>
-                    <div className="min-h-[44px] px-4 py-2 flex items-center justify-between gap-3">
+                  {/* GROUP 2: BEHAVIOR & AI PRO GUARDRAILS */}
+                  <SettingsGroup title={pick('Hành vi & AI Pro', 'Behavior & AI Pro')}>
+                    <div className="min-h-[44px] px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
                       <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
                         {pick('Phong cách', 'Mode')}
                       </span>
@@ -1689,7 +1958,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(m) => onUpdateAiSettings({ assistantMode: m })}
                         options={[
                           { id: 'tutor', label: pick('Gia sư', 'Tutor'), icon: <GraduationCap size={12} /> },
-                          { id: 'coder', label: pick('Kỹ sư', 'Coder'), icon: <Zap size={12} /> }
+                          { id: 'coder', label: pick('Kỹ sư', 'Coder'), icon: <Zap size={12} /> },
+                          { id: 'critic', label: pick('Phản biện', 'Critic') }
                         ]}
                       />
                     </div>
@@ -1708,12 +1978,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           [
                             { id: 'minimal', label: pick('Tức thì', 'Instant') },
                             { id: 'low', label: pick('Nhanh', 'Fast') },
-                            { id: 'medium', label: pick('Vừa', 'Balanced') },
+                            { id: 'medium', label: pick('Chuẩn', 'Pro') },
                             { id: 'high', label: pick('Sâu', 'Deep') }
                           ] as Array<{ id: AiThinkingLevel; label: string }>
                         }
                       />
                     </div>
+
+                    {activeProv === 'gemini' && (
+                      <>
+                        <RowDivider />
+                        <IOSSwitchRow
+                          label={pick('Tự chạy code kiểm chứng (Code Execution)', 'Server Code Execution Verification')}
+                          description={pick(
+                            'Gemini tự chạy Python trên máy chủ Google để kiểm tra đáp án & test biên chính xác hơn',
+                            'Let Gemini execute Python server-side to verify math & edge-case outputs'
+                          )}
+                          checked={aiSettings.enableCodeExecution !== false}
+                          onChange={(checked) => onUpdateAiSettings({ enableCodeExecution: checked })}
+                        />
+                        <RowDivider />
+                        <IOSSwitchRow
+                          label={pick('Chặn tự tụt xuống Flash-Lite', 'Prevent Flash-Lite Downgrade')}
+                          description={pick(
+                            'Khi model chính nghẽn 503/429, chỉ đổi sang 3.8 Flash hoặc Gemma 4 31B (giữ suy luận)',
+                            'On 503/429, only fall back to 3.8 Flash or Gemma 4 31B instead of Flash-Lite'
+                          )}
+                          checked={!aiSettings.allowLiteFallback}
+                          onChange={(checked) => onUpdateAiSettings({ allowLiteFallback: !checked })}
+                        />
+                      </>
+                    )}
 
                     <RowDivider />
 
@@ -1724,7 +2019,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </SettingsGroup>
                 </>
-              )}
+                );
+              })()}
 
               {/* ==================== TAB 5: DỮ LIỆU & THÔNG TIN ==================== */}
               {activeTab === 'data' && (

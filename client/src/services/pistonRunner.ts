@@ -1,21 +1,49 @@
 // client/src/services/pistonRunner.ts
-import { CompilerSettings, WorkspaceFile } from '../types/ide';
+import { CompilerSettings, IdeDiagnostic, WorkspaceFile } from '../types/ide';
+import { inlineVirtualDebugHeaderForCloud } from '../utils/cppDebugHeader';
+import {
+  VizFrame,
+  extractVizFramesFromStderr,
+  inlineVirtualVizHeaderForCloud
+} from '../utils/cppVizHeader';
+import {
+  explainRuntimeSignal,
+  parseCppCompilerDiagnostics,
+  sanitizeCustomCompilerFlags
+} from '../utils/cppDiagnostics';
 
 export interface SyncedWorkspaceFile {
   name: string;
   content: string;
 }
 
+export interface PistonFinishMeta {
+  compileError?: boolean;
+  timedOut?: boolean;
+  execMs?: number;
+}
+
 export interface PistonLogCallback {
   onChunk: (type: 'stdout' | 'stderr' | 'status', text: string) => void;
-  onFinish?: (code: number, elapsedMs: number, waitingForInput?: boolean) => void;
+  onFinish?: (
+    code: number,
+    elapsedMs: number,
+    waitingForInput?: boolean,
+    meta?: PistonFinishMeta
+  ) => void;
   onSyncedFiles?: (files: SyncedWorkspaceFile[]) => void;
+  onVizFrames?: (frames: VizFrame[]) => void;
+  onDiagnostics?: (diagnostics: IdeDiagnostic[]) => void;
 }
 
 export interface PistonRunOptions {
   interactive?: boolean;
   suppressHeader?: boolean;
   syncFiles?: boolean;
+  debugLocal?: boolean;
+  disableViz?: boolean;
+  timeoutMs?: number;
+  forceEngine?: 'auto' | 'offline-wasm' | 'cloud';
 }
 
 const WAIT_INPUT_MARKER = '__LC_WAIT_INPUT_9F3A__';
@@ -584,6 +612,12 @@ export function preloadOfflineCppCompiler(
   });
 }
 
+function resolveOptFlag(compilerSettings: CompilerSettings, fallback: 'O1' | 'O2'): string {
+  const lvl = compilerSettings.optimizationLevel;
+  if (lvl === 'O0' || lvl === 'O1' || lvl === 'O2' || lvl === 'O3') return `-${lvl}`;
+  return `-${fallback}`;
+}
+
 function runCppInClangWasmWorker(
   activeFile: WorkspaceFile,
   latestFiles: WorkspaceFile[],
@@ -593,34 +627,66 @@ function runCppInClangWasmWorker(
   syncFiles: boolean,
   dataFiles: SyncedWorkspaceFile[],
   suppressWarnings: boolean,
+  debugLocal: boolean,
+  disableViz: boolean,
+  timeoutMs: number | undefined,
   callbacks: PistonLogCallback
 ): Promise<{
   exitCode: number;
   elapsedMs: number;
+  execMs?: number;
+  compileError?: boolean;
+  timedOut?: boolean;
   waitingForInput?: boolean;
   syncedFiles?: SyncedWorkspaceFile[];
+  rawStderr?: string;
 }> {
   return new Promise((resolve) => {
     const startTime = performance.now();
     const isC = activeFile.language === 'c';
     const stdFlag = resolveStdFlag(isC, compilerSettings);
+    const optFlag = resolveOptFlag(compilerSettings, 'O1');
+    const extraWarnings = Boolean(compilerSettings.extraWarnings);
+    const customFlags = sanitizeCustomCompilerFlags(compilerSettings.customFlags);
     const { entryCode, entryFileName, extraFiles, extraSourceNames } = prepareCppProjectFiles(
       activeFile,
       latestFiles,
       isC
     );
     const worker = getOrCreateClangWorker();
+    let timeoutTimer: number | null = null;
+    let settled = false;
+    let stderrAccumulator = '';
 
     const cleanup = () => {
+      if (timeoutTimer !== null) {
+        window.clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
       worker.onmessage = null;
       worker.onerror = null;
       activeClangKill = null;
     };
 
-    activeClangKill = () => {
+    const finishOnce = (res: {
+      exitCode: number;
+      elapsedMs: number;
+      execMs?: number;
+      compileError?: boolean;
+      timedOut?: boolean;
+      waitingForInput?: boolean;
+      syncedFiles?: SyncedWorkspaceFile[];
+      rawStderr?: string;
+    }) => {
+      if (settled) return;
+      settled = true;
       cleanup();
+      resolve(res);
+    };
+
+    activeClangKill = () => {
       callbacks.onChunk('stderr', '\n[Tiến trình Offline C/C++ đã bị dừng bởi người dùng (SIGKILL)]\n');
-      resolve({
+      finishOnce({
         exitCode: 137,
         elapsedMs: Math.round(performance.now() - startTime),
         waitingForInput: false,
@@ -632,30 +698,62 @@ function runCppInClangWasmWorker(
       const msg = event.data;
       if (!msg) return;
 
+      if (msg.type === 'exec-start') {
+        if (timeoutMs && timeoutMs > 0 && timeoutTimer === null) {
+          timeoutTimer = window.setTimeout(() => {
+            if (settled) return;
+            persistentClangWorker?.terminate();
+            persistentClangWorker = null;
+            callbacks.onChunk(
+              'stderr',
+              `\n[TLE — Quá giới hạn thời gian ${timeoutMs}ms, đã tự ngắt tiến trình C/C++]\n`
+            );
+            finishOnce({
+              exitCode: 124,
+              elapsedMs: timeoutMs,
+              execMs: timeoutMs,
+              timedOut: true,
+              waitingForInput: false,
+              syncedFiles: []
+            });
+          }, timeoutMs);
+        }
+        return;
+      }
+
       if (msg.type === 'done') {
-        cleanup();
         markOfflineCppPreloaded();
         scheduleClangIdleRelease();
-        resolve({
+        finishOnce({
           exitCode: Number(msg.exitCode) || 0,
           elapsedMs: Number(msg.elapsedMs) || Math.round(performance.now() - startTime),
+          execMs: typeof msg.execMs === 'number' ? msg.execMs : undefined,
+          compileError: Boolean(msg.compileError),
           waitingForInput: Boolean(msg.waitingForInput),
-          syncedFiles: Array.isArray(msg.syncedFiles) ? msg.syncedFiles : []
+          syncedFiles: Array.isArray(msg.syncedFiles) ? msg.syncedFiles : [],
+          rawStderr: stderrAccumulator
         });
         return;
       }
 
       if (msg.type === 'status' || msg.type === 'stdout' || msg.type === 'stderr') {
-        callbacks.onChunk(msg.type, String(msg.text ?? ''));
+        const text = String(msg.text ?? '');
+        if (msg.type === 'stderr') stderrAccumulator += text;
+        if (msg.type === 'stderr' && text.includes('__CWY_VIZ_')) {
+          const { cleanedStderr, frames } = extractVizFramesFromStderr(text);
+          if (frames.length > 0) callbacks.onVizFrames?.(frames);
+          if (cleanedStderr.trim()) callbacks.onChunk('stderr', `${cleanedStderr.trimEnd()}\n`);
+        } else {
+          callbacks.onChunk(msg.type, text);
+        }
       }
     };
 
     worker.onerror = (err) => {
-      cleanup();
       persistentClangWorker?.terminate();
       persistentClangWorker = null;
       callbacks.onChunk('stderr', `Lỗi Offline Clang Worker: ${err.message || 'Không xác định'}\n`);
-      resolve({
+      finishOnce({
         exitCode: 1,
         elapsedMs: Math.round(performance.now() - startTime),
         waitingForInput: false,
@@ -669,10 +767,15 @@ function runCppInClangWasmWorker(
       isC,
       fileName: entryFileName,
       stdFlag,
+      optFlag,
+      extraWarnings,
+      customFlags,
       stdin,
       interactive,
       syncFiles,
       suppressWarnings,
+      debugLocal,
+      disableViz,
       extraFiles,
       extraSourceNames,
       workspaceFiles: dataFiles
@@ -696,29 +799,78 @@ function runPythonInWorker(
   interactive: boolean,
   syncFiles: boolean,
   workspaceFiles: SyncedWorkspaceFile[],
+  timeoutMs: number | undefined,
   callbacks: PistonLogCallback
 ): Promise<{
   exitCode: number;
   elapsedMs: number;
+  execMs?: number;
+  timedOut?: boolean;
   waitingForInput?: boolean;
   syncedFiles?: SyncedWorkspaceFile[];
+  rawStderr?: string;
 }> {
   return new Promise((resolve) => {
     const startTime = performance.now();
     const worker = getOrCreatePythonWorker();
+    let settled = false;
+    let timeoutTimer: number | null = null;
+    let stderrAccumulator = '';
 
     const cleanup = () => {
+      if (timeoutTimer !== null) {
+        window.clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
       worker.onmessage = null;
       worker.onerror = null;
       activePythonKill = null;
     };
 
-    activePythonKill = () => {
+    const finishOnce = (res: {
+      exitCode: number;
+      elapsedMs: number;
+      execMs?: number;
+      timedOut?: boolean;
+      waitingForInput?: boolean;
+      syncedFiles?: SyncedWorkspaceFile[];
+      rawStderr?: string;
+    }) => {
+      if (settled) return;
+      settled = true;
       cleanup();
+      resolve(res);
+    };
+
+    if (timeoutMs && timeoutMs > 0) {
+      // Cộng nhẹ biên khởi tạo Pyodide (chỉ khi chạy thực tế)
+      const effectiveTimeout = Math.max(timeoutMs, 500);
+      timeoutTimer = window.setTimeout(() => {
+        if (settled) return;
+        persistentPythonWorker?.terminate();
+        persistentPythonWorker = null;
+        callbacks.onChunk(
+          'stderr',
+          `\n[TLE — Quá giới hạn thời gian ${timeoutMs}ms, đã tự ngắt tiến trình Python]\n`
+        );
+        finishOnce({
+          exitCode: 124,
+          elapsedMs: timeoutMs,
+          execMs: timeoutMs,
+          timedOut: true,
+          waitingForInput: false,
+          syncedFiles: [],
+          rawStderr: stderrAccumulator
+        });
+      }, effectiveTimeout + 1200);
+    }
+
+    activePythonKill = () => {
       callbacks.onChunk('stderr', '\n[Tiến trình đã bị dừng bởi người dùng (SIGKILL)]\n');
-      resolve({
+      finishOnce({
         exitCode: 137,
-        elapsedMs: Math.round(performance.now() - startTime)
+        elapsedMs: Math.round(performance.now() - startTime),
+        rawStderr: stderrAccumulator
       });
     };
 
@@ -727,30 +879,48 @@ function runPythonInWorker(
       if (!msg) return;
 
       if (msg.type === 'done') {
-        cleanup();
         schedulePythonIdleRelease();
-        resolve({
-          exitCode: Number(msg.exitCode) || 0,
-          elapsedMs: Number(msg.elapsedMs) || Math.round(performance.now() - startTime),
+        const elapsed = Number(msg.elapsedMs) || Math.round(performance.now() - startTime);
+        const timedOut = Boolean(timeoutMs && timeoutMs > 0 && elapsed > timeoutMs);
+        if (timedOut) {
+          callbacks.onChunk(
+            'stderr',
+            `\n[TLE — Thời gian chạy (${elapsed}ms) vượt giới hạn ${timeoutMs}ms]\n`
+          );
+        }
+        finishOnce({
+          exitCode: timedOut ? 124 : Number(msg.exitCode) || 0,
+          elapsedMs: elapsed,
+          execMs: elapsed,
+          timedOut,
           waitingForInput: Boolean(msg.waitingForInput),
-          syncedFiles: Array.isArray(msg.syncedFiles) ? msg.syncedFiles : []
+          syncedFiles: Array.isArray(msg.syncedFiles) ? msg.syncedFiles : [],
+          rawStderr: stderrAccumulator
         });
         return;
       }
 
       if (msg.type === 'status' || msg.type === 'stdout' || msg.type === 'stderr') {
-        callbacks.onChunk(msg.type, String(msg.text ?? ''));
+        const text = String(msg.text ?? '');
+        if (msg.type === 'stderr') stderrAccumulator += text;
+        if (msg.type === 'stderr' && text.includes('__CWY_VIZ_')) {
+          const { cleanedStderr, frames } = extractVizFramesFromStderr(text);
+          if (frames.length > 0) callbacks.onVizFrames?.(frames);
+          if (cleanedStderr.trim()) callbacks.onChunk('stderr', `${cleanedStderr.trimEnd()}\n`);
+        } else {
+          callbacks.onChunk(msg.type, text);
+        }
       }
     };
 
     worker.onerror = (err) => {
-      cleanup();
       persistentPythonWorker?.terminate();
       persistentPythonWorker = null;
       callbacks.onChunk('stderr', `Lỗi Web Worker: ${err.message || 'Không xác định'}\n`);
-      resolve({
+      finishOnce({
         exitCode: 1,
-        elapsedMs: Math.round(performance.now() - startTime)
+        elapsedMs: Math.round(performance.now() - startTime),
+        rawStderr: stderrAccumulator
       });
     };
 
@@ -857,24 +1027,46 @@ async function runWithGodbolt(
   syncFiles: boolean,
   dataFiles: SyncedWorkspaceFile[],
   suppressWarnings: boolean,
+  debugLocal: boolean,
+  disableViz: boolean,
+  timeoutMs: number | undefined,
   signal: AbortSignal,
   callbacks: PistonLogCallback
 ): Promise<{
   exitCode: number;
   elapsedMs: number;
+  execMs?: number;
+  compileError?: boolean;
+  timedOut?: boolean;
   waitingForInput?: boolean;
   syncedFiles?: SyncedWorkspaceFile[];
+  rawStderr?: string;
 }> {
   const startTime = performance.now();
   const isC = activeFile.language === 'c';
   const compilerId = isC ? 'cg142' : 'g142';
   const stdFlag = resolveStdFlag(isC, compilerSettings);
+  const useSanitizer = Boolean(compilerSettings.sanitizer);
+  const optFlag = useSanitizer ? '-O1' : resolveOptFlag(compilerSettings, 'O2');
+  const extraFlags = [
+    stdFlag,
+    ...(debugLocal ? ['-DLOCAL'] : []),
+    ...(disableViz ? ['-DCWY_NO_VIZ'] : []),
+    optFlag,
+    '-Wall',
+    ...(compilerSettings.extraWarnings ? ['-Wextra', '-Wshadow'] : []),
+    ...(useSanitizer ? ['-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer'] : []),
+    ...sanitizeCustomCompilerFlags(compilerSettings.customFlags),
+    '-fno-diagnostics-color'
+  ];
   const { entryCode, entryFileName, extraFiles } = prepareCppProjectFiles(
     activeFile,
     latestFiles,
     isC
   );
 
+  const hasUserDebugH = extraFiles.some((f) => f.file.toLowerCase() === 'debug.h');
+  const hasUserVizH = extraFiles.some((f) => f.file.toLowerCase() === 'viz.h');
   let combinedSource = entryCode;
   if (extraFiles.length > 0) {
     const fileMap = new Map(extraFiles.map((f) => [f.file, f.code]));
@@ -905,6 +1097,9 @@ async function runWithGodbolt(
     combinedSource = [...headerBlocks, ...implBlocks, cleanedEntry].filter(Boolean).join('\n\n');
   }
 
+  combinedSource = inlineVirtualDebugHeaderForCloud(combinedSource, hasUserDebugH);
+  combinedSource = inlineVirtualVizHeaderForCloud(combinedSource, hasUserVizH);
+
   const finalSource = wrapCppRuntimeShim(combinedSource, isC, {
     interactive,
     syncFiles,
@@ -922,7 +1117,7 @@ async function runWithGodbolt(
     body: JSON.stringify({
       source: finalSource,
       options: {
-        userArguments: `${stdFlag} -O2 -Wall -fno-diagnostics-color`,
+        userArguments: extraFlags.join(' '),
         compilerOptions: { executorRequest: true },
         filters: { execute: true },
         executeParameters: { args: [], stdin }
@@ -936,6 +1131,7 @@ async function runWithGodbolt(
 
   const data = await response.json();
   const elapsedMs = Math.round(performance.now() - startTime);
+  const execMs = typeof data.execTime === 'number' ? Math.round(data.execTime) : elapsedMs;
 
   const extractLines = (arr?: Array<{ text?: string }>) =>
     Array.isArray(arr) ? stripAnsi(arr.map((item) => item.text ?? '').join('\n')) : '';
@@ -945,21 +1141,58 @@ async function runWithGodbolt(
   const stdout = extractLines(data.stdout);
   const rawStderr = extractLines(data.stderr);
   const { cleaned: stderr, waitFound, syncedFiles } = extractMarkersAndSyncedFiles(rawStderr);
-  const exitCode: number = typeof data.code === 'number' ? data.code : buildCode;
-  const waitingForInput = interactive && (waitFound || (exitCode === 88 && buildCode === 0));
+  const rawExitCode: number = typeof data.code === 'number' ? data.code : buildCode;
+  const waitingForInput = interactive && (waitFound || (rawExitCode === 88 && buildCode === 0));
 
   if (buildCode !== 0 && buildStderr) {
     callbacks.onChunk('stderr', `${buildStderr}\n`);
-    return { exitCode: buildCode, elapsedMs, waitingForInput: false, syncedFiles: [] };
+    return {
+      exitCode: buildCode,
+      elapsedMs,
+      execMs: 0,
+      compileError: true,
+      waitingForInput: false,
+      syncedFiles: [],
+      rawStderr: buildStderr
+    };
   }
+
+  const serverTimedOut =
+    data.didExecute === false &&
+    /killed|time\s*limit|timed\s*out|exceeded/i.test(`${stderr}\n${stdout}`);
+  const judgeTimedOut = Boolean(
+    !waitingForInput && timeoutMs && timeoutMs > 0 && (serverTimedOut || execMs > timeoutMs)
+  );
+  const exitCode = judgeTimedOut ? 124 : rawExitCode;
 
   if (stdout) {
     callbacks.onChunk('stdout', waitingForInput ? stdout : `${stdout}\n`);
   }
-  const allErr = [suppressWarnings ? '' : buildStderr, stderr.trim()].filter(Boolean).join('\n');
-  if (allErr) callbacks.onChunk('stderr', `${allErr}\n`);
+  const allErr = [
+    suppressWarnings ? '' : buildStderr,
+    stderr.trim(),
+    judgeTimedOut
+      ? `[TLE — Thời gian thực thi (${execMs}ms) vượt giới hạn ${timeoutMs}ms]`
+      : ''
+  ]
+    .filter(Boolean)
+    .join('\n');
+  if (allErr) {
+    const { cleanedStderr, frames } = extractVizFramesFromStderr(allErr);
+    if (frames.length > 0) callbacks.onVizFrames?.(frames);
+    if (cleanedStderr.trim()) callbacks.onChunk('stderr', `${cleanedStderr.trimEnd()}\n`);
+  }
 
-  return { exitCode, elapsedMs, waitingForInput, syncedFiles };
+  return {
+    exitCode,
+    elapsedMs,
+    execMs,
+    compileError: false,
+    timedOut: judgeTimedOut,
+    waitingForInput,
+    syncedFiles,
+    rawStderr: [buildStderr, stderr].filter(Boolean).join('\n')
+  };
 }
 
 async function runWithWandboxFallback(
@@ -971,24 +1204,40 @@ async function runWithWandboxFallback(
   syncFiles: boolean,
   dataFiles: SyncedWorkspaceFile[],
   suppressWarnings: boolean,
+  debugLocal: boolean,
+  disableViz: boolean,
+  timeoutMs: number | undefined,
   signal: AbortSignal,
   callbacks: PistonLogCallback
 ): Promise<{
   exitCode: number;
   elapsedMs: number;
+  execMs?: number;
+  compileError?: boolean;
+  timedOut?: boolean;
   waitingForInput?: boolean;
   syncedFiles?: SyncedWorkspaceFile[];
+  rawStderr?: string;
 }> {
   const startTime = performance.now();
   const isC = activeFile.language === 'c';
   const stdFlag = resolveStdFlag(isC, compilerSettings);
+  const useSanitizer = Boolean(compilerSettings.sanitizer);
+  const optFlag = useSanitizer ? '-O1' : resolveOptFlag(compilerSettings, 'O2');
   const { entryCode, entryFileName, extraFiles, extraSourceNames } = prepareCppProjectFiles(
     activeFile,
     latestFiles,
     isC
   );
 
-  const finalCode = wrapCppRuntimeShim(entryCode, isC, {
+  const hasUserDebugH = extraFiles.some((f) => f.file.toLowerCase() === 'debug.h');
+  const hasUserVizH = extraFiles.some((f) => f.file.toLowerCase() === 'viz.h');
+  const codeWithDebug = inlineVirtualVizHeaderForCloud(
+    inlineVirtualDebugHeaderForCloud(entryCode, hasUserDebugH),
+    hasUserVizH
+  );
+
+  const finalCode = wrapCppRuntimeShim(codeWithDebug, isC, {
     interactive,
     syncFiles,
     dataFiles,
@@ -999,7 +1248,17 @@ async function runWithWandboxFallback(
     compiler: isC ? 'gcc-13.2.0-c' : 'gcc-13.2.0',
     code: finalCode,
     stdin,
-    'compiler-option-raw': [stdFlag, '-O2', '-Wall', ...extraSourceNames].join('\n')
+    'compiler-option-raw': [
+      stdFlag,
+      ...(debugLocal ? ['-DLOCAL'] : []),
+      ...(disableViz ? ['-DCWY_NO_VIZ'] : []),
+      optFlag,
+      '-Wall',
+      ...(compilerSettings.extraWarnings ? ['-Wextra', '-Wshadow'] : []),
+      ...(useSanitizer ? ['-g', '-fsanitize=address,undefined'] : []),
+      ...sanitizeCustomCompilerFlags(compilerSettings.customFlags),
+      ...extraSourceNames
+    ].join('\n')
   };
 
   if (extraFiles.length > 0) {
@@ -1025,24 +1284,55 @@ async function runWithWandboxFallback(
   const rawProgramError = stripAnsi(data.program_error || '');
   const { cleaned: programError, waitFound, syncedFiles } =
     extractMarkersAndSyncedFiles(rawProgramError);
-  const exitCode =
+  const rawExitCode =
     data.status !== undefined && !Number.isNaN(parseInt(String(data.status), 10))
       ? parseInt(String(data.status), 10)
       : 1;
-  const waitingForInput = interactive && (waitFound || (exitCode === 88 && !compileError));
+  const waitingForInput = interactive && (waitFound || (rawExitCode === 88 && !compileError));
 
-  if (compileError && exitCode !== 0 && !programOutput && !programError) {
+  if (compileError && rawExitCode !== 0 && !programOutput && !programError) {
     callbacks.onChunk('stderr', `${compileError.trim()}\n`);
-    return { exitCode, elapsedMs, waitingForInput: false, syncedFiles: [] };
+    return {
+      exitCode: rawExitCode,
+      elapsedMs,
+      execMs: 0,
+      compileError: true,
+      waitingForInput: false,
+      syncedFiles: [],
+      rawStderr: compileError
+    };
   }
 
+  const serverTimedOut =
+    String(data.signal || '').toUpperCase().includes('KILL') ||
+    /time\s*limit|timed\s*out/i.test(programError);
+  const judgeTimedOut = Boolean(!waitingForInput && timeoutMs && timeoutMs > 0 && serverTimedOut);
+  const exitCode = judgeTimedOut ? 124 : rawExitCode;
+
   if (programOutput) callbacks.onChunk('stdout', programOutput);
-  const combinedStderr = [suppressWarnings ? '' : compileError.trim(), programError.trim()]
+  const combinedStderr = [
+    suppressWarnings ? '' : compileError.trim(),
+    programError.trim(),
+    judgeTimedOut ? `[TLE — Vượt quá giới hạn thời gian ${timeoutMs}ms]` : ''
+  ]
     .filter(Boolean)
     .join('\n');
-  if (combinedStderr) callbacks.onChunk('stderr', `${combinedStderr}\n`);
+  if (combinedStderr) {
+    const { cleanedStderr, frames } = extractVizFramesFromStderr(combinedStderr);
+    if (frames.length > 0) callbacks.onVizFrames?.(frames);
+    if (cleanedStderr.trim()) callbacks.onChunk('stderr', `${cleanedStderr.trimEnd()}\n`);
+  }
 
-  return { exitCode, elapsedMs, waitingForInput, syncedFiles };
+  return {
+    exitCode,
+    elapsedMs,
+    execMs: elapsedMs,
+    compileError: false,
+    timedOut: judgeTimedOut,
+    waitingForInput,
+    syncedFiles,
+    rawStderr: [compileError, programError].filter(Boolean).join('\n')
+  };
 }
 
 export async function executeWithPiston(
@@ -1059,12 +1349,17 @@ export async function executeWithPiston(
   const syncFiles = Boolean(options?.syncFiles);
   const dataFiles = syncFiles ? collectWorkspaceDataFiles(activeFile, latestFiles) : [];
 
-  const cppEngine = compilerSettings.cppEngine || 'auto';
+  const cppEngine = options?.forceEngine || compilerSettings.cppEngine || 'auto';
   const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const useSanitizer = Boolean(compilerSettings.sanitizer) && (lang === 'cpp' || lang === 'c');
+  // Sanitizer (ASan/UBSan) chỉ khả dụng trên Cloud GCC; khi đang offline thì tự bỏ qua và chạy WASM
   const useOfflineCppDirect =
     (lang === 'cpp' || lang === 'c') &&
-    (cppEngine === 'offline-wasm' || (cppEngine === 'auto' && isOfflineNow));
+    ((cppEngine === 'offline-wasm' && !useSanitizer) ||
+      (cppEngine === 'auto' && isOfflineNow) ||
+      (useSanitizer && isOfflineNow));
 
+  const sanTag = useSanitizer && !useOfflineCppDirect ? ' · ASan+UBSan' : '';
   const cmdLabel =
     lang === 'python'
       ? `[Pyodide WASM] python3 ${activeFile.name}`
@@ -1073,8 +1368,8 @@ export async function executeWithPiston(
           ? `[Offline Clang WASM] clang ${activeFile.name} -o main.wasm`
           : `[Offline Clang++ WASM] clang++ ${activeFile.name} -o main.wasm`
         : lang === 'c'
-          ? `[GCC 14.2] gcc ${activeFile.name} -o main && ./main`
-          : `[G++ 14.2] g++ ${activeFile.name} -o main && ./main`;
+          ? `[GCC 14.2${sanTag}] gcc ${activeFile.name} -o main && ./main`
+          : `[G++ 14.2${sanTag}] g++ ${activeFile.name} -o main && ./main`;
 
   if (!options?.suppressHeader) {
     callbacks.onChunk('status', `> ${cmdLabel}\n`);
@@ -1084,9 +1379,22 @@ export async function executeWithPiston(
     let result: {
       exitCode: number;
       elapsedMs: number;
+      execMs?: number;
+      compileError?: boolean;
+      timedOut?: boolean;
       waitingForInput?: boolean;
       syncedFiles?: SyncedWorkspaceFile[];
+      rawStderr?: string;
     };
+    let usedEngineKind: 'cloud' | 'wasm' | 'python' =
+      lang === 'python' ? 'python' : useOfflineCppDirect ? 'wasm' : 'cloud';
+
+    const debugLocal =
+      options?.debugLocal !== undefined
+        ? Boolean(options.debugLocal)
+        : Boolean(compilerSettings.debugLocal);
+    const disableViz = Boolean(options?.disableViz);
+    const timeoutMs = options?.timeoutMs;
 
     if (lang === 'python') {
       result = await runPythonInWorker(
@@ -1095,12 +1403,14 @@ export async function executeWithPiston(
         interactive,
         syncFiles,
         dataFiles,
+        timeoutMs,
         callbacks
       );
     } else if (lang === 'cpp' || lang === 'c') {
       const suppressWarnings = Boolean(options?.suppressHeader);
 
       if (useOfflineCppDirect) {
+        usedEngineKind = 'wasm';
         result = await runCppInClangWasmWorker(
           activeFile,
           latestFiles,
@@ -1110,13 +1420,19 @@ export async function executeWithPiston(
           syncFiles,
           dataFiles,
           suppressWarnings,
+          debugLocal,
+          disableViz,
+          timeoutMs,
           callbacks
         );
       } else {
         const abortController = new AbortController();
         activeCppAbort = abortController;
+        const networkAbortMs = timeoutMs ? Math.max(18000, timeoutMs + 14000) : 35000;
+        const netTimer = window.setTimeout(() => abortController.abort(), networkAbortMs);
 
         try {
+          usedEngineKind = 'cloud';
           result = await runWithGodbolt(
             activeFile,
             latestFiles,
@@ -1126,6 +1442,9 @@ export async function executeWithPiston(
             syncFiles,
             dataFiles,
             suppressWarnings,
+            debugLocal,
+            disableViz,
+            timeoutMs,
             abortController.signal,
             callbacks
           );
@@ -1135,6 +1454,7 @@ export async function executeWithPiston(
             result = { exitCode: 130, elapsedMs: Math.round(performance.now() - startAll) };
           } else {
             try {
+              usedEngineKind = 'cloud';
               result = await runWithWandboxFallback(
                 activeFile,
                 latestFiles,
@@ -1144,6 +1464,9 @@ export async function executeWithPiston(
                 syncFiles,
                 dataFiles,
                 suppressWarnings,
+                debugLocal,
+                disableViz,
+                timeoutMs,
                 abortController.signal,
                 callbacks
               );
@@ -1157,6 +1480,7 @@ export async function executeWithPiston(
                   '> Không kết nối được Cloud Compiler — Tự chuyển sang Offline LLVM Clang WASM...\n'
                 );
                 activeCppAbort = null;
+                usedEngineKind = 'wasm';
                 result = await runCppInClangWasmWorker(
                   activeFile,
                   latestFiles,
@@ -1166,6 +1490,9 @@ export async function executeWithPiston(
                   syncFiles,
                   dataFiles,
                   suppressWarnings,
+                  debugLocal,
+                  disableViz,
+                  timeoutMs,
                   callbacks
                 );
               } else {
@@ -1174,18 +1501,51 @@ export async function executeWithPiston(
             }
           }
         } finally {
+          window.clearTimeout(netTimer);
           activeCppAbort = null;
         }
       }
+
+      // Đẩy gạch chân lỗi biên dịch / UBSan vào Monaco Editor & tab Problems
+      if (callbacks.onDiagnostics) {
+        const diags = parseCppCompilerDiagnostics(
+          result.rawStderr || '',
+          activeFile,
+          latestFiles,
+          usedEngineKind === 'wasm' ? 'Clang WASM' : 'GCC 14.2'
+        );
+        callbacks.onDiagnostics(diags);
+      }
     } else {
       throw new Error(`Ngôn ngữ "${lang}" chưa được hỗ trợ thực thi.`);
+    }
+
+    // Dịch tín hiệu crash / Sanitizer / WASM trap sang chẩn đoán dễ hiểu cho học DSA
+    if (
+      !result.compileError &&
+      !result.waitingForInput &&
+      (result.exitCode !== 0 || /addresssanitizer|runtime error:/i.test(result.rawStderr || ''))
+    ) {
+      const hint = explainRuntimeSignal(
+        result.exitCode,
+        result.rawStderr || '',
+        usedEngineKind,
+        'vi'
+      );
+      if (hint) {
+        callbacks.onChunk('stderr', `\n${hint}\n`);
+      }
     }
 
     if (result.syncedFiles && result.syncedFiles.length > 0 && !result.waitingForInput) {
       callbacks.onSyncedFiles?.(result.syncedFiles);
     }
 
-    callbacks.onFinish?.(result.exitCode, result.elapsedMs, Boolean(result.waitingForInput));
+    callbacks.onFinish?.(result.exitCode, result.elapsedMs, Boolean(result.waitingForInput), {
+      compileError: Boolean(result.compileError),
+      timedOut: Boolean(result.timedOut),
+      execMs: result.execMs
+    });
   } catch (err: unknown) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
     const message = isAbort

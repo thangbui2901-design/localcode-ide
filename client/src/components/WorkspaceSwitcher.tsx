@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Layers, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { WorkspaceProfile, WorkspaceTemplate } from '../services/indexedDbWorkspace';
 import { useI18n } from '../utils/i18n';
@@ -33,12 +34,57 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return;
+    const updatePos = () => {
+      if (!triggerRef.current) return;
+      const rect = triggerRef.current.getBoundingClientRect();
+      if (rect.bottom < 40 || rect.top > window.innerHeight) {
+        setOpen(false);
+        return;
+      }
+      const menuWidth = 292;
+      const left = Math.max(12, Math.min(rect.left, window.innerWidth - menuWidth - 12));
+      setMenuPos({ top: rect.bottom + 8, left });
+    };
+    updatePos();
+    const onScrollOrResize = (e: Event) => {
+      // Allow scrolling inside the popover list itself without closing
+      if (popoverRef.current && e.target instanceof Node && popoverRef.current.contains(e.target)) {
+        return;
+      }
+      updatePos();
+    };
+    window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    return () => {
+      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        triggerRef.current &&
+        !triggerRef.current.contains(target) &&
+        popoverRef.current &&
+        !popoverRef.current.contains(target)
+      ) {
+        setOpen(false);
+        setCreating(false);
+        setEditingId(null);
+        setConfirmDeleteId(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
         setOpen(false);
         setCreating(false);
         setEditingId(null);
@@ -46,7 +92,11 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({
       }
     };
     window.addEventListener('pointerdown', onDown);
-    return () => window.removeEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open]);
 
   const templates: Array<{ id: WorkspaceTemplate; label: string }> = [
@@ -71,28 +121,51 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({
   };
 
   return (
-    <div ref={rootRef} className="relative inline-block">
+    <div className="relative inline-block">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-primary)' }}
-        className="h-7 pl-2 pr-2.5 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all max-w-[240px]"
+        style={{
+          background: `radial-gradient(120px circle at 12% 50%, color-mix(in srgb, ${activeWorkspace.color} 18%, transparent), transparent 72%), var(--bg-panel)`,
+          color: 'var(--text-primary)',
+          boxShadow: '0 10px 26px -12px rgba(0, 0, 0, 0.45)'
+        }}
+        className="arena-sheen-card h-8 pl-2.5 pr-3 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-2 overflow-hidden hover:-translate-y-0.5 hover:brightness-110 active:scale-95 transition-all max-w-[240px]"
         title={pick('Chuyển Workspace', 'Switch Workspace')}
       >
-        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: activeWorkspace.color }} />
+        <span
+          className="w-2.5 h-2.5 rounded-full shrink-0"
+          style={{
+            backgroundColor: activeWorkspace.color,
+            boxShadow: `0 0 8px ${activeWorkspace.color}88`
+          }}
+        />
         <span className="truncate">
           {activeWorkspace.id === 'default' && activeWorkspace.name === 'Main Workspace'
             ? pick('Workspace chính', 'Main Workspace')
             : activeWorkspace.name}
         </span>
-        <ChevronDown size={12} className={`shrink-0 opacity-60 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown size={12.5} className={`shrink-0 opacity-60 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
       </button>
 
-      {open && (
-        <div
-          style={{ backgroundColor: 'var(--bg-panel)', boxShadow: 'var(--shadow-card)' }}
-          className="absolute left-0 top-9 z-50 w-[290px] rounded-2xl p-2 space-y-1 tab-content-enter"
-        >
+      {open &&
+        menuPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            style={{
+              position: 'fixed',
+              top: menuPos.top,
+              left: menuPos.left,
+              background:
+                'radial-gradient(240px circle at 15% 0%, color-mix(in srgb, var(--accent-primary) 13%, transparent), transparent 70%), var(--bg-panel)',
+              color: 'var(--text-primary)',
+              boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.62)'
+            }}
+            className="z-[999] w-[292px] rounded-[22px] p-2.5 space-y-1.5 backdrop-blur-2xl arena-modal-bloom"
+          >
           <div className="px-2 pt-1 pb-1.5 flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wide opacity-60" style={{ color: 'var(--text-secondary)' }}>
             <Layers size={11} />
             <span>{pick('Workspaces', 'Workspaces')}</span>
@@ -298,8 +371,9 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({
               <span>{pick('Workspace mới', 'New Workspace')}</span>
             </button>
           )}
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

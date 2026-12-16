@@ -16,10 +16,18 @@ import {
   AlertTriangle,
   PanelRight,
   PanelBottom,
-  Sparkles
+  Sparkles,
+  Bug,
+  Clock,
+  ClipboardPaste,
+  BookOpen,
+  Zap,
+  Activity,
+  ShieldAlert
 } from 'lucide-react';
 import { ExecutionMode, IdeDiagnostic, TestCaseItem, TestCaseResult } from '../types/ide';
 import { useI18n } from '../utils/i18n';
+import { computeLineDiff, parseSamplesFromText } from '../utils/ojSampleParser';
 
 export interface TerminalChunk {
   type: 'status' | 'stdout' | 'stderr' | 'stdin';
@@ -56,6 +64,19 @@ interface BottomPanelProps {
   requestedTab?: { tab: 'terminal' | 'input' | 'tests' | 'problems'; seq: number } | null;
   hideVirtualKeyboard?: boolean;
   onAskAiError?: () => void;
+  isCppOrC?: boolean;
+  debugLocal?: boolean;
+  onToggleDebugLocal?: () => void;
+  sanitizer?: boolean;
+  onToggleSanitizer?: () => void;
+  timeLimitMs?: number;
+  onChangeTimeLimitMs?: (ms: number) => void;
+  onOpenStressTester?: () => void;
+  onOpenStlCheatSheet?: () => void;
+  vizFrameCount?: number;
+  onOpenVisualizer?: () => void;
+  onAskAiEdgeTests?: () => void;
+  onExplainFailedTest?: (testCase: TestCaseItem, result: TestCaseResult) => void;
 }
 
 export const BottomPanel: React.FC<BottomPanelProps> = ({
@@ -87,15 +108,46 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
   onToggleDockPosition,
   requestedTab = null,
   hideVirtualKeyboard = false,
-  onAskAiError
+  onAskAiError,
+  isCppOrC = false,
+  debugLocal = false,
+  onToggleDebugLocal,
+  sanitizer = false,
+  onToggleSanitizer,
+  timeLimitMs = 2000,
+  onChangeTimeLimitMs,
+  onOpenStressTester,
+  onOpenStlCheatSheet,
+  vizFrameCount = 0,
+  onOpenVisualizer,
+  onAskAiEdgeTests,
+  onExplainFailedTest
 }) => {
   const { pick } = useI18n();
   const [activeTab, setActiveTab] = useState<'terminal' | 'input' | 'tests' | 'problems'>('terminal');
   const [stdinText, setStdinText] = useState('');
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [pasteParserOpen, setPasteParserOpen] = useState(false);
+  const [rawPasteSample, setRawPasteSample] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
   const stdinInputRef = useRef<HTMLInputElement>(null);
+
+  const parsedPastedSamples = pasteParserOpen ? parseSamplesFromText(rawPasteSample) : [];
+
+  const handleImportPastedSamples = () => {
+    if (!onChangeTestCases || parsedPastedSamples.length === 0) return;
+    const base = testCases.length;
+    const created: TestCaseItem[] = parsedPastedSamples.map((s, idx) => ({
+      id: `tc_parse_${Date.now()}_${idx}`,
+      name: `Test #${base + idx + 1}`,
+      input: s.input,
+      expectedOutput: s.expectedOutput
+    }));
+    onChangeTestCases([...testCases, ...created]);
+    setRawPasteSample('');
+    setPasteParserOpen(false);
+  };
 
   useEffect(() => {
     if (requestedTab?.tab) {
@@ -211,12 +263,12 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
           : 'h-full min-h-0'
       }`}
     >
-      {/* Unified Borderless Pill Header */}
+      {/* Unified Borderless Pill Header — Navigation Tabs ONLY + Compact Utilities (Zero Clipping!) */}
       <div
         style={{ backgroundColor: 'var(--bg-panel)' }}
-        className="h-10 px-2.5 flex items-center justify-between select-none shrink-0 gap-2"
+        className="h-11 px-3 flex items-center justify-between select-none shrink-0 gap-2"
       >
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
           {tabBtn('terminal', 'Console')}
           {tabBtn(
             'input',
@@ -259,11 +311,17 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {onAskAiError &&
             !isRunning &&
             (diagnostics.some((d) => d.severity === 'error') ||
-              logs.some((l) => l.type === 'stderr' && l.text.trim().length > 0)) && (
+              logs.some(
+                (l) =>
+                  l.type === 'stderr' &&
+                  l.text
+                    .split('\n')
+                    .some((line) => line.trim().length > 0 && !line.trim().startsWith('[DBG]'))
+              )) && (
               <button
                 type="button"
                 onClick={onAskAiError}
@@ -289,7 +347,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                     ? 'var(--accent-secondary)'
                     : 'var(--text-secondary)'
               }}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold"
+              className="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold"
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
@@ -300,7 +358,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                       : 'bg-emerald-400'
                 }`}
               />
-              {isWaitingForInput ? pick('Đang chờ nhập...', 'Waiting for input...') : isRunning ? 'Running...' : `${lastElapsedMs}ms`}
+              {isWaitingForInput ? pick('Đang chờ...', 'Waiting...') : isRunning ? 'Running...' : `${lastElapsedMs}ms`}
             </span>
           )}
 
@@ -364,62 +422,300 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
         </div>
       </div>
 
+      {/* Dedicated Spacious C++ Tools Micro-Bar (when on Console / Input / Problems) */}
+      {isCppOrC && activeTab !== 'tests' && (onToggleDebugLocal || onToggleSanitizer || onOpenStlCheatSheet || onOpenVisualizer) && (
+        <div className="px-3 pb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+          {onToggleDebugLocal && (
+            <button
+              type="button"
+              onClick={onToggleDebugLocal}
+              style={{
+                backgroundColor: debugLocal
+                  ? 'rgba(139, 92, 246, 0.16)'
+                  : 'var(--bg-panel-alt)',
+                color: debugLocal ? '#A78BFA' : 'var(--text-secondary)'
+              }}
+              className="h-7 px-2.5 rounded-full text-[10.5px] font-mono font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all shrink-0"
+              title={pick(
+                'Bật/tắt cờ -DLOCAL cho #include "debug.h" (dbg(...)) khi chạy thử',
+                'Toggle -DLOCAL flag for #include "debug.h" (dbg(...)) output'
+              )}
+            >
+              <Bug size={11} />
+              <span>-DLOCAL</span>
+            </button>
+          )}
+
+          {onToggleSanitizer && (
+            <button
+              type="button"
+              onClick={onToggleSanitizer}
+              style={{
+                backgroundColor: sanitizer
+                  ? 'rgba(244, 63, 94, 0.16)'
+                  : 'var(--bg-panel-alt)',
+                color: sanitizer ? '#FB7185' : 'var(--text-secondary)'
+              }}
+              className="h-7 px-2.5 rounded-full text-[10.5px] font-mono font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all shrink-0"
+              title={pick(
+                'Bật/tắt AddressSanitizer + UBSan (-fsanitize=address,undefined) để bắt tràn mảng & tràn số int trên Cloud GCC',
+                'Toggle ASan + UBSan (-fsanitize=address,undefined) to catch out-of-bounds & int overflow on Cloud GCC'
+              )}
+            >
+              <ShieldAlert size={11} />
+              <span>ASan</span>
+            </button>
+          )}
+
+          {onOpenStlCheatSheet && (
+            <button
+              type="button"
+              onClick={onOpenStlCheatSheet}
+              style={{
+                backgroundColor: 'var(--bg-panel-alt)',
+                color: 'var(--text-secondary)'
+              }}
+              className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] hover:brightness-110 active:scale-95 transition-all shrink-0"
+              title={pick('Tra nhanh C++ STL & độ phức tạp O(...) offline', 'Offline C++ STL Cheat Sheet')}
+            >
+              <BookOpen size={11} />
+              <span>STL</span>
+            </button>
+          )}
+
+          {onOpenVisualizer && (
+            <button
+              type="button"
+              onClick={onOpenVisualizer}
+              style={{
+                backgroundColor:
+                  vizFrameCount > 0
+                    ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
+                    : 'var(--bg-panel-alt)',
+                color: vizFrameCount > 0 ? 'var(--accent-primary)' : 'var(--text-secondary)'
+              }}
+              className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] hover:brightness-110 active:scale-95 transition-all shrink-0"
+              title={pick('Mở C++ Algorithm Visualizer (#include "viz.h")', 'Open C++ Algorithm Visualizer')}
+            >
+              <Activity size={11} />
+              <span>{vizFrameCount > 0 ? `Viz · ${vizFrameCount}` : 'Visualizer'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* TAB: MULTI TEST CASES AUTO-JUDGE */}
       {activeTab === 'tests' && onChangeTestCases && (
         <div className="flex-1 min-h-0 flex flex-col">
-          <div
-            style={{ backgroundColor: 'var(--bg-panel)' }}
-            className="px-3.5 pb-2 flex items-center justify-between gap-2 text-xs shrink-0"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <FlaskConical size={13} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
-              <span className="font-semibold tracking-tight truncate" style={{ color: 'var(--text-primary)' }}>
-                Test Cases
-              </span>
-              {judgedCount > 0 && (
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums shrink-0 ${
-                    passedCount === testCases.length
-                      ? 'bg-emerald-500/15 text-emerald-400'
-                      : 'bg-amber-500/15 text-amber-400'
-                  }`}
-                >
-                  {pick('Đạt', 'Passed')} {passedCount}/{testCases.length}
+          {/* Spacious 2-Row Borderless Tests Toolbar (Works Cleanly in Both Narrow Right Dock & Wide Bottom Dock!) */}
+          <div className="px-3.5 pb-2.5 space-y-2 shrink-0">
+            {/* Row A: Title + Primary Actions */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <FlaskConical size={13.5} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
+                <span className="text-[12.5px] font-semibold tracking-tight whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
+                  Test Cases
                 </span>
-              )}
-            </div>
+                {judgedCount > 0 && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums shrink-0 ${
+                      passedCount === testCases.length
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-amber-500/15 text-amber-400'
+                    }`}
+                  >
+                    {passedCount}/{testCases.length} AC
+                  </span>
+                )}
+              </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleAddTestCase}
-                style={{
-                  backgroundColor: 'var(--bg-panel-alt)',
-                  color: 'var(--text-primary)',
-                  boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)'
-                }}
-                className="h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 hover:brightness-105 active:scale-95 transition-all"
-              >
-                <Plus size={11.5} />
-                <span>{pick('Thêm', 'Add')}</span>
-              </button>
-              {onRunAllTests && (
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={onRunAllTests}
-                  disabled={isRunningTests || isRunning || testCases.length === 0}
+                  onClick={handleAddTestCase}
                   style={{
-                    backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))',
+                    backgroundColor: 'var(--bg-panel-alt)',
+                    color: 'var(--text-primary)'
+                  }}
+                  className="h-7 px-3 rounded-full text-[11px] font-medium inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all"
+                >
+                  <Plus size={12} />
+                  <span>{pick('Thêm', 'Add')}</span>
+                </button>
+                {onRunAllTests && (
+                  <button
+                    type="button"
+                    onClick={onRunAllTests}
+                    disabled={isRunningTests || isRunning || testCases.length === 0}
+                    style={{
+                      backgroundColor: 'var(--accent-primary)',
+                      color: '#FFFFFF'
+                    }}
+                    className="h-7 px-3.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all disabled:opacity-45"
+                  >
+                    <Play size={10} fill="currentColor" />
+                    <span>{isRunningTests ? pick('Đang chấm...', 'Judging...') : 'Run All'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Row B: Calm Scrollable Utility Strip (Zero Cramping, Zero Clashing Borders) */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {onChangeTimeLimitMs && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const presets = [1000, 2000, 3000, 5000];
+                    const nextIdx = (presets.indexOf(timeLimitMs) + 1) % presets.length;
+                    onChangeTimeLimitMs(presets[nextIdx]);
+                  }}
+                  style={{
+                    backgroundColor: 'var(--bg-panel-alt)',
+                    color: 'var(--text-secondary)'
+                  }}
+                  className="h-7 px-2.5 rounded-full text-[11px] font-mono font-semibold inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:brightness-110 active:scale-95 transition-all shrink-0"
+                  title={pick('Bấm để đổi giới hạn thời gian TLE mỗi test (1s / 2s / 3s / 5s)', 'Click to cycle per-test TLE limit (1s / 2s / 3s / 5s)')}
+                >
+                  <Clock size={11} />
+                  <span>{timeLimitMs / 1000}s</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setPasteParserOpen((v) => !v)}
+                style={{
+                  backgroundColor: pasteParserOpen
+                    ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
+                    : 'var(--bg-panel-alt)',
+                  color: pasteParserOpen ? 'var(--accent-primary)' : 'var(--text-secondary)'
+                }}
+                className="h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] hover:brightness-110 active:scale-95 transition-all shrink-0"
+                title={pick('Dán đề từ VNOJ / Codeforces / CSES / LeetCode để tự tách nhiều test', 'Paste VNOJ / Codeforces / CSES / LeetCode text to auto-extract samples')}
+              >
+                <ClipboardPaste size={11.5} />
+                <span>{pick('Dán đề', 'Parse')}</span>
+              </button>
+
+              {isCppOrC && onAskAiEdgeTests && (
+                <button
+                  type="button"
+                  onClick={onAskAiEdgeTests}
+                  style={{
+                    backgroundColor: 'var(--bg-panel-alt)',
                     color: 'var(--accent-primary)'
                   }}
-                  className="h-7 px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all disabled:opacity-45"
+                  className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all shrink-0"
+                  title={pick('Nhờ AI DSA Coach tự sinh 5 test biên hiểm nạp vào đây', 'Ask AI DSA Coach to generate 5 edge-case tests')}
                 >
-                  <Play size={10} fill="currentColor" />
-                  <span>{isRunningTests ? pick('Đang chấm...', 'Judging...') : 'Run All'}</span>
+                  <Sparkles size={11.5} />
+                  <span>{pick('AI Test', 'AI Tests')}</span>
+                </button>
+              )}
+
+              {isCppOrC && onOpenStressTester && (
+                <button
+                  type="button"
+                  onClick={onOpenStressTester}
+                  style={{
+                    backgroundColor: 'var(--bg-panel-alt)',
+                    color: '#F59E0B'
+                  }}
+                  className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all shrink-0"
+                  title={pick('Mở C++ Stress Tester (gen + brute + main) tìm test làm sai tự động', 'Open C++ Stress Tester (gen + brute + main)')}
+                >
+                  <Zap size={11.5} />
+                  <span>Stress</span>
+                </button>
+              )}
+
+              {isCppOrC && onOpenStlCheatSheet && (
+                <button
+                  type="button"
+                  onClick={onOpenStlCheatSheet}
+                  style={{
+                    backgroundColor: 'var(--bg-panel-alt)',
+                    color: 'var(--text-secondary)'
+                  }}
+                  className="h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:brightness-110 active:scale-95 transition-all shrink-0"
+                  title={pick('Tra nhanh C++ STL offline', 'Offline C++ STL Cheat Sheet')}
+                >
+                  <BookOpen size={11} />
+                  <span>STL</span>
+                </button>
+              )}
+
+              {isCppOrC && onOpenVisualizer && (
+                <button
+                  type="button"
+                  onClick={onOpenVisualizer}
+                  style={{
+                    backgroundColor: 'var(--bg-panel-alt)',
+                    color: vizFrameCount > 0 ? 'var(--accent-primary)' : 'var(--text-secondary)'
+                  }}
+                  className="h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:brightness-110 active:scale-95 transition-all shrink-0"
+                  title={pick('Mở Algorithm Visualizer (#include "viz.h")', 'Open Algorithm Visualizer')}
+                >
+                  <Activity size={11} />
+                  <span>{vizFrameCount > 0 ? `Viz · ${vizFrameCount}` : 'Viz'}</span>
                 </button>
               )}
             </div>
           </div>
+
+          {pasteParserOpen && (
+            <div className="px-3 pb-2.5 shrink-0">
+              <div
+                style={{
+                  backgroundColor: 'var(--bg-panel-alt)',
+                  boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--accent-primary) 24%, transparent)'
+                }}
+                className="rounded-2xl p-2.5 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {pick(
+                      'Dán đề bài từ Codeforces / VNOJ / CSES / LeetCode',
+                      'Paste raw samples from Codeforces / VNOJ / CSES / LeetCode'
+                    )}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={parsedPastedSamples.length === 0}
+                      onClick={handleImportPastedSamples}
+                      style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
+                      className="h-6 px-2.5 rounded-full text-[10.5px] font-bold disabled:opacity-40"
+                    >
+                      {parsedPastedSamples.length > 0
+                        ? pick(`Nhập ${parsedPastedSamples.length} Test`, `Import ${parsedPastedSamples.length} Tests`)
+                        : pick('Chưa thấy cặp Input/Output', 'No samples detected')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPasteParserOpen(false)}
+                      style={{ color: 'var(--text-secondary)' }}
+                      className="w-6 h-6 rounded-full hover:bg-[var(--bg-panel)] flex items-center justify-center"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  rows={3}
+                  value={rawPasteSample}
+                  onChange={(e) => setRawPasteSample(e.target.value)}
+                  placeholder={pick(
+                    'Dán thẳng khối Input / Copy / Output / Copy từ trang đề bài...',
+                    'Paste Input / Output blocks directly from the problem statement...'
+                  )}
+                  style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
+                  className="w-full px-2.5 py-2 rounded-xl font-mono text-[11px] outline-none resize-y"
+                />
+              </div>
+            </div>
+          )}
 
           <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 pb-3 space-y-2">
             {testCases.length === 0 ? (
@@ -457,10 +753,9 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                   <div
                     key={tc.id}
                     style={{
-                      backgroundColor: 'var(--bg-panel-alt)',
-                      boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                      backgroundColor: 'var(--bg-panel-alt)'
                     }}
-                    className="rounded-2xl p-3 space-y-2.5"
+                    className="rounded-2xl p-3.5 space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
@@ -484,6 +779,24 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                             WA {res?.elapsedMs !== undefined ? `· ${res.elapsedMs}ms` : ''}
                           </span>
                         )}
+                        {status === 'tle' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-orange-500/15 text-orange-400 inline-flex items-center gap-1 tabular-nums">
+                            <Clock size={11} />
+                            TLE {res?.elapsedMs !== undefined ? `> ${res.elapsedMs}ms` : ''}
+                          </span>
+                        )}
+                        {status === 'ce' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-400 inline-flex items-center gap-1">
+                            <AlertTriangle size={11} />
+                            CE
+                          </span>
+                        )}
+                        {status === 're' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-400 inline-flex items-center gap-1 tabular-nums">
+                            <AlertTriangle size={11} />
+                            RE {res?.elapsedMs !== undefined ? `· ${res.elapsedMs}ms` : ''}
+                          </span>
+                        )}
                         {status === 'err' && (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-400 inline-flex items-center gap-1">
                             <AlertTriangle size={11} />
@@ -493,6 +806,31 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
+                        {onExplainFailedTest &&
+                          res &&
+                          (status === 'wa' ||
+                            status === 'tle' ||
+                            status === 're' ||
+                            status === 'ce' ||
+                            status === 'err') && (
+                            <button
+                              type="button"
+                              onClick={() => onExplainFailedTest(tc, res)}
+                              style={{
+                                backgroundColor:
+                                  'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel))',
+                                color: 'var(--accent-primary)'
+                              }}
+                              className="h-6 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all"
+                              title={pick(
+                                'Nhờ AI chạy tay đúng test này để chỉ rõ dòng code sai',
+                                'Ask AI to dry-run this exact failing test'
+                              )}
+                            >
+                              <Sparkles size={10} />
+                              <span>{pick('Soi lỗi', 'Explain')}</span>
+                            </button>
+                          )}
                         {onRunSingleTest && (
                           <button
                             type="button"
@@ -520,10 +858,10 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
                         <label
-                          className="block text-[10px] font-medium uppercase tracking-wider mb-1 opacity-75"
+                          className="block text-[10px] font-semibold uppercase tracking-wider mb-1 opacity-65"
                           style={{ color: 'var(--text-secondary)' }}
                         >
                           Input (stdin)
@@ -534,16 +872,15 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                           onChange={(e) => handleUpdateTestCase(tc.id, { input: e.target.value })}
                           placeholder={pick('VD: 5\n3 1 4 1 5', 'e.g. 5\n3 1 4 1 5')}
                           style={{
-                            backgroundColor: 'var(--bg-panel)',
-                            color: 'var(--text-primary)',
-                            boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                            backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel))',
+                            color: 'var(--text-primary)'
                           }}
-                          className="w-full px-2.5 py-2 rounded-xl font-mono text-xs resize-y outline-none"
+                          className="w-full px-3 py-2 rounded-xl font-mono text-xs resize-y outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/35 transition-shadow"
                         />
                       </div>
                       <div>
                         <label
-                          className="block text-[10px] font-medium uppercase tracking-wider mb-1 opacity-75"
+                          className="block text-[10px] font-semibold uppercase tracking-wider mb-1 opacity-65"
                           style={{ color: 'var(--text-secondary)' }}
                         >
                           Expected Output
@@ -556,11 +893,10 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                           }
                           placeholder={pick('VD: 1 1 3 4 5', 'e.g. 1 1 3 4 5')}
                           style={{
-                            backgroundColor: 'var(--bg-panel)',
-                            color: 'var(--text-primary)',
-                            boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                            backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel))',
+                            color: 'var(--text-primary)'
                           }}
-                          className="w-full px-2.5 py-2 rounded-xl font-mono text-xs resize-y outline-none"
+                          className="w-full px-3 py-2 rounded-xl font-mono text-xs resize-y outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/35 transition-shadow"
                         />
                       </div>
                     </div>
@@ -568,17 +904,66 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                     {res && res.status !== 'idle' && res.status !== 'running' && (
                       <div
                         style={{
-                          backgroundColor: 'var(--bg-panel)',
-                          boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                          backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel))'
                         }}
-                        className="rounded-xl px-2.5 py-2 text-xs font-mono space-y-1"
+                        className="rounded-xl px-3 py-2 text-xs font-mono space-y-1.5"
                       >
-                        <div className="text-[10px] font-sans font-medium uppercase tracking-wider opacity-75" style={{ color: 'var(--text-secondary)' }}>
-                          Actual Output
-                        </div>
-                        <pre className="whitespace-pre-wrap break-words" style={{ color: 'var(--text-primary)' }}>
-                          {res.actualOutput || pick('(trống)', '(empty)')}
-                        </pre>
+                        {res.status === 'wa' && tc.expectedOutput.trim().length > 0 ? (
+                          <div className="space-y-1">
+                            <div
+                              className="text-[10px] font-sans font-semibold uppercase tracking-wider flex items-center justify-between"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              <span>{pick('So sánh từng dòng (Diff)', 'Line-by-Line Diff')}</span>
+                              <span className="flex items-center gap-2 font-normal normal-case text-[10px]">
+                                <span className="text-emerald-400">Expected</span>
+                                <span className="text-rose-400">Actual</span>
+                              </span>
+                            </div>
+                            <div className="rounded-lg overflow-hidden divide-y divide-white/5 text-[11.5px]">
+                              {computeLineDiff(tc.expectedOutput, res.actualOutput)
+                                .slice(0, 40)
+                                .map((row) => (
+                                  <div
+                                    key={row.lineNo}
+                                    className={`grid grid-cols-[26px_1fr_1fr] gap-2 px-2 py-1 ${
+                                      row.status === 'same' ? 'opacity-70' : 'bg-rose-500/8'
+                                    }`}
+                                  >
+                                    <span className="text-[10px] opacity-55 select-none tabular-nums">
+                                      L{row.lineNo}
+                                    </span>
+                                    <span
+                                      className={`whitespace-pre-wrap break-all ${
+                                        row.status !== 'same' ? 'text-emerald-400 font-semibold' : ''
+                                      }`}
+                                    >
+                                      {row.expected === null ? '∅' : row.expected || '↵'}
+                                    </span>
+                                    <span
+                                      className={`whitespace-pre-wrap break-all ${
+                                        row.status !== 'same' ? 'text-rose-400 font-semibold' : ''
+                                      }`}
+                                    >
+                                      {row.actual === null ? '∅' : row.actual || '↵'}
+                                    </span>
+                                  </div>
+                                ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div
+                              className="text-[10px] font-sans font-medium uppercase tracking-wider opacity-75"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              Actual Output
+                            </div>
+                            <pre className="whitespace-pre-wrap break-words" style={{ color: 'var(--text-primary)' }}>
+                              {res.actualOutput || pick('(trống)', '(empty)')}
+                            </pre>
+                          </>
+                        )}
                         {res.stderr && (
                           <pre
                             style={{ borderTop: '1px solid color-mix(in srgb, var(--text-primary) 6%, transparent)' }}
@@ -775,23 +1160,58 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
               </div>
             ) : (
               <>
-                {logs.map((chunk, i) => (
-                  <span
-                    key={i}
-                    style={chunk.type === 'stdout' ? { color: 'var(--text-primary)' } : undefined}
-                    className={
-                      chunk.type === 'stderr'
-                        ? 'text-rose-400'
-                        : chunk.type === 'status'
-                          ? 'text-sky-400'
-                          : chunk.type === 'stdin'
-                            ? 'text-emerald-400'
-                            : ''
-                    }
-                  >
-                    {chunk.text}
-                  </span>
-                ))}
+                {logs.map((chunk, i) => {
+                  if (chunk.type === 'stderr' && chunk.text.includes('[DBG]')) {
+                    const lines = chunk.text.split('\n');
+                    return (
+                      <React.Fragment key={i}>
+                        {lines.map((line, li) => {
+                          const isLastEmpty = li === lines.length - 1 && line === '';
+                          if (isLastEmpty) return null;
+                          if (line.trimStart().startsWith('[DBG]')) {
+                            const body = line.replace(/^\s*\[DBG\]\s*/, '');
+                            return (
+                              <div
+                                key={`${i}-${li}`}
+                                style={{
+                                  backgroundColor: 'rgba(139, 92, 246, 0.11)',
+                                  borderLeft: '2px solid #A78BFA'
+                                }}
+                                className="my-0.5 px-2 py-0.5 rounded-r-md text-[12px] text-violet-300"
+                              >
+                                <span className="font-bold text-violet-400 mr-1.5">DBG</span>
+                                <span>{body}</span>
+                              </div>
+                            );
+                          }
+                          return (
+                            <span key={`${i}-${li}`} className="text-rose-400">
+                              {line}
+                              {li < lines.length - 1 ? '\n' : ''}
+                            </span>
+                          );
+                        })}
+                      </React.Fragment>
+                    );
+                  }
+                  return (
+                    <span
+                      key={i}
+                      style={chunk.type === 'stdout' ? { color: 'var(--text-primary)' } : undefined}
+                      className={
+                        chunk.type === 'stderr'
+                          ? 'text-rose-400'
+                          : chunk.type === 'status'
+                            ? 'text-sky-400'
+                            : chunk.type === 'stdin'
+                              ? 'text-emerald-400'
+                              : ''
+                      }
+                    >
+                      {chunk.text}
+                    </span>
+                  );
+                })}
                 {(isRunning || isWaitingForInput) && (
                   <span
                     style={{

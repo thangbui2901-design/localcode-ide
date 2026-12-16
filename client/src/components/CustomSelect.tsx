@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
+import { hapticLight } from '../utils/iosNative';
 
 export interface CustomSelectOption<T extends string = string> {
   value: T;
@@ -103,8 +104,8 @@ export function CustomSelect<T extends string = string>({
 
   const sizeClass =
     size === 'xs'
-      ? 'h-6 px-2 rounded-lg text-[11px] gap-1'
-      : 'h-8 px-3 rounded-[10px] text-xs gap-2';
+      ? 'h-[22px] px-2.5 rounded-full text-[10.5px] gap-1'
+      : 'h-8 px-3 rounded-xl text-xs gap-2';
 
   return (
     <>
@@ -114,18 +115,19 @@ export function CustomSelect<T extends string = string>({
         title={title}
         onClick={(e) => {
           e.stopPropagation();
+          hapticLight();
           setOpen((v) => !v);
         }}
         style={{
           ...bgStyle,
           fontFamily: selectedOption?.fontFamily
         }}
-        className={`inline-flex items-center justify-between font-medium hover:bg-[var(--bg-elevated)] active:scale-[0.98] transition-all outline-none cursor-pointer ${sizeClass} ${className}`}
+        className={`vscode-select-trigger inline-flex items-center justify-between font-medium hover:brightness-110 active:scale-[0.97] transition-all outline-none cursor-pointer ${sizeClass} ${className}`}
       >
         <span className="truncate">{selectedOption?.label ?? value}</span>
         <ChevronDown
           size={size === 'xs' ? 11 : 13}
-          style={{ color: 'var(--text-secondary)' }}
+          style={{ color: open ? 'var(--accent-primary)' : 'var(--text-secondary)' }}
           className={`shrink-0 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
         />
       </button>
@@ -143,13 +145,16 @@ export function CustomSelect<T extends string = string>({
               bottom: menuPos.openUp ? `${window.innerHeight - menuPos.top}px` : undefined,
               left: `${menuPos.left}px`,
               width: `${menuPos.width}px`,
-              backgroundColor: 'var(--bg-panel)',
+              background:
+                'radial-gradient(190px circle at 18% 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 72%), color-mix(in srgb, var(--bg-panel) 94%, transparent)',
+              backdropFilter: 'blur(34px) saturate(190%)',
+              WebkitBackdropFilter: 'blur(34px) saturate(190%)',
               color: 'var(--text-primary)',
               boxShadow:
-                '0 20px 50px -12px rgba(0, 0, 0, 0.48), 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent)',
+                '0 26px 64px -14px rgba(0, 0, 0, 0.65), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 8%, transparent)',
               transformOrigin: menuPos.openUp ? 'bottom center' : 'top center'
             }}
-            className="z-[9999] rounded-2xl p-1.5 max-h-[248px] overflow-y-auto no-scrollbar ios-popover-enter space-y-0.5 select-none"
+            className="z-[9999] rounded-[20px] p-1.5 max-h-[260px] overflow-y-auto no-scrollbar ios-popover-enter space-y-0.5 select-none"
           >
             {options.map((opt) => {
               const isSelected = opt.value === value;
@@ -158,28 +163,34 @@ export function CustomSelect<T extends string = string>({
                   key={opt.value}
                   type="button"
                   onClick={() => {
+                    hapticLight();
                     onChange(opt.value);
                     setOpen(false);
                   }}
                   style={{
-                    backgroundColor: isSelected ? 'var(--bg-active)' : 'transparent',
+                    backgroundColor: isSelected
+                      ? 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))'
+                      : 'transparent',
                     color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
                     fontFamily: opt.fontFamily
                   }}
-                  className={`w-full px-2.5 py-1.5 rounded-[10px] text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                  className={`w-full px-3 py-2 rounded-[13px] text-left text-[12px] flex items-center justify-between gap-2.5 active:scale-[0.98] transition-all ${
                     isSelected
-                      ? 'font-semibold'
+                      ? 'font-bold'
                       : 'font-medium hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <span className="truncate">{opt.label}</span>
                   {isSelected && (
-                    <Check
-                      size={13}
-                      strokeWidth={2.5}
-                      className="shrink-0"
-                      style={{ color: 'var(--accent-primary)' }}
-                    />
+                    <span
+                      style={{
+                        backgroundColor: 'var(--accent-primary)',
+                        boxShadow: '0 4px 10px -3px var(--accent-glow)'
+                      }}
+                      className="w-4 h-4 rounded-full text-white flex items-center justify-center shrink-0"
+                    >
+                      <Check size={9.5} strokeWidth={3} />
+                    </span>
                   )}
                 </button>
               );

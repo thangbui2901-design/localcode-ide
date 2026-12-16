@@ -459,17 +459,27 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
 
   return (
     <div
-      style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
+      style={{
+        background:
+          'radial-gradient(360px circle at 86% 2%, color-mix(in srgb, var(--accent-primary) 11%, transparent), transparent 68%), var(--bg-panel)',
+        color: 'var(--text-primary)'
+      }}
       className="h-full flex flex-col overflow-hidden select-none"
     >
-      {/* Borderless Top Bar matching AI & Notes */}
-      <div
-        style={{ backgroundColor: 'var(--bg-panel)' }}
-        className="h-11 px-3 flex items-center justify-between gap-2 shrink-0"
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <PenTool size={14} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
-          <span className="text-[12.5px] font-bold tracking-tight truncate">
+      {/* Borderless Sculpted Header */}
+      <div className="px-3.5 pt-3 pb-2 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            style={{
+              background:
+                'radial-gradient(28px circle at 30% 25%, color-mix(in srgb, var(--accent-primary) 26%, transparent), transparent 75%), var(--bg-panel-alt)',
+              color: 'var(--accent-primary)'
+            }}
+            className="w-8 h-8 rounded-[11px] flex items-center justify-center shrink-0"
+          >
+            <PenTool size={15} />
+          </div>
+          <span className="text-[13.5px] font-bold tracking-tight truncate">
             {pick('Bảng nháp', 'Scratchpad')}
           </span>
         </div>
@@ -481,12 +491,13 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
               onClick={() => void handleOpenNativePencilKit()}
               style={{
                 backgroundColor: 'var(--accent-primary)',
-                color: '#FFFFFF'
+                color: '#FFFFFF',
+                boxShadow: '0 8px 18px -8px var(--accent-glow)'
               }}
-              className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all shrink-0"
+              className="arena-sheen-card h-7 px-2.5 rounded-full text-[10.5px] font-bold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all shrink-0 overflow-hidden"
               title={pick('Mở Apple PencilKit gốc của iPadOS (độ trễ 0ms)', 'Open native iPadOS Apple PencilKit (0ms latency)')}
             >
-              <PenTool size={11.5} />
+              <PenTool size={11} />
               <span>PencilKit</span>
             </button>
           )}
@@ -496,11 +507,14 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
               onClick={handleSendToAi}
               disabled={strokes.length === 0 && !pkPreviewUrl}
               style={{
-                backgroundColor: strokes.length > 0 || pkPreviewUrl ? 'var(--bg-active)' : 'var(--bg-panel-alt)',
-                color: strokes.length > 0 ? 'var(--accent-primary)' : 'var(--text-secondary)'
+                backgroundColor:
+                  strokes.length > 0 || pkPreviewUrl
+                    ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
+                    : 'var(--bg-panel-alt)',
+                color: strokes.length > 0 || pkPreviewUrl ? 'var(--accent-primary)' : 'var(--text-secondary)'
               }}
-              className="h-7 px-2.5 rounded-full text-[10.5px] font-bold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all disabled:opacity-40"
-              title={pick('Gửi trực tiếp hình vẽ trên bảng nháp sang Trợ lý AI Gemini 4 phân tích', 'Send sketch directly to Gemini 4 AI')}
+              className="arena-sheen-card h-7 px-2.5 rounded-full text-[10.5px] font-bold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all disabled:opacity-40 overflow-hidden"
+              title={pick('Gửi trực tiếp hình vẽ trên bảng nháp sang Trợ lý AI phân tích', 'Send sketch directly to AI Assistant')}
             >
               <Sparkles size={11.5} />
               <span>{pick('Hỏi AI', 'Ask AI')}</span>
@@ -510,16 +524,18 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
           <button
             type="button"
             onClick={() => setPencilOnly((v) => !v)}
-            className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold flex items-center gap-1 transition-colors ${
-              pencilOnly
-                ? 'bg-[var(--bg-active)] text-[var(--accent-primary)]'
-                : 'bg-[var(--bg-panel-alt)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
+            style={{
+              backgroundColor: pencilOnly
+                ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
+                : 'var(--bg-panel-alt)',
+              color: pencilOnly ? 'var(--accent-primary)' : 'var(--text-secondary)'
+            }}
+            className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold flex items-center gap-1 hover:text-[var(--text-primary)] active:scale-95 transition-all"
             title={pick('Bật chống chạm lòng bàn tay (chỉ nhận Apple Pencil)', 'Palm rejection (Apple Pencil only)')}
           >
             <Hand size={11} />
             <span className="hidden sm:inline">
-              {pencilOnly ? pick('Chỉ Pencil', 'Pencil Only') : pick('Bút & Tay', 'Pen & Touch')}
+              {pencilOnly ? pick('Chỉ Pencil', 'Pencil') : pick('Bút & Tay', 'Touch')}
             </span>
           </button>
 
@@ -528,7 +544,8 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
             onClick={() =>
               setPaper((p) => (p === 'dots' ? 'grid' : p === 'grid' ? 'blank' : 'dots'))
             }
-            className="w-7 h-7 rounded-full hover:bg-[var(--bg-panel-alt)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+            className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 flex items-center justify-center transition-all"
             title={`${pick('Nền giấy', 'Paper')}: ${
               paper === 'dots'
                 ? pick('Chấm bi', 'Dots')
@@ -537,149 +554,188 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
                   : pick('Trống', 'Blank')
             }`}
           >
-            <Grid size={13} />
+            <Grid size={12.5} />
           </button>
 
           <button
             type="button"
             onClick={handleExportPng}
-            className="w-7 h-7 rounded-full hover:bg-[var(--bg-panel-alt)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+            className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 flex items-center justify-center transition-all"
             title={pick('Xuất ảnh PNG', 'Export PNG')}
           >
-            <Download size={13} />
+            <Download size={12.5} />
           </button>
 
           <button
             type="button"
             onClick={onClose}
-            className="w-7 h-7 rounded-full hover:bg-[var(--bg-panel-alt)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+            className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 flex items-center justify-center transition-all"
             title={pick('Đóng bảng nháp', 'Close scratchpad')}
           >
-            <X size={14} />
+            <X size={13.5} />
           </button>
         </div>
       </div>
 
-      {/* Borderless Floating Tools Palette */}
-      <div
-        style={{ backgroundColor: 'var(--bg-panel)' }}
-        className="px-2.5 pb-2 flex items-center justify-between gap-2 flex-wrap shrink-0"
-      >
-        <div className="flex items-center gap-1 bg-[var(--bg-panel-alt)] p-0.5 rounded-full">
-          {[
-            { id: 'pen' as const, icon: PenTool, label: pick('Bút vẽ', 'Pen') },
-            { id: 'arrow' as const, icon: ArrowUpRight, label: pick('Mũi tên / Cây / Đồ thị', 'Arrow / Tree / Graph') },
-            { id: 'highlighter' as const, icon: Highlighter, label: pick('Đánh dấu', 'Highlighter') },
-            { id: 'eraser' as const, icon: Eraser, label: pick('Tẩy', 'Eraser') }
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = tool === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTool(item.id)}
-                className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
-                  active
-                    ? 'bg-[var(--accent-primary)] text-white shadow-sm'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-                title={item.label}
-              >
-                <Icon size={13} />
-              </button>
-            );
-          })}
-        </div>
+      {/* Borderless Sculpted Floating Tools Palette */}
+      <div className="px-3 pb-2.5 shrink-0">
+        <div
+          style={{
+            backgroundColor: 'var(--bg-panel-alt)',
+            boxShadow: '0 10px 26px -16px rgba(0, 0, 0, 0.45)'
+          }}
+          className="px-2.5 py-2 rounded-[18px] flex items-center justify-between gap-2 flex-wrap"
+        >
+          {/* Drawing Tool Segmented Pill */}
+          <div
+            style={{ backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel))' }}
+            className="flex items-center gap-0.5 p-0.5 rounded-full"
+          >
+            {[
+              { id: 'pen' as const, icon: PenTool, label: pick('Bút vẽ', 'Pen') },
+              { id: 'arrow' as const, icon: ArrowUpRight, label: pick('Mũi tên / Cây / Đồ thị', 'Arrow / Tree / Graph') },
+              { id: 'highlighter' as const, icon: Highlighter, label: pick('Đánh dấu', 'Highlighter') },
+              { id: 'eraser' as const, icon: Eraser, label: pick('Tẩy', 'Eraser') }
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = tool === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTool(item.id)}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--accent-primary)',
+                          color: '#FFFFFF',
+                          boxShadow: '0 4px 12px -4px var(--accent-glow)'
+                        }
+                      : { color: 'var(--text-secondary)' }
+                  }
+                  className="w-7 h-7 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] active:scale-90 transition-all"
+                  title={item.label}
+                >
+                  <Icon size={13} />
+                </button>
+              );
+            })}
+          </div>
 
-        {/* Colors */}
-        <div className="flex items-center gap-1.5">
-          {PEN_COLORS.map((c) => {
-            const active = color === c.value && tool !== 'eraser';
-            return (
+          {/* Ink Color Swatches */}
+          <div className="flex items-center gap-2 px-1">
+            {PEN_COLORS.map((c) => {
+              const active = color === c.value && tool !== 'eraser';
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => {
+                    setColor(c.value);
+                    if (tool === 'eraser') setTool('pen');
+                  }}
+                  title={c.label}
+                  style={{
+                    backgroundColor: c.value === 'auto' ? 'var(--text-primary)' : c.value,
+                    boxShadow: active
+                      ? '0 0 0 2px var(--bg-panel-alt), 0 0 0 3.75px var(--accent-primary)'
+                      : undefined
+                  }}
+                  className="w-4 h-4 rounded-full transition-transform hover:scale-110 active:scale-95"
+                />
+              );
+            })}
+          </div>
+
+          {/* Stroke Size + Undo/Redo/Clear */}
+          <div className="flex items-center gap-1.5">
+            <div
+              style={{ backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel))' }}
+              className="flex items-center gap-0.5 p-0.5 rounded-full"
+            >
+              {SIZES.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setSize(s)}
+                  style={{
+                    backgroundColor:
+                      size === s
+                        ? 'color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel))'
+                        : 'transparent'
+                  }}
+                  className="w-6 h-6 rounded-full flex items-center justify-center transition-colors"
+                  title={`${pick('Cỡ nét', 'Stroke')} ${s}px`}
+                >
+                  <span
+                    style={{
+                      width: `${s + 3}px`,
+                      height: `${s + 3}px`,
+                      backgroundColor: size === s ? 'var(--accent-primary)' : 'var(--text-secondary)'
+                    }}
+                    className="rounded-full"
+                  />
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1">
               <button
-                key={c.id}
+                type="button"
+                onClick={handleUndo}
+                disabled={strokes.length === 0}
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel))',
+                  color: 'var(--text-secondary)'
+                }}
+                className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] active:scale-90 disabled:opacity-30 flex items-center justify-center transition-all"
+                title={pick('Hoàn tác', 'Undo')}
+              >
+                <Undo2 size={12.5} />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={redoStack.length === 0}
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 62%, var(--bg-panel))',
+                  color: 'var(--text-secondary)'
+                }}
+                className="w-7 h-7 rounded-full hover:text-[var(--text-primary)] active:scale-90 disabled:opacity-30 flex items-center justify-center transition-all"
+                title={pick('Làm lại', 'Redo')}
+              >
+                <Redo2 size={12.5} />
+              </button>
+              <button
                 type="button"
                 onClick={() => {
-                  setColor(c.value);
-                  if (tool === 'eraser') setTool('pen');
+                  if (strokes.length > 0) {
+                    setStrokes([]);
+                    setRedoStack([]);
+                  }
                 }}
-                title={c.label}
-                style={{
-                  backgroundColor: c.value === 'auto' ? 'var(--text-primary)' : c.value,
-                  boxShadow: active ? '0 0 0 2px var(--bg-panel), 0 0 0 3.5px var(--accent-primary)' : undefined
-                }}
-                className="w-4 h-4 rounded-full transition-transform hover:scale-110"
-              />
-            );
-          })}
-        </div>
-
-        {/* Size + Undo/Redo/Clear */}
-        <div className="flex items-center gap-1">
-          {SIZES.map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => setSize(s)}
-              className={`w-6 h-6 rounded-full flex items-center justify-center ${
-                size === s ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-elevated)]'
-              }`}
-              title={`${pick('Cỡ nét', 'Stroke')} ${s}px`}
-            >
-              <span
-                style={{
-                  width: `${s + 3}px`,
-                  height: `${s + 3}px`,
-                  backgroundColor: size === s ? 'var(--accent-primary)' : 'var(--text-secondary)'
-                }}
-                className="rounded-full"
-              />
-            </button>
-          ))}
-
-          <span className="w-px h-4 mx-0.5 opacity-25" style={{ backgroundColor: 'var(--text-secondary)' }} />
-
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={strokes.length === 0}
-            className="w-7 h-7 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] disabled:opacity-30 flex items-center justify-center"
-            title={pick('Hoàn tác', 'Undo')}
-          >
-            <Undo2 size={13} />
-          </button>
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={redoStack.length === 0}
-            className="w-7 h-7 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] disabled:opacity-30 flex items-center justify-center"
-            title={pick('Làm lại', 'Redo')}
-          >
-            <Redo2 size={13} />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (strokes.length > 0) {
-                setStrokes([]);
-                setRedoStack([]);
-              }
-            }}
-            disabled={strokes.length === 0}
-            className="w-7 h-7 rounded-full hover:bg-rose-500/15 text-rose-400 disabled:opacity-30 flex items-center justify-center"
-            title={pick('Xóa toàn bộ bảng nháp', 'Clear scratchpad')}
-          >
-            <Trash2 size={13} />
-          </button>
+                disabled={strokes.length === 0}
+                style={{ backgroundColor: 'rgba(244, 63, 94, 0.12)' }}
+                className="w-7 h-7 rounded-full hover:bg-rose-500/20 text-rose-400 active:scale-90 disabled:opacity-30 flex items-center justify-center transition-all"
+                title={pick('Xóa toàn bộ bảng nháp', 'Clear scratchpad')}
+              >
+                <Trash2 size={12.5} />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Drawing Canvas */}
+      {/* Recessed Borderless Craft Drawing Sheet */}
       <div
         ref={containerRef}
-        style={paperBgStyle}
-        className="flex-1 min-h-0 relative overflow-hidden cursor-crosshair"
+        style={{
+          ...paperBgStyle,
+          backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 75%, var(--bg-panel))'
+        }}
+        className="flex-1 min-h-0 mx-3 mb-3 rounded-[22px] relative overflow-hidden cursor-crosshair"
       >
         <canvas
           ref={canvasRef}
@@ -691,22 +747,25 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
         />
 
         {pkPreviewUrl ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center p-4 gap-3 bg-[var(--bg-panel)]">
+          <div
+            style={{ backgroundColor: 'var(--bg-panel)' }}
+            className="absolute inset-0 flex flex-col items-center justify-center p-4 gap-3"
+          >
             <img
               src={pkPreviewUrl}
               alt="Apple PencilKit Sketch"
               onClick={() => void handleOpenNativePencilKit()}
-              className="max-w-full max-h-[78%] object-contain rounded-xl cursor-pointer shadow-sm"
+              className="max-w-full max-h-[78%] object-contain rounded-[18px] cursor-pointer shadow-lg"
             />
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => void handleOpenNativePencilKit()}
                 style={{
-                  backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))',
+                  backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
                   color: 'var(--accent-primary)'
                 }}
-                className="h-7 px-3 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all"
+                className="arena-sheen-card h-8 px-3.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all overflow-hidden"
               >
                 <PenTool size={11.5} />
                 <span>{pick('Vẽ tiếp bằng PencilKit', 'Continue in PencilKit')}</span>
@@ -722,20 +781,29 @@ export const PencilScratchpad: React.FC<PencilScratchpadProps> = ({
                     // ignore
                   }
                 }}
-                style={{ color: 'var(--text-secondary)' }}
-                className="h-7 px-2.5 rounded-full text-[11px] hover:bg-rose-500/15 hover:text-rose-400 transition-colors"
+                style={{ backgroundColor: 'rgba(244, 63, 94, 0.12)', color: '#FB7185' }}
+                className="h-8 px-3 rounded-full text-[11px] font-semibold hover:bg-rose-500/20 active:scale-95 transition-all"
               >
                 {pick('Xóa', 'Clear')}
               </button>
             </div>
           </div>
         ) : strokes.length === 0 && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6 opacity-50">
-            <PenTool size={22} className="mb-2" style={{ color: 'var(--accent-primary)' }} />
-            <p className="text-xs font-semibold">
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6">
+            <div
+              style={{
+                background:
+                  'radial-gradient(48px circle at 30% 25%, color-mix(in srgb, var(--accent-primary) 24%, transparent), transparent 75%), var(--bg-panel-alt)',
+                color: 'var(--accent-primary)'
+              }}
+              className="w-12 h-12 rounded-[16px] flex items-center justify-center mb-3 opacity-85"
+            >
+              <PenTool size={20} />
+            </div>
+            <p className="text-[12.5px] font-bold opacity-75">
               {pick('Vẽ cây, đồ thị, trace mảng bằng Apple Pencil', 'Sketch trees, graphs, or trace arrays with Apple Pencil')}
             </p>
-            <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+            <p className="text-[11px] mt-1 opacity-55" style={{ color: 'var(--text-secondary)' }}>
               {pick('Tự động lưu theo dự án · Hỗ trợ nét lực nhấn & mũi tên', 'Auto-saved per project · Pressure sensitivity & arrows')}
             </p>
           </div>
