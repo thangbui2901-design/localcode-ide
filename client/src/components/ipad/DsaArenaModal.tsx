@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Search,
@@ -261,6 +261,28 @@ export const DsaArenaModal: React.FC<DsaArenaModalProps> = ({
   const [copiedSampleIdx, setCopiedSampleIdx] = useState<number | null>(null);
   const [launching, setLaunching] = useState(false);
   const [mobileReaderOpen, setMobileReaderOpen] = useState(false);
+  const readerTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [readerPill, setReaderPill] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 0,
+    width: 0,
+    ready: false
+  });
+
+  useLayoutEffect(() => {
+    if (!open || stage !== 'track') return;
+    const measure = () => {
+      const el = readerTabRefs.current[readerTab];
+      if (!el) return;
+      setReaderPill({
+        left: el.offsetLeft,
+        width: el.offsetWidth,
+        ready: true
+      });
+    };
+    measure();
+    const raf = window.requestAnimationFrame(measure);
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, stage, readerTab, selectedId, examLocked]);
 
   useEffect(() => {
     if (!open) return;
@@ -1075,39 +1097,61 @@ export const DsaArenaModal: React.FC<DsaArenaModalProps> = ({
                   </div>
                 </div>
 
-                {/* Borderless Difficulty Filter Strip */}
-                <div
-                  style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                  className="p-0.5 rounded-full grid grid-cols-4 gap-0.5"
-                >
-                  {(
-                    [
-                      ['all', pick('Tất cả', 'All')],
-                      ['easy', pick('Dễ', 'Easy')],
-                      ['medium', pick('TB', 'Med')],
-                      ['hard', pick('Khó', 'Hard')]
-                    ] as Array<['all' | DsaDifficulty, string]>
-                  ).map(([id, label]) => {
-                    const active = diffFilter === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setDiffFilter(id)}
-                        style={
-                          active
-                            ? { backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }
-                            : { color: 'var(--text-secondary)' }
-                        }
-                        className={`h-7 rounded-full text-[11px] transition-all ${
-                          active ? 'font-semibold shadow-sm' : 'font-medium opacity-75 hover:opacity-100'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {/* Borderless Difficulty Filter Strip with Elastic Sliding Pill */}
+                {(() => {
+                  const diffOptions: Array<['all' | DsaDifficulty, string]> = [
+                    ['all', pick('Tất cả', 'All')],
+                    ['easy', pick('Dễ', 'Easy')],
+                    ['medium', pick('TB', 'Med')],
+                    ['hard', pick('Khó', 'Hard')]
+                  ];
+                  const activeDiffIdx = Math.max(
+                    0,
+                    diffOptions.findIndex(([id]) => id === diffFilter)
+                  );
+                  return (
+                    <div
+                      style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                      className="relative p-0.5 rounded-full grid grid-cols-4"
+                    >
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          left: 2,
+                          width: 'calc((100% - 4px) / 4)',
+                          backgroundColor: 'var(--bg-panel)',
+                          boxShadow:
+                            '0 4px 12px -4px rgba(0, 0, 0, 0.35), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 7%, transparent)',
+                          transform: `translate3d(${activeDiffIdx * 100}%, 0, 0)`,
+                          transition: 'transform 0.34s cubic-bezier(0.32, 1.18, 0.38, 1)',
+                          willChange: 'transform'
+                        }}
+                        className="pointer-events-none absolute top-0.5 bottom-0.5 rounded-full z-0"
+                      />
+                      {diffOptions.map(([id, label]) => {
+                        const active = diffFilter === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => {
+                              hapticSelection();
+                              setDiffFilter(id);
+                            }}
+                            style={{
+                              color: active ? 'var(--text-primary)' : 'var(--text-secondary)'
+                            }}
+                            className={`relative z-10 h-7 rounded-full text-[11px] transition-colors ${
+                              active ? 'font-semibold' : 'font-medium opacity-75 hover:opacity-100'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Clean Borderless Problem Pills */}
@@ -1279,8 +1323,25 @@ export const DsaArenaModal: React.FC<DsaArenaModalProps> = ({
               <div className="px-6 sm:px-8 pb-3 flex items-center justify-between gap-2 shrink-0">
                 <div
                   style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                  className="p-1 rounded-full inline-flex items-center gap-0.5"
+                  className="relative p-1 rounded-full inline-flex items-center gap-0.5"
                 >
+                  {/* Elastic Sliding Pill for Reader Segmented Tabs */}
+                  {readerPill.ready && readerPill.width > 0 && (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        backgroundColor: 'var(--bg-panel)',
+                        boxShadow:
+                          '0 4px 14px -5px rgba(0, 0, 0, 0.38), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 7%, transparent)',
+                        transform: `translate3d(${readerPill.left}px, 0, 0)`,
+                        width: readerPill.width,
+                        transition:
+                          'transform 0.36s cubic-bezier(0.32, 1.18, 0.38, 1), width 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
+                        willChange: 'transform, width'
+                      }}
+                      className="pointer-events-none absolute left-0 top-1 bottom-1 rounded-full z-0"
+                    />
+                  )}
                   {(
                     [
                       ['statement', pick('Đề bài & Ví dụ', 'Problem')],
@@ -1293,6 +1354,9 @@ export const DsaArenaModal: React.FC<DsaArenaModalProps> = ({
                     return (
                       <button
                         key={id}
+                        ref={(el) => {
+                          readerTabRefs.current[id] = el;
+                        }}
                         type="button"
                         disabled={locked}
                         onClick={() => {
@@ -1300,16 +1364,14 @@ export const DsaArenaModal: React.FC<DsaArenaModalProps> = ({
                           hapticLight();
                           setReaderTab(id);
                         }}
-                        style={
-                          active
-                            ? { backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }
-                            : { color: 'var(--text-secondary)' }
-                        }
-                        className={`h-7 px-3.5 rounded-full text-[11.5px] inline-flex items-center gap-1 transition-all ${
+                        style={{
+                          color: active ? 'var(--text-primary)' : 'var(--text-secondary)'
+                        }}
+                        className={`relative z-10 h-7 px-3.5 rounded-full text-[11.5px] inline-flex items-center gap-1 transition-colors ${
                           locked
                             ? 'opacity-40 cursor-not-allowed'
                             : active
-                              ? 'font-semibold shadow-sm'
+                              ? 'font-semibold'
                               : 'font-medium opacity-75 hover:opacity-100'
                         }`}
                         title={

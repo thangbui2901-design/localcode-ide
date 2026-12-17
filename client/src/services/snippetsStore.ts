@@ -1,4 +1,14 @@
-export type SnippetLanguage = 'cpp' | 'python' | 'html' | 'css' | 'javascript' | 'all';
+export type SnippetLanguage =
+  | 'cpp'
+  | 'python'
+  | 'java'
+  | 'csharp'
+  | 'sql'
+  | 'html'
+  | 'css'
+  | 'javascript'
+  | 'typescript'
+  | 'all';
 
 export interface CodeSnippet {
   id: string;
@@ -450,6 +460,152 @@ export const BUILTIN_SNIPPETS: CodeSnippet[] = [
       '  return res.json();',
       '}$0'
     ].join('\n')
+  },
+  {
+    id: 'builtin-java-main',
+    prefix: 'psvm',
+    title: 'Java Main + Scanner',
+    description: 'Khung chương trình Java chuẩn với Scanner đọc stdin',
+    language: 'java',
+    builtIn: true,
+    body: [
+      'import java.util.*;',
+      '',
+      'public class ${1:Main} {',
+      '    public static void main(String[] args) {',
+      '        Scanner sc = new Scanner(System.in);',
+      '        $0',
+      '        sc.close();',
+      '    }',
+      '}'
+    ].join('\n')
+  },
+  {
+    id: 'builtin-java-class',
+    prefix: 'jclass',
+    title: 'Java OOP Class',
+    description: 'Lớp Java đầy đủ thuộc tính, Constructor & toString()',
+    language: 'java',
+    builtIn: true,
+    body: [
+      'public class ${1:Student} {',
+      '    private String id;',
+      '    private String name;',
+      '    private double gpa;',
+      '',
+      '    public ${1:Student}(String id, String name, double gpa) {',
+      '        this.id = id;',
+      '        this.name = name;',
+      '        this.gpa = gpa;',
+      '    }',
+      '',
+      '    public String getId() { return id; }',
+      '    public String getName() { return name; }',
+      '    public double getGpa() { return gpa; }',
+      '',
+      '    @Override',
+      '    public String toString() {',
+      '        return String.format("[%s] %s - GPA: %.2f", id, name, gpa);',
+      '    }',
+      '}$0'
+    ].join('\n')
+  },
+  {
+    id: 'builtin-cs-main',
+    prefix: 'csmain',
+    title: 'C# .NET Console + LINQ',
+    description: 'Khung C# .NET với System.Linq & List',
+    language: 'csharp',
+    builtIn: true,
+    body: [
+      'using System;',
+      'using System.Collections.Generic;',
+      'using System.Linq;',
+      '',
+      'class Program',
+      '{',
+      '    static void Main()',
+      '    {',
+      '        $0',
+      '    }',
+      '}'
+    ].join('\n')
+  },
+  {
+    id: 'builtin-cs-linq',
+    prefix: 'cslinq',
+    title: 'C# LINQ Filter & Sort',
+    description: 'Lọc & sắp xếp danh sách bằng LINQ (Where / OrderByDescending)',
+    language: 'csharp',
+    builtIn: true,
+    body: [
+      'var result = ${1:items}',
+      '    .Where(x => ${2:x.Gpa >= 3.2})',
+      '    .OrderByDescending(x => ${3:x.Gpa})',
+      '    .ToList();$0'
+    ].join('\n')
+  },
+  {
+    id: 'builtin-sql-table',
+    prefix: 'sqlcreate',
+    title: 'SQL Create Table + Seed',
+    description: 'Tạo bảng có khóa chính/khóa ngoại & chèn dữ liệu mẫu',
+    language: 'sql',
+    builtIn: true,
+    body: [
+      'CREATE TABLE ${1:Students} (',
+      '    id INTEGER PRIMARY KEY,',
+      '    name TEXT NOT NULL,',
+      '    major TEXT NOT NULL,',
+      '    gpa REAL CHECK (gpa >= 0 AND gpa <= 4.0)',
+      ');',
+      '',
+      'INSERT INTO ${1:Students} (id, name, major, gpa) VALUES',
+      "    (1, 'Bui Duc Thang', 'CNPM', 3.85),",
+      "    (2, 'Nguyen Minh Anh', 'CNPM', 3.60);",
+      '',
+      'SELECT * FROM ${1:Students} ORDER BY gpa DESC;$0'
+    ].join('\n')
+  },
+  {
+    id: 'builtin-sql-join',
+    prefix: 'sqljoin',
+    title: 'SQL INNER JOIN + GROUP BY',
+    description: 'Truy vấn nối bảng và thống kê nhóm',
+    language: 'sql',
+    builtIn: true,
+    body: [
+      'SELECT ${1:a.name}, COUNT(${2:b.id}) AS total',
+      'FROM ${3:TableA} a',
+      'INNER JOIN ${4:TableB} b ON a.id = b.${5:a_id}',
+      'GROUP BY ${1:a.name}',
+      'ORDER BY total DESC;$0'
+    ].join('\n')
+  },
+  {
+    id: 'builtin-react-rfc',
+    prefix: 'rfc',
+    title: 'React TypeScript Component',
+    description: 'Function component React với useState chuẩn TypeScript',
+    language: 'typescript',
+    builtIn: true,
+    body: [
+      "import React, { useState } from 'react';",
+      '',
+      'interface ${1:App}Props {',
+      '  title?: string;',
+      '}',
+      '',
+      'export function ${1:App}({ title = "Hello React" }: ${1:App}Props) {',
+      '  const [count, setCount] = useState<number>(0);',
+      '  return (',
+      '    <div>',
+      '      <h1>{title}</h1>',
+      '      <button onClick={() => setCount((c) => c + 1)}>Count: {count}</button>',
+      '    </div>',
+      '  );',
+      '}$0'
+    ].join('\n')
   }
 ];
 
@@ -525,7 +681,18 @@ export function deleteCustomSnippet(id: string): CodeSnippet[] {
 }
 
 export function replaceCustomSnippets(incoming: unknown[]): CodeSnippet[] {
-  const validLangs = new Set<SnippetLanguage>(['cpp', 'python', 'html', 'css', 'javascript', 'all']);
+  const validLangs = new Set<SnippetLanguage>([
+    'cpp',
+    'python',
+    'java',
+    'csharp',
+    'sql',
+    'html',
+    'css',
+    'javascript',
+    'typescript',
+    'all'
+  ]);
   const sanitized: CodeSnippet[] = [];
   for (const raw of incoming) {
     if (!raw || typeof raw !== 'object') continue;

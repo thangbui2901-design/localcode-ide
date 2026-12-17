@@ -168,6 +168,8 @@ interface NativeIpadPlugin {
 
 export const KEYCHAIN_KEYS = {
   GEMINI_API_KEY: 'gemini_api_key',
+  GEMINI_EXTRA_KEYS: 'gemini_extra_keys',
+  AI_PROVIDER_API_KEY: 'ai_provider_api_key',
   GITHUB_PAT: 'github_pat'
 } as const;
 

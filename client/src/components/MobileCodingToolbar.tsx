@@ -15,6 +15,10 @@ const COMMON_TOKENS = ['{', '}', '(', ')', '[', ']', ';', ':', '=', '"', "'"];
 const CPP_TOKENS = ['#include', 'std::', 'cout', 'cin', '->', '<<', '>>', 'return'];
 const PYTHON_TOKENS = ['def', 'if', 'else', 'for', 'while', 'import', 'return', 'print()'];
 const WEB_TOKENS = ['<', '>', '</', '/>', '=>', 'const', 'class=""', '#'];
+const TS_REACT_TOKENS = ['const', '=>', 'interface', 'type', 'className=""', '</', '/>', '?.', '??'];
+const JAVA_TOKENS = ['public', 'class', 'System.out.println()', 'new', 'void', 'return', '->', '::'];
+const CSHARP_TOKENS = ['Console.WriteLine()', 'var', '=>', '?.', '??', 'async', 'await', 'new'];
+const SQL_TOKENS = ['SELECT', 'FROM', 'WHERE', 'JOIN', 'ON', 'GROUP BY', 'ORDER BY', '*', ';'];
 
 export const MobileCodingToolbar: React.FC<MobileCodingToolbarProps> = ({
   language,
@@ -27,8 +31,22 @@ export const MobileCodingToolbar: React.FC<MobileCodingToolbarProps> = ({
   const isWeb =
     language === 'html' || language === 'css' || language === 'javascript' || language === 'json';
   const langTokens =
-    language === 'python' ? PYTHON_TOKENS : isWeb ? WEB_TOKENS : CPP_TOKENS;
-  const allTokens = [...langTokens, ...COMMON_TOKENS];
+    language === 'python'
+      ? PYTHON_TOKENS
+      : language === 'java'
+        ? JAVA_TOKENS
+        : language === 'csharp'
+          ? CSHARP_TOKENS
+          : language === 'sql'
+            ? SQL_TOKENS
+            : language === 'typescript'
+              ? TS_REACT_TOKENS
+              : isWeb
+                ? WEB_TOKENS
+                : CPP_TOKENS;
+  const baseCommon =
+    language === 'sql' ? ['(', ')', ',', '=', '<', '>', "'", '"', '%', '_'] : COMMON_TOKENS;
+  const allTokens = [...langTokens, ...baseCommon.filter((t) => !langTokens.includes(t))];
 
   const handleAction = (e: React.PointerEvent, fn: () => void) => {
     e.preventDefault();

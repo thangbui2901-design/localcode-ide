@@ -245,6 +245,82 @@ export const FileTypeIcon: React.FC<FileTypeIconProps> = ({
     );
   }
 
+  // 8b. Java (.java)
+  if (lower.endsWith('.java')) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        className={`shrink-0 ${className}`}
+      >
+        <rect x="2" y="2" width="20" height="20" rx="5" fill="#EA580C" />
+        <text
+          x="12"
+          y="15.8"
+          textAnchor="middle"
+          fill="#FFFFFF"
+          fontSize="8.8"
+          fontWeight="800"
+          fontFamily="system-ui, -apple-system, sans-serif"
+        >
+          JAVA
+        </text>
+      </svg>
+    );
+  }
+
+  // 8c. C# / .NET (.cs)
+  if (lower.endsWith('.cs')) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        className={`shrink-0 ${className}`}
+      >
+        <path d="M12 2L20.66 7V17L12 22L3.34 17V7L12 2Z" fill="#7C3AED" />
+        <text
+          x="12"
+          y="15.6"
+          textAnchor="middle"
+          fill="#FFFFFF"
+          fontSize="10"
+          fontWeight="800"
+          fontFamily="system-ui, -apple-system, sans-serif"
+        >
+          C#
+        </text>
+      </svg>
+    );
+  }
+
+  // 8d. SQL (.sql)
+  if (lower.endsWith('.sql')) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        className={`shrink-0 ${className}`}
+      >
+        <ellipse cx="12" cy="6.2" rx="7.8" ry="3.2" fill="#06B6D4" />
+        <path
+          d="M4.2 6.2v4.6c0 1.77 3.49 3.2 7.8 3.2s7.8-1.43 7.8-3.2V6.2"
+          fill="#0891B2"
+        />
+        <path
+          d="M4.2 10.8v4.8c0 1.77 3.49 3.2 7.8 3.2s7.8-1.43 7.8-3.2v-4.8"
+          fill="#0E7490"
+        />
+        <ellipse cx="12" cy="6.2" rx="7.8" ry="3.2" fill="#22D3EE" />
+      </svg>
+    );
+  }
+
   // 9. HTML (.html, .htm)
   if (/\.(html|htm)$/.test(lower)) {
     return (

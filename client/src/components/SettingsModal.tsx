@@ -59,6 +59,10 @@ import {
   getSavedSoundVolume
 } from '../services/typingSound';
 import {
+  isOfflineSqlReactPackReady,
+  preloadOfflineSqlAndReactPack
+} from '../services/sqlRunner';
+import {
   ACCENT_PRESETS,
   WALLPAPER_PRESETS,
   VisualPreferences,
@@ -176,22 +180,13 @@ interface IOSSwitchRowProps {
 const IOSSwitchRow: React.FC<IOSSwitchRowProps> = ({ label, description, checked, onChange }) => (
   <button
     type="button"
+    title={description}
     onClick={() => onChange(!checked)}
     className="w-full min-h-[44px] px-4 py-2.5 flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-panel-alt)]/65 transition-colors"
   >
-    <div className="min-w-0 flex items-baseline gap-2">
-      <span className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-        {label}
-      </span>
-      {description && (
-        <span
-          className="text-[11px] truncate opacity-75"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          {description}
-        </span>
-      )}
-    </div>
+    <span className="text-[13px] font-medium truncate min-w-0" style={{ color: 'var(--text-primary)' }}>
+      {label}
+    </span>
 
     <span
       style={{
@@ -440,6 +435,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const [offlinePackState, setOfflinePackState] = useState<'idle' | 'loading' | 'ready'>(() =>
+    isOfflineSqlReactPackReady() ? 'ready' : 'idle'
+  );
+  const [offlinePackPercent, setOfflinePackPercent] = useState<number>(() =>
+    isOfflineSqlReactPackReady() ? 100 : 0
+  );
+  const [offlinePackNote, setOfflinePackNote] = useState<string>('');
+
+  const handlePreloadSqlReactPack = async () => {
+    if (offlinePackState === 'loading') return;
+    setOfflinePackState('loading');
+    setOfflinePackPercent(10);
+    setOfflinePackNote('');
+    const res = await preloadOfflineSqlAndReactPack((pct, label) => {
+      setOfflinePackPercent(pct);
+      setOfflinePackNote(label);
+    });
+    if (res.ok) {
+      setOfflinePackState('ready');
+      setOfflinePackPercent(100);
+      setOfflinePackNote(res.details);
+    } else {
+      setOfflinePackState('idle');
+      setOfflinePackPercent(0);
+      setOfflinePackNote(res.details);
+    }
+  };
+
   const volumePercent = Math.round(soundVolume * 100);
   const isApplePlatform =
     typeof navigator !== 'undefined' &&
@@ -510,6 +533,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   ];
 
   const activeNav = navItems.find((n) => n.id === activeTab) || navItems[0];
+  const activeNavIndex = Math.max(
+    0,
+    navItems.findIndex((n) => n.id === activeTab)
+  );
 
   const backdropOpacity = closing
     ? 0
@@ -636,7 +663,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </h2>
             </div>
 
-            <nav className="space-y-0.5">
+            <nav className="relative space-y-0.5">
+              {/* GPU-composited elastic sliding active pill */}
+              <div
+                aria-hidden="true"
+                style={{
+                  height: 36,
+                  backgroundColor: 'var(--bg-panel-alt)',
+                  boxShadow:
+                    '0 6px 18px -10px rgba(0, 0, 0, 0.42), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 7%, transparent)',
+                  transform: `translate3d(0, ${activeNavIndex * 38}px, 0)`,
+                  transition: 'transform 0.34s cubic-bezier(0.32, 1.18, 0.38, 1)',
+                  willChange: 'transform'
+                }}
+                className="pointer-events-none absolute inset-x-0 top-0 rounded-[11px] z-0"
+              >
+                <span
+                  style={{
+                    backgroundColor: 'var(--accent-primary)',
+                    boxShadow: '0 0 10px color-mix(in srgb, var(--accent-primary) 60%, transparent)'
+                  }}
+                  className="absolute left-1 top-2 bottom-2 w-[3px] rounded-full"
+                />
+              </div>
+
               {navItems.map((tab) => {
                 const active = activeTab === tab.id;
                 return (
@@ -645,13 +695,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
                     style={{
-                      backgroundColor: active ? 'var(--bg-panel-alt)' : 'transparent',
                       color: active ? 'var(--text-primary)' : 'var(--text-secondary)'
                     }}
-                    className={`w-full h-9 px-2.5 rounded-[11px] flex items-center gap-2.5 text-[12.5px] transition-colors text-left ${
+                    className={`relative z-10 w-full h-9 px-3 rounded-[11px] flex items-center gap-2.5 text-[12.5px] transition-colors text-left ${
                       active
                         ? 'font-semibold'
-                        : 'font-medium hover:bg-[var(--bg-panel-alt)]/55 hover:text-[var(--text-primary)]'
+                        : 'font-medium hover:bg-[var(--bg-panel-alt)]/45 hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <span
@@ -722,14 +771,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         >
                           <Globe size={14} />
                         </span>
-                        <div className="min-w-0">
-                          <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                            {pick('Ngôn ngữ hiển thị', 'Interface Language')}
-                          </div>
-                          <div className="text-[11px] opacity-75" style={{ color: 'var(--text-secondary)' }}>
-                            {pick('Đổi ngay lập tức toàn giao diện IDE', 'Switch IDE interface language instantly')}
-                          </div>
-                        </div>
+                        <span className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                          {pick('Ngôn ngữ hiển thị', 'Interface Language')}
+                        </span>
                       </div>
                       <SegmentedControl<UiLanguage>
                         value={lang}
@@ -755,7 +799,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             onUpdateVisualPrefs({ dsaMode: next });
                             hapticLight();
                           }}
-                          className="w-full min-h-[52px] px-4 py-2.5 flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-panel-alt)]/65 transition-colors"
+                          className="w-full min-h-[46px] px-4 py-2.5 flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-panel-alt)]/65 transition-colors"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span
@@ -773,17 +817,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             >
                               <Trophy size={14} />
                             </span>
-                            <div className="min-w-0">
-                              <div className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-                                {pick('Chế độ Phòng luyện DSA', 'DSA Practice Mode')}
-                              </div>
-                              <div className="text-[11px] opacity-75 truncate" style={{ color: 'var(--text-secondary)' }}>
-                                {pick(
-                                  'Hiện Phòng luyện & Streak ngoài Home cùng nút Stress · Viz · STL',
-                                  'Show Home DSA Arena & Streak plus Stress · Viz · STL tools'
-                                )}
-                              </div>
-                            </div>
+                            <span className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                              {pick('Chế độ Phòng luyện DSA', 'DSA Practice Mode')}
+                            </span>
                           </div>
 
                           <span
@@ -1201,17 +1237,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <SettingsGroup title={pick('Không gian & Lễ hội', 'Layout & Seasonal')}>
                       {onChangeUiDensity && (
                         <div className="min-h-[44px] px-4 py-2.5 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                              {pick('Bố cục giao diện', 'Interface Density')}
-                            </div>
-                            <div className="text-[11px] opacity-75" style={{ color: 'var(--text-secondary)' }}>
-                              {pick(
-                                'Bo góc thoáng (Bento), gọn nhẹ (Compact) hoặc vuông phẳng (VS Code)',
-                                'Rounded Bento cards, Compact, or sharp flush VS Code'
-                              )}
-                            </div>
-                          </div>
+                          <span className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                            {pick('Bố cục giao diện', 'Interface Density')}
+                          </span>
                           <SegmentedControl
                             value={uiDensity}
                             onChange={onChangeUiDensity}
@@ -1227,15 +1255,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {onChangeUiDensity && visualPrefs && onUpdateVisualPrefs && <RowDivider />}
 
                       {visualPrefs && onUpdateVisualPrefs && (
-                        <div className="min-h-[46px] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
-                          <div className="min-w-0">
-                            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                              {pick('Trang trí lễ hội', 'Seasonal Theme')}
-                            </div>
-                            <div className="text-[11px] opacity-75" style={{ color: 'var(--text-secondary)' }}>
-                              {pick('Chỉ hiện nhẹ ngoài Home, giữ sạch Editor', 'Subtle Home ambiance only, clean Editor')}
-                            </div>
-                          </div>
+                        <div className="min-h-[44px] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+                          <span className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                            {pick('Trang trí lễ hội', 'Seasonal Theme')}
+                          </span>
                           <SegmentedControl
                             value={visualPrefs.seasonalTheme || 'auto'}
                             onChange={(val) => onUpdateVisualPrefs({ seasonalTheme: val })}
@@ -1248,6 +1271,78 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           />
                         </div>
                       )}
+                    </SettingsGroup>
+                  )}
+
+                  {/* GROUP 4: HIỆU ỨNG WOW (TỪNG MÓN BẬT/TẮT ĐỘC LẬP) */}
+                  {visualPrefs && onUpdateVisualPrefs && (
+                    <SettingsGroup title={pick('Hiệu ứng thị giác WOW (v3.0)', 'WOW Visual Craft (v3.0)')}>
+                      <IOSSwitchRow
+                        label={pick('Dynamic Island Sống (Live Activity)', 'Interactive Dynamic Island')}
+                        description={pick(
+                          'Đảo nổi đỉnh màn hình hiện sóng chạy code, chấm test, Zen & thông báo',
+                          'Live notch capsule for running status, tests, Zen & notifications'
+                        )}
+                        checked={visualPrefs.dynamicIslandLive !== false}
+                        onChange={(next) => onUpdateVisualPrefs({ dynamicIslandLive: next })}
+                      />
+                      <RowDivider />
+                      <IOSSwitchRow
+                        label={pick('Kính lỏng Liquid Glass & Ánh sáng ngôn ngữ', 'Liquid Glass Rim & Language Aura')}
+                        description={pick(
+                          'Viền pha lê khúc xạ theo con trỏ chuột & ánh nền dịu đổi theo C++/Web',
+                          'Pointer-reactive crystal edge & subtle language-tinted ambient wash'
+                        )}
+                        checked={visualPrefs.liquidGlass !== false}
+                        onChange={(next) => onUpdateVisualPrefs({ liquidGlass: next })}
+                      />
+                      <RowDivider />
+                      <div className="min-h-[44px] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+                        <span className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                          {pick('Bầu trời thực (Living Sky)', 'Living Sky Backdrop')}
+                        </span>
+                        <SegmentedControl
+                          value={visualPrefs.livingSky || 'auto'}
+                          onChange={(sky) => onUpdateVisualPrefs({ livingSky: sky })}
+                          options={[
+                            { id: 'off', label: pick('Tắt', 'Off') },
+                            { id: 'auto', label: pick('Tự động', 'Auto') },
+                            { id: 'dawn', label: pick('Sáng', 'Dawn') },
+                            { id: 'sunset', label: pick('Chiều', 'Sunset') },
+                            { id: 'night', label: pick('Đêm', 'Night') }
+                          ]}
+                        />
+                      </div>
+                      <RowDivider />
+                      <IOSSwitchRow
+                        label={pick('Chuyển cảnh Nở thẻ (Hero Card Morph)', 'Hero Card Morph Transition')}
+                        description={pick(
+                          'Phóng bung trực tiếp từ thẻ file ngoài Home vào khung Editor',
+                          'Physical FLIP expansion from Home card straight into the Editor'
+                        )}
+                        checked={visualPrefs.heroCardMorph !== false}
+                        onChange={(next) => onUpdateVisualPrefs({ heroCardMorph: next })}
+                      />
+                      <RowDivider />
+                      <IOSSwitchRow
+                        label={pick('Cửa sổ nổi PiP (Stage Manager)', 'Floating PiP Windows')}
+                        description={pick(
+                          'Cho phép tách nổi Console kéo thả tự do & hút nam châm 4 góc',
+                          'Pop out Console into a draggable magnetic corner-snapping window'
+                        )}
+                        checked={visualPrefs.floatingPipEnabled !== false}
+                        onChange={(next) => onUpdateVisualPrefs({ floatingPipEnabled: next })}
+                      />
+                      <RowDivider />
+                      <IOSSwitchRow
+                        label={pick('Viền Editor phản hồi AC / CE & Liquid Caret', 'Living Edge AC/CE & Liquid Caret')}
+                        description={pick(
+                          'Quét ánh lục bảo khi 100% AC, gợn đỏ khi lỗi biên dịch & con trỏ phát sáng',
+                          'Emerald sweep on AC, subtle rose pulse on CE & glowing smooth caret'
+                        )}
+                        checked={visualPrefs.livingEdgeFeedback !== false}
+                        onChange={(next) => onUpdateVisualPrefs({ livingEdgeFeedback: next })}
+                      />
                     </SettingsGroup>
                   )}
                 </>
@@ -1523,13 +1618,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                                {offlineCppState === 'loading'
-                                  ? pick(`Đang tải bộ biên dịch (${offlineCppPercent}%)...`, `Downloading compiler (${offlineCppPercent}%)...`)
-                                  : offlineCppState === 'ready'
-                                    ? pick('Biên dịch C/C++ không cần Internet', 'Compile C/C++ completely offline')
-                                    : pick('Chưa tải bộ nhớ đệm offline', 'Offline cache not downloaded yet')}
-                              </div>
+                              {offlineCppState === 'loading' && (
+                                <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                                  {pick(`Đang tải ${offlineCppPercent}%...`, `Downloading ${offlineCppPercent}%...`)}
+                                </div>
+                              )}
                             </div>
                           </div>
 
@@ -1584,19 +1677,106 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </div>
                         )}
                       </div>
+
+                      <RowDivider />
+
+                      {/* SQLite 3 WASM + React 18 + TypeScript Offline Classroom Pack */}
+                      <div className="px-4 py-3 space-y-2.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              style={{
+                                backgroundColor:
+                                  offlinePackState === 'ready'
+                                    ? 'rgba(16, 185, 129, 0.13)'
+                                    : 'rgba(6, 182, 212, 0.14)',
+                                color: offlinePackState === 'ready' ? '#10B981' : '#22D3EE'
+                              }}
+                              className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                            >
+                              <Database size={15} />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                                  SQLite 3 + React 18 · TS
+                                </span>
+                                {offlinePackState === 'ready' && (
+                                  <span
+                                    style={{ backgroundColor: 'rgba(16, 185, 129, 0.14)', color: '#10B981' }}
+                                    className="px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0"
+                                  >
+                                    {pick('Sẵn sàng', 'Ready')}
+                                  </span>
+                                )}
+                              </div>
+                              {offlinePackNote && (
+                                <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                                  {offlinePackNote}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={offlinePackState === 'loading'}
+                            onClick={() => void handlePreloadSqlReactPack()}
+                            style={
+                              offlinePackState === 'ready'
+                                ? {
+                                    backgroundColor: 'var(--bg-panel-alt)',
+                                    color: 'var(--text-primary)'
+                                  }
+                                : {
+                                    backgroundColor: '#06B6D4',
+                                    color: '#042F2E'
+                                  }
+                            }
+                            className="h-7 px-3 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 hover:brightness-105 active:scale-95 transition-all disabled:opacity-55 shrink-0"
+                          >
+                            {offlinePackState === 'loading' ? (
+                              <>
+                                <RefreshCw size={11.5} className="animate-spin" />
+                                <span>{offlinePackPercent}%</span>
+                              </>
+                            ) : offlinePackState === 'ready' ? (
+                              <>
+                                <RefreshCw size={11.5} />
+                                <span>{pick('Cập nhật', 'Refresh')}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Download size={11.5} />
+                                <span>{pick('Tải sẵn', 'Preload')}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        {offlinePackState === 'loading' && (
+                          <div
+                            style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                            className="w-full h-1.5 rounded-full overflow-hidden"
+                          >
+                            <div
+                              style={{
+                                width: `${Math.max(10, offlinePackPercent)}%`,
+                                backgroundColor: '#06B6D4'
+                              }}
+                              className="h-full rounded-full transition-all duration-300"
+                            />
+                          </div>
+                        )}
+                      </div>
                     </SettingsGroup>
                   )}
 
                   <SettingsGroup title={pick('Tối ưu & Kiểm tra lỗi (C/C++ Pro)', 'Optimization & Diagnostics')}>
                     <div className="min-h-[44px] px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                          {pick('Mức tối ưu hóa', 'Optimization Level')}
-                        </div>
-                        <div className="text-[11px] opacity-70" style={{ color: 'var(--text-secondary)' }}>
-                          {pick('Mặc định -O2 khi chấm DSA (-O0 để biên dịch nhanh nhất)', 'Default -O2 for DSA speed (-O0 for fastest builds)')}
-                        </div>
-                      </div>
+                      <span className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                        {pick('Mức tối ưu hóa', 'Optimization Level')}
+                      </span>
                       <SegmentedControl
                         value={compilerSettings.optimizationLevel || 'O2'}
                         onChange={(lvl) =>
@@ -1641,15 +1821,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                     <RowDivider />
 
-                    <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                          {pick('Cờ biên dịch tùy chỉnh', 'Custom Compiler Flags')}
-                        </div>
-                        <div className="text-[11px] opacity-70" style={{ color: 'var(--text-secondary)' }}>
-                          {pick('Thêm cờ hợp lệ bắt đầu bằng dấu - (vd: -DDEBUG -lm)', 'Extra flags starting with - (e.g. -DDEBUG -lm)')}
-                        </div>
-                      </div>
+                    <div className="px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+                      <span className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                        {pick('Cờ biên dịch tùy chỉnh', 'Custom Compiler Flags')}
+                      </span>
                       <input
                         type="text"
                         value={compilerSettings.customFlags || ''}
@@ -1725,9 +1900,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           );
                         })}
                       </div>
-                      <p className="text-[11px] opacity-70" style={{ color: 'var(--text-secondary)' }}>
-                        {provPreset.description}
-                      </p>
                     </div>
 
                     <RowDivider />
@@ -2129,14 +2301,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
                               {pick('Đồng bộ Cài đặt & Snippets', 'Settings & Snippets Sync')}
                             </div>
-                            <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                              {cloudMeta?.lastSyncedAt
-                                ? pick(
-                                    `Cập nhật ${new Date(cloudMeta.lastSyncedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`,
-                                    `Synced ${new Date(cloudMeta.lastSyncedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`
-                                  )
-                                : pick('Theme, font & snippets giữa PC ↔ iPad', 'Theme, fonts & snippets · PC ↔ iPad')}
-                            </div>
+                            {cloudMeta?.lastSyncedAt && (
+                              <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                                {pick(
+                                  `Cập nhật ${new Date(cloudMeta.lastSyncedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`,
+                                  `Synced ${new Date(cloudMeta.lastSyncedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -2295,11 +2467,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
                               {biometricStatus?.label || 'Touch ID / Face ID'}
                             </div>
-                            <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                              {biometricStatus?.available
-                                ? pick('Sẵn sàng bảo vệ ứng dụng & khóa bí mật', 'Ready to protect app & secrets')
-                                : pick('Cần bật Touch ID / Face ID hoặc Mật mã trong Cài đặt iPad', 'Enable Touch ID / Face ID or Passcode in iPad Settings')}
-                            </div>
                           </div>
                         </div>
 
@@ -2396,16 +2563,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           >
                             <Search size={14.5} />
                           </span>
-                          <div className="min-w-0">
-                            <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                              Spotlight Search (CoreSpotlight)
-                            </div>
-                            <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                              {pick(
-                                `Đã lập chỉ mục ${spotlightIndexedCount} tệp — vuốt xuống màn hình chính iPad để tìm nhanh`,
-                                `Indexed ${spotlightIndexedCount} files — swipe down on Home Screen to find code`
-                              )}
-                            </div>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                              Spotlight Search
+                            </span>
+                            <span
+                              style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+                              className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold shrink-0 tabular-nums"
+                            >
+                              {spotlightIndexedCount}
+                            </span>
                           </div>
                         </div>
 
@@ -2454,11 +2621,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   {linkedIosFolder?.linked
                                     ? `iCloud / Tệp · ${linkedIosFolder.folderName || 'Folder'}`
                                     : pick('Thư mục iCloud / app Tệp', 'iCloud / Files Folder')}
-                                </div>
-                                <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                                  {linkedIosFolder?.linked
-                                    ? pick('Lưu trực tiếp ra ngoài app — xóa/cài lại .ipa không mất bài', 'Direct iPadOS bookmark — survives reinstalls')
-                                    : pick('Chọn 1 thư mục thật trên iPad hoặc iCloud Drive', 'Link a real On My iPad or iCloud Drive folder')}
                                 </div>
                               </div>
                             </div>
@@ -2555,16 +2717,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             >
                               <FolderSync size={15} />
                             </span>
-                            <div className="min-w-0">
-                              <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                                {isNativeIosFilesSyncAvailable()
-                                  ? pick('Đồng bộ app Tệp', 'Files App Sync')
-                                  : pick('Thư mục trên máy', 'Local Folder Sync')}
-                              </div>
-                              <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                                {pick('Đồng bộ 2 chiều với bộ nhớ thiết bị', 'Two-way sync with device storage')}
-                              </div>
-                            </div>
+                            <span className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                              {isNativeIosFilesSyncAvailable()
+                                ? pick('Đồng bộ app Tệp', 'Files App Sync')
+                                : pick('Thư mục trên máy', 'Local Folder Sync')}
+                            </span>
                           </div>
 
                           <button
@@ -2597,14 +2754,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         >
                           <Database size={15} />
                         </span>
-                        <div className="min-w-0">
-                          <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                            {pick('Sao lưu Workspace (.json)', 'Workspace Backup (.json)')}
-                          </div>
-                          <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                            {pick('Tệp dự án, Snippets & Local Snapshots', 'Files, snippets & local snapshots')}
-                          </div>
-                        </div>
+                        <span className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                          {pick('Sao lưu Workspace (.json)', 'Workspace Backup (.json)')}
+                        </span>
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">

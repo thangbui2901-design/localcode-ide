@@ -12,8 +12,47 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_DIR = path.resolve(__dirname, '../workspace');
 const BUILD_DIR = path.join(WORKSPACE_DIR, '.localcode_build');
 
+const ALLOW_LAN = process.env.LOCALCODE_ALLOW_LAN === '1';
+const BIND_HOST = ALLOW_LAN ? '0.0.0.0' : '127.0.0.1';
+
+const ALLOWED_CPP_STDS = new Set(['gnu++14', 'gnu++17', 'gnu++20', 'gnu++23', 'c++14', 'c++17', 'c++20', 'c++23']);
+const ALLOWED_C_STDS = new Set(['c11', 'c17', 'c23', 'gnu11', 'gnu17']);
+
+function sanitizeCppStandard(std) {
+  return typeof std === 'string' && ALLOWED_CPP_STDS.has(std) ? std : 'gnu++17';
+}
+
+function sanitizeCStandard(std) {
+  return typeof std === 'string' && ALLOWED_C_STDS.has(std) ? std : 'c11';
+}
+
+function isAllowedOrigin(origin) {
+  if (!origin) return true; // Same-origin / non-browser local clients
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol === 'capacitor:' || parsed.protocol === 'ionic:') return true;
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname;
+    if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') return true;
+    if (ALLOW_LAN && /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 const app = express();
-app.use(cors());
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (isAllowedOrigin(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('Origin not allowed by LocalCode security policy'));
+      }
+    }
+  })
+);
 app.use(express.json({ limit: '5mb' }));
 
 function findCompilerPath(binName) {
@@ -266,8 +305,12 @@ print(f"Found {target} at index {idx}")
 }
 
 function safeResolve(relPath) {
+  if (typeof relPath !== 'string' || !relPath.trim() || relPath.includes('\0')) {
+    throw new Error('Invalid path');
+  }
   const resolved = path.resolve(WORKSPACE_DIR, relPath);
-  if (!resolved.startsWith(WORKSPACE_DIR)) {
+  const relative = path.relative(WORKSPACE_DIR, resolved);
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     throw new Error('Invalid path traversal');
   }
   return resolved;
@@ -330,36 +373,48 @@ app.get('/api/files', async (_req, res) => {
 });
 
 app.post('/api/files', async (req, res) => {
-  const { path: relPath, name, content = '' } = req.body;
-  const targetRel = relPath || name;
-  const fullPath = safeResolve(targetRel);
-  await fs.mkdir(path.dirname(fullPath), { recursive: true });
-  await fs.writeFile(fullPath, content, 'utf8');
-  await syncCompileCommands();
-  res.json({ ok: true, path: targetRel, uri: pathToFileURL(fullPath).href });
+  try {
+    const { path: relPath, name, content = '' } = req.body || {};
+    const targetRel = relPath || name;
+    const fullPath = safeResolve(targetRel);
+    await fs.mkdir(path.dirname(fullPath), { recursive: true });
+    await fs.writeFile(fullPath, String(content), 'utf8');
+    await syncCompileCommands();
+    res.json({ ok: true, path: targetRel, uri: pathToFileURL(fullPath).href });
+  } catch (err) {
+    res.status(400).json({ error: err?.message || 'Invalid file path' });
+  }
 });
 
 app.post('/api/folders', async (req, res) => {
-  const { path: relPath } = req.body;
-  const fullPath = safeResolve(relPath);
-  await fs.mkdir(fullPath, { recursive: true });
-  res.json({ ok: true });
+  try {
+    const { path: relPath } = req.body || {};
+    const fullPath = safeResolve(relPath);
+    await fs.mkdir(fullPath, { recursive: true });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err?.message || 'Invalid folder path' });
+  }
 });
 
 app.delete('/api/entry', async (req, res) => {
-  const { path: relPath } = req.body;
-  const fullPath = safeResolve(relPath);
-  if (fullPath === WORKSPACE_DIR) {
-    return res.status(400).json({ error: 'Cannot delete root workspace' });
+  try {
+    const { path: relPath } = req.body || {};
+    const fullPath = safeResolve(relPath);
+    if (fullPath === WORKSPACE_DIR) {
+      return res.status(400).json({ error: 'Cannot delete root workspace' });
+    }
+    await fs.rm(fullPath, { recursive: true, force: true });
+    await syncCompileCommands();
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err?.message || 'Invalid path' });
   }
-  await fs.rm(fullPath, { recursive: true, force: true });
-  await syncCompileCommands();
-  res.json({ ok: true });
 });
 
 app.post('/api/compiler-config', async (req, res) => {
-  const { cppStandard = 'gnu++17', cStandard = 'c11' } = req.body;
-  await syncCompileCommands(cppStandard, cStandard);
+  const { cppStandard, cStandard } = req.body || {};
+  await syncCompileCommands(sanitizeCppStandard(cppStandard), sanitizeCStandard(cStandard));
   res.json({ ok: true });
 });
 
@@ -382,6 +437,13 @@ const server = createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (request, socket, head) => {
+  const origin = request.headers.origin;
+  if (!isAllowedOrigin(origin)) {
+    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
   const url = new URL(request.url, `http://${request.headers.host}`);
 
   if (url.pathname === '/ws/lsp') {
@@ -402,7 +464,12 @@ function handleCodeExecution(ws) {
   let activeChild = null;
 
   ws.on('message', async (raw) => {
-    const msg = JSON.parse(raw.toString('utf8'));
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString('utf8'));
+    } catch {
+      return;
+    }
 
     if (msg.type === 'stdin' && activeChild && activeChild.stdin.writable) {
       activeChild.stdin.write(msg.data);
@@ -436,9 +503,18 @@ function handleCodeExecution(ws) {
       } = msg;
 
       const targetRel = filePath || fileName;
-      const sourcePath = safeResolve(targetRel);
+      let sourcePath;
+      try {
+        sourcePath = safeResolve(targetRel);
+      } catch (err) {
+        if (ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ type: 'stderr', text: `Invalid file path: ${err?.message || ''}\n` }));
+          ws.send(JSON.stringify({ type: 'exit', code: -1, elapsedMs: 0 }));
+        }
+        return;
+      }
       await fs.mkdir(path.dirname(sourcePath), { recursive: true });
-      await fs.writeFile(sourcePath, code, 'utf8');
+      await fs.writeFile(sourcePath, String(code ?? ''), 'utf8');
 
       const send = (payload) => {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(payload));
@@ -457,7 +533,7 @@ function handleCodeExecution(ws) {
 
       const isCpp = language === 'cpp';
       const compiler = isCpp ? 'g++' : 'gcc';
-      const stdFlag = isCpp ? `-std=${cppStandard}` : `-std=${cStandard}`;
+      const stdFlag = isCpp ? `-std=${sanitizeCppStandard(cppStandard)}` : `-std=${sanitizeCStandard(cStandard)}`;
       const { sources, sourceDir, isMultiFile } = await resolveCompilationSources(sourcePath, isCpp);
 
       const safeExeBase = (isMultiFile ? path.dirname(targetRel) || 'root_project' : targetRel)
@@ -528,7 +604,7 @@ function wireProcess(child, send, startTime, initialStdin = '', autoEof = true) 
 
 await ensureWorkspace();
 const PORT = 3001;
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`LocalCode Backend running on http://localhost:${PORT}`);
+server.listen(PORT, BIND_HOST, () => {
+  console.log(`LocalCode Backend running on http://${BIND_HOST}:${PORT}${ALLOW_LAN ? ' (LAN enabled)' : ' (localhost only)'}`);
   console.log(`Detected Python: ${PYTHON_RUNNER.cmd}`);
 });

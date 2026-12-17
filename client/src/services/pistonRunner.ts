@@ -11,6 +11,12 @@ import {
   parseCppCompilerDiagnostics,
   sanitizeCustomCompilerFlags
 } from '../utils/cppDiagnostics';
+import { runJavaOrCsharpWithCloud } from './jvmDotnetRunner';
+import { runSqlInSqliteWasm, SqlExecutionPayload } from './sqlRunner';
+import {
+  runStandaloneTypeScriptInConsole,
+  terminateTsConsoleWorker
+} from '../utils/tsJsxTranspiler';
 
 export interface SyncedWorkspaceFile {
   name: string;
@@ -34,6 +40,7 @@ export interface PistonLogCallback {
   onSyncedFiles?: (files: SyncedWorkspaceFile[]) => void;
   onVizFrames?: (frames: VizFrame[]) => void;
   onDiagnostics?: (diagnostics: IdeDiagnostic[]) => void;
+  onSqlResult?: (payload: SqlExecutionPayload) => void;
 }
 
 export interface PistonRunOptions {
@@ -44,6 +51,10 @@ export interface PistonRunOptions {
   disableViz?: boolean;
   timeoutMs?: number;
   forceEngine?: 'auto' | 'offline-wasm' | 'cloud';
+  selectedSql?: string;
+  selectionRange?: { startLine: number; endLine: number };
+  importedDbBytes?: Uint8Array | null;
+  importedDbName?: string | null;
 }
 
 const WAIT_INPUT_MARKER = '__LC_WAIT_INPUT_9F3A__';
@@ -538,6 +549,7 @@ function markOfflineCppPreloaded(): void {
  */
 export function terminateCloudExecution(): void {
   clearIdleTimers();
+  terminateTsConsoleWorker();
   if (activePythonKill) {
     if (persistentPythonWorker) {
       persistentPythonWorker.terminate();
@@ -1363,13 +1375,21 @@ export async function executeWithPiston(
   const cmdLabel =
     lang === 'python'
       ? `[Pyodide WASM] python3 ${activeFile.name}`
-      : useOfflineCppDirect
-        ? lang === 'c'
-          ? `[Offline Clang WASM] clang ${activeFile.name} -o main.wasm`
-          : `[Offline Clang++ WASM] clang++ ${activeFile.name} -o main.wasm`
-        : lang === 'c'
-          ? `[GCC 14.2${sanTag}] gcc ${activeFile.name} -o main && ./main`
-          : `[G++ 14.2${sanTag}] g++ ${activeFile.name} -o main && ./main`;
+      : lang === 'java'
+        ? `[OpenJDK Cloud] javac ${activeFile.name} && java Main`
+        : lang === 'csharp'
+          ? `[.NET C# Cloud] dotnet run ${activeFile.name}`
+          : lang === 'sql'
+            ? `[SQLite WASM Offline] sqlite3 < ${activeFile.name}`
+            : lang === 'typescript'
+              ? `[TypeScript Offline] ts-run ${activeFile.name}`
+              : useOfflineCppDirect
+              ? lang === 'c'
+                ? `[Offline Clang WASM] clang ${activeFile.name} -o main.wasm`
+                : `[Offline Clang++ WASM] clang++ ${activeFile.name} -o main.wasm`
+              : lang === 'c'
+                ? `[GCC 14.2${sanTag}] gcc ${activeFile.name} -o main && ./main`
+                : `[G++ 14.2${sanTag}] g++ ${activeFile.name} -o main && ./main`;
 
   if (!options?.suppressHeader) {
     callbacks.onChunk('status', `> ${cmdLabel}\n`);
@@ -1515,6 +1535,61 @@ export async function executeWithPiston(
           usedEngineKind === 'wasm' ? 'Clang WASM' : 'GCC 14.2'
         );
         callbacks.onDiagnostics(diags);
+      }
+    } else if (lang === 'java' || lang === 'csharp') {
+      const abortController = new AbortController();
+      activeCppAbort = abortController;
+      const networkAbortMs = timeoutMs ? Math.max(22000, timeoutMs + 16000) : 38000;
+      const netTimer = window.setTimeout(() => abortController.abort(), networkAbortMs);
+      try {
+        usedEngineKind = 'cloud';
+        const jvmRes = await runJavaOrCsharpWithCloud(
+          activeFile,
+          latestFiles,
+          stdinPreset || '',
+          timeoutMs,
+          abortController.signal,
+          callbacks
+        );
+        result = jvmRes;
+        if (callbacks.onDiagnostics) {
+          callbacks.onDiagnostics(jvmRes.diagnostics || []);
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          callbacks.onChunk(
+            'stderr',
+            `\n[Đã hủy yêu cầu biên dịch ${lang === 'java' ? 'Java' : 'C#'}]\n`
+          );
+          result = { exitCode: 130, elapsedMs: Math.round(performance.now() - startAll) };
+        } else {
+          throw err;
+        }
+      } finally {
+        window.clearTimeout(netTimer);
+        activeCppAbort = null;
+      }
+    } else if (lang === 'sql') {
+      usedEngineKind = 'wasm';
+      result = await runSqlInSqliteWasm(activeFile, latestFiles, callbacks, {
+        selectedSql: options?.selectedSql,
+        selectionRange: options?.selectionRange,
+        importedDbBytes: options?.importedDbBytes,
+        importedDbName: options?.importedDbName
+      });
+      if (callbacks.onDiagnostics) {
+        callbacks.onDiagnostics([]);
+      }
+    } else if (lang === 'typescript') {
+      usedEngineKind = 'wasm';
+      result = await runStandaloneTypeScriptInConsole(
+        activeFile,
+        latestFiles,
+        callbacks,
+        options?.timeoutMs || 8000
+      );
+      if (callbacks.onDiagnostics) {
+        callbacks.onDiagnostics([]);
       }
     } else {
       throw new Error(`Ngôn ngữ "${lang}" chưa được hỗ trợ thực thi.`);

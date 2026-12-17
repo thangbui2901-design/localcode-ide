@@ -6,11 +6,15 @@ export type SupportedLanguage =
   | 'c'
   | 'cpp'
   | 'python'
+  | 'java'
+  | 'csharp'
+  | 'sql'
   | 'markdown'
   | 'plaintext'
   | 'html'
   | 'css'
   | 'javascript'
+  | 'typescript'
   | 'json'
   | 'asset';
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FilePlus,
   FolderPlus,
@@ -12,7 +13,8 @@ import {
   Plus,
   MoreHorizontal,
   ImagePlus,
-  Download
+  Download,
+  ExternalLink
 } from 'lucide-react';
 import { FileNode, WorkspaceFile } from '../types/ide';
 import { FileTypeIcon } from './FileTypeIcon';
@@ -57,6 +59,21 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [rootExpanded, setRootExpanded] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuMounted, setMenuMounted] = useState(false);
+  const [menuExpanded, setMenuExpanded] = useState(false);
+  const [menuHeight, setMenuHeight] = useState(210);
+  const [ctxMenu, setCtxMenu] = useState<{
+    node: FileNode;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [ctxMounted, setCtxMounted] = useState(false);
+  const [ctxVisible, setCtxVisible] = useState(false);
+  const [renderedCtx, setRenderedCtx] = useState<{
+    node: FileNode;
+    x: number;
+    y: number;
+  } | null>(null);
   const [creating, setCreating] = useState<{
     type: 'file' | 'folder';
     parentPath: string;
@@ -70,17 +87,116 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuInnerRef = useRef<HTMLDivElement | null>(null);
+  const menuUnmountRef = useRef<number | null>(null);
+  const ctxMenuRef = useRef<HTMLDivElement | null>(null);
+  const ctxUnmountRef = useRef<number | null>(null);
+
+  // 2-way elastic spring morph for Workspace Options ("···") menu
+  useEffect(() => {
+    if (menuOpen) {
+      if (menuUnmountRef.current) {
+        window.clearTimeout(menuUnmountRef.current);
+        menuUnmountRef.current = null;
+      }
+      setMenuMounted(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        if (menuInnerRef.current) {
+          setMenuHeight(Math.max(120, Math.ceil(menuInnerRef.current.scrollHeight)));
+        }
+        raf2 = window.requestAnimationFrame(() => setMenuExpanded(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+    if (menuMounted) {
+      setMenuExpanded(false);
+      menuUnmountRef.current = window.setTimeout(() => {
+        setMenuMounted(false);
+        menuUnmountRef.current = null;
+      }, 300);
+    }
+  }, [menuOpen]);
+
+  // 2-way elastic spring lifecycle for file/folder right-click context menu
+  useEffect(() => {
+    if (ctxMenu) {
+      if (ctxUnmountRef.current) {
+        window.clearTimeout(ctxUnmountRef.current);
+        ctxUnmountRef.current = null;
+      }
+      setRenderedCtx(ctxMenu);
+      setCtxMounted(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => setCtxVisible(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+    if (ctxMounted) {
+      setCtxVisible(false);
+      ctxUnmountRef.current = window.setTimeout(() => {
+        setCtxMounted(false);
+        setRenderedCtx(null);
+        ctxUnmountRef.current = null;
+      }, 260);
+    }
+  }, [ctxMenu]);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    return () => {
+      if (menuUnmountRef.current) window.clearTimeout(menuUnmountRef.current);
+      if (ctxUnmountRef.current) window.clearTimeout(ctxUnmountRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen && !ctxMenu) return;
     const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      if (menuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
+      if (ctxMenu && ctxMenuRef.current && !ctxMenuRef.current.contains(e.target as Node)) {
+        setCtxMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setCtxMenu(null);
+      }
+    };
+    const onDismissCtx = () => {
+      if (ctxMenu) setCtxMenu(null);
     };
     window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [menuOpen]);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onDismissCtx);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onDismissCtx);
+    };
+  }, [menuOpen, ctxMenu]);
+
+  const openContextMenu = (e: React.MouseEvent, node: FileNode) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const menuW = 216;
+    const menuH = node.type === 'folder' ? 218 : 178;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const x = Math.max(12, Math.min(e.clientX, vw - menuW - 12));
+    const y = Math.max(12, Math.min(e.clientY, vh - menuH - 12));
+    setMenuOpen(false);
+    setCtxMenu({ node, x, y });
+  };
 
   // Mặc định mở sẵn các thư mục cấp 1
   useEffect(() => {
@@ -217,6 +333,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
                 setExpandedFolders((prev) => ({ ...prev, [node.path]: !isExpanded }));
               }
             }}
+            onContextMenu={(e) => {
+              if (!isBeingRenamed) openContextMenu(e, node);
+            }}
             style={{ paddingLeft: `${depth * 14 + 8}px` }}
             className="group h-8 pr-2 rounded-xl flex items-center justify-between gap-1 cursor-pointer hover:bg-[var(--bg-hover)] text-xs transition-colors"
           >
@@ -319,6 +438,9 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
         aria-selected={isSelected}
         onClick={() => {
           if (!isBeingRenamed && fileObj) onSelectFile(fileObj);
+        }}
+        onContextMenu={(e) => {
+          if (!isBeingRenamed) openContextMenu(e, node);
         }}
         style={{
           paddingLeft: `${depth * 14 + 20}px`,
@@ -444,115 +566,145 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
             </button>
           )}
 
-          {menuOpen && (
+          {menuMounted && (
             <div
               style={{
-                backgroundColor: 'var(--bg-panel)',
-                boxShadow:
-                  '0 20px 50px -12px rgba(0, 0, 0, 0.38), 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent)',
-                color: 'var(--text-primary)'
+                width: menuExpanded ? 216 : 36,
+                height: menuExpanded ? menuHeight : 32,
+                borderRadius: menuExpanded ? 20 : 12,
+                opacity: menuExpanded ? 1 : 0,
+                background:
+                  'radial-gradient(200px circle at 85% 0%, color-mix(in srgb, var(--accent-primary) 14%, transparent), transparent 72%), color-mix(in srgb, var(--bg-panel) 94%, transparent)',
+                backdropFilter: 'blur(32px) saturate(190%)',
+                WebkitBackdropFilter: 'blur(32px) saturate(190%)',
+                boxShadow: menuExpanded
+                  ? '0 22px 54px -14px rgba(0, 0, 0, 0.48), 0 0 0 1px color-mix(in srgb, var(--text-primary) 9%, transparent)'
+                  : '0 8px 20px -8px rgba(0, 0, 0, 0.25)',
+                color: 'var(--text-primary)',
+                transformOrigin: 'top right',
+                transform: menuExpanded
+                  ? 'translate3d(0, 0, 0) scale(1)'
+                  : 'translate3d(4px, -10px, 0) scale(0.92)',
+                transition: menuExpanded
+                  ? 'width 0.4s cubic-bezier(0.32, 1.16, 0.38, 1), height 0.42s cubic-bezier(0.32, 1.14, 0.38, 1), border-radius 0.36s cubic-bezier(0.22, 1, 0.36, 1), transform 0.38s cubic-bezier(0.32, 1.16, 0.38, 1), opacity 0.2s ease'
+                  : 'width 0.26s cubic-bezier(0.32, 0.72, 0, 1), height 0.26s cubic-bezier(0.32, 0.72, 0, 1), border-radius 0.24s ease, transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.18s ease',
+                willChange: 'width, height, transform, opacity'
               }}
-              className="absolute right-3 top-11 w-52 rounded-2xl p-1.5 z-50 ios-popover-enter space-y-0.5"
+              className="liquid-glass-surface absolute right-3 top-11 z-50 overflow-hidden"
             >
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setRootExpanded(true);
-                  startCreate('folder', '');
+              <div
+                ref={menuInnerRef}
+                style={{
+                  width: 216,
+                  opacity: menuExpanded ? 1 : 0,
+                  filter: menuExpanded ? 'blur(0px)' : 'blur(6px)',
+                  transform: menuExpanded ? 'scale(1)' : 'scale(0.92)',
+                  transition: menuExpanded
+                    ? 'opacity 0.24s ease 0.05s, filter 0.26s ease 0.04s, transform 0.34s cubic-bezier(0.22, 1, 0.36, 1)'
+                    : 'opacity 0.14s ease, filter 0.14s ease, transform 0.18s ease'
                 }}
-                className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
+                className="p-1.5 space-y-0.5"
               >
-                <FolderPlus size={14} style={{ color: 'var(--text-secondary)' }} />
-                <span>{pick('Tạo thư mục mới', 'New Folder')}</span>
-              </button>
-
-              {onImportCodeFiles && (
-                <label className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer">
-                  <Upload size={14} style={{ color: 'var(--text-secondary)' }} />
-                  <span>{pick('Nhập tệp code lẻ', 'Import Code Files')}</span>
-                  <input
-                    type="file"
-                    multiple
-                    accept=".cpp,.cc,.cxx,.c,.h,.hpp,.py,.html,.htm,.css,.js,.mjs,.json,.md,.txt"
-                    className="hidden"
-                    onChange={(e) => {
-                      setMenuOpen(false);
-                      if (e.target.files && e.target.files.length > 0) {
-                        onImportCodeFiles(e.target.files);
-                        e.target.value = '';
-                      }
-                    }}
-                  />
-                </label>
-              )}
-
-              {onImportAssets && (
-                <label className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer">
-                  <ImagePlus size={14} style={{ color: 'var(--text-secondary)' }} />
-                  <span>{pick('Import Ảnh / Font', 'Import Image / Font')}</span>
-                  <input
-                    type="file"
-                    multiple
-                    accept="image/*,.json,.woff,.woff2,.ttf,.otf"
-                    className="hidden"
-                    onChange={(e) => {
-                      setMenuOpen(false);
-                      if (e.target.files && e.target.files.length > 0) {
-                        onImportAssets(e.target.files);
-                        e.target.value = '';
-                      }
-                    }}
-                  />
-                </label>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onRefresh();
-                }}
-                className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
-              >
-                <RefreshCw size={14} style={{ color: 'var(--text-secondary)' }} />
-                <span>{pick('Làm mới danh sách', 'Refresh Tree')}</span>
-              </button>
-
-              {(onExportBackup || onImportBackup) && (
-                <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
-              )}
-
-              {onExportBackup && (
                 <button
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    onExportBackup();
+                    setRootExpanded(true);
+                    startCreate('folder', '');
                   }}
                   className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
                 >
-                  <Download size={14} style={{ color: 'var(--text-secondary)' }} />
-                  <span>{pick('Sao lưu Workspace', 'Export Backup')}</span>
+                  <FolderPlus size={14} style={{ color: 'var(--text-secondary)' }} />
+                  <span>{pick('Tạo thư mục mới', 'New Folder')}</span>
                 </button>
-              )}
 
-              {onImportBackup && (
-                <label className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer">
-                  <Upload size={14} style={{ color: 'var(--text-secondary)' }} />
-                  <span>{pick('Khôi phục JSON', 'Restore JSON')}</span>
-                  <input
-                    type="file"
-                    accept=".json"
-                    className="hidden"
-                    onChange={(e) => {
+                {onImportCodeFiles && (
+                  <label className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer">
+                    <Upload size={14} style={{ color: 'var(--text-secondary)' }} />
+                    <span>{pick('Nhập tệp code lẻ', 'Import Code Files')}</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept=".cpp,.cc,.cxx,.c,.h,.hpp,.java,.cs,.sql,.py,.html,.htm,.css,.js,.mjs,.jsx,.ts,.tsx,.json,.md,.txt"
+                      className="hidden"
+                      onChange={(e) => {
+                        setMenuOpen(false);
+                        if (e.target.files && e.target.files.length > 0) {
+                          onImportCodeFiles(e.target.files);
+                          e.target.value = '';
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+
+                {onImportAssets && (
+                  <label className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer">
+                    <ImagePlus size={14} style={{ color: 'var(--text-secondary)' }} />
+                    <span>{pick('Import Ảnh / Font', 'Import Image / Font')}</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*,.json,.woff,.woff2,.ttf,.otf"
+                      className="hidden"
+                      onChange={(e) => {
+                        setMenuOpen(false);
+                        if (e.target.files && e.target.files.length > 0) {
+                          onImportAssets(e.target.files);
+                          e.target.value = '';
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onRefresh();
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
+                >
+                  <RefreshCw size={14} style={{ color: 'var(--text-secondary)' }} />
+                  <span>{pick('Làm mới danh sách', 'Refresh Tree')}</span>
+                </button>
+
+                {(onExportBackup || onImportBackup) && (
+                  <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+                )}
+
+                {onExportBackup && (
+                  <button
+                    type="button"
+                    onClick={() => {
                       setMenuOpen(false);
-                      const f = e.target.files?.[0];
-                      if (f) onImportBackup(f);
+                      onExportBackup();
                     }}
-                  />
-                </label>
-              )}
+                    className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
+                  >
+                    <Download size={14} style={{ color: 'var(--text-secondary)' }} />
+                    <span>{pick('Sao lưu Workspace', 'Export Backup')}</span>
+                  </button>
+                )}
+
+                {onImportBackup && (
+                  <label className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer">
+                    <Upload size={14} style={{ color: 'var(--text-secondary)' }} />
+                    <span>{pick('Khôi phục JSON', 'Restore JSON')}</span>
+                    <input
+                      type="file"
+                      accept=".json"
+                      className="hidden"
+                      onChange={(e) => {
+                        setMenuOpen(false);
+                        const f = e.target.files?.[0];
+                        if (f) onImportBackup(f);
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -585,6 +737,131 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
           </div>
         )}
       </div>
+
+      {/* 2-WAY ELASTIC RIGHT-CLICK CONTEXT MENU */}
+      {ctxMounted &&
+        renderedCtx &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={ctxMenuRef}
+            onContextMenu={(e) => e.preventDefault()}
+            style={{
+              left: renderedCtx.x,
+              top: renderedCtx.y,
+              width: 216,
+              background:
+                'radial-gradient(200px circle at 18% 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 72%), color-mix(in srgb, var(--bg-panel) 94%, transparent)',
+              backdropFilter: 'blur(34px) saturate(195%)',
+              WebkitBackdropFilter: 'blur(34px) saturate(195%)',
+              boxShadow:
+                '0 24px 58px -14px rgba(0, 0, 0, 0.52), 0 0 0 1px color-mix(in srgb, var(--text-primary) 9%, transparent)',
+              color: 'var(--text-primary)',
+              transformOrigin: 'top left',
+              opacity: ctxVisible ? 1 : 0,
+              filter: ctxVisible ? 'blur(0px)' : 'blur(6px)',
+              transform: ctxVisible
+                ? 'translate3d(0, 0, 0) scale(1)'
+                : 'translate3d(-4px, -8px, 0) scale(0.86)',
+              transition: ctxVisible
+                ? 'transform 0.36s cubic-bezier(0.32, 1.18, 0.38, 1), opacity 0.2s ease, filter 0.24s ease'
+                : 'transform 0.22s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.16s ease, filter 0.18s ease',
+              willChange: 'transform, opacity, filter'
+            }}
+            className="liquid-glass-surface fixed z-[160] rounded-[18px] p-1.5 space-y-0.5 select-none"
+          >
+            <div className="px-2.5 py-1.5 flex items-center gap-2 min-w-0">
+              <FileTypeIcon
+                fileName={renderedCtx.node.name}
+                isFolder={renderedCtx.node.type === 'folder'}
+                isOpen={renderedCtx.node.type === 'folder'}
+                size={14}
+              />
+              <span className="text-[11.5px] font-semibold truncate opacity-85">
+                {renderedCtx.node.name}
+              </span>
+            </div>
+            <div className="my-0.5 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+
+            {renderedCtx.node.type === 'folder' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const p = renderedCtx.node.path;
+                    setCtxMenu(null);
+                    startCreate('file', p);
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
+                >
+                  <FilePlus size={13.5} style={{ color: 'var(--accent-primary)' }} />
+                  <span>{pick('Tạo tệp mới ở đây', 'New File Here')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const p = renderedCtx.node.path;
+                    setCtxMenu(null);
+                    startCreate('folder', p);
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
+                >
+                  <FolderPlus size={13.5} style={{ color: 'var(--text-secondary)' }} />
+                  <span>{pick('Tạo thư mục con', 'New Subfolder')}</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  const targetNode = renderedCtx.node;
+                  setCtxMenu(null);
+                  const fObj = files.find((f) => f.path === targetNode.path) || targetNode.file;
+                  if (fObj) onSelectFile(fObj);
+                }}
+                className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
+              >
+                <ExternalLink size={13.5} style={{ color: 'var(--accent-primary)' }} />
+                <span>{pick('Mở tệp', 'Open File')}</span>
+              </button>
+            )}
+
+            {onRenameEntry && (
+              <button
+                type="button"
+                onClick={() => {
+                  const targetNode = renderedCtx.node;
+                  setCtxMenu(null);
+                  startRename(targetNode);
+                }}
+                className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
+              >
+                <Pencil size={13.5} style={{ color: '#A78BFA' }} />
+                <span>{pick('Đổi tên', 'Rename')}</span>
+              </button>
+            )}
+
+            <div className="my-0.5 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+
+            <button
+              type="button"
+              onClick={() => {
+                const p = renderedCtx.node.path;
+                setCtxMenu(null);
+                onDeleteEntry(p);
+              }}
+              className="w-full px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 text-rose-400 hover:bg-rose-500/15 transition-colors"
+            >
+              <Trash2 size={13.5} />
+              <span>
+                {renderedCtx.node.type === 'folder'
+                  ? pick('Xóa thư mục', 'Delete Folder')
+                  : pick('Xóa tệp', 'Delete File')}
+              </span>
+            </button>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

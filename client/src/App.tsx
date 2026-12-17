@@ -4,6 +4,7 @@ import React, {
   startTransition,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -45,7 +46,9 @@ import {
   BookOpen,
   Fingerprint,
   Trophy,
-  Activity
+  Activity,
+  Terminal,
+  Database
 } from 'lucide-react';
 import { GitHubLogo } from './components/GitHubLogo';
 import { SeasonalHeaderGarland, SeasonalLogoCharm } from './components/SeasonalAmbient';
@@ -90,6 +93,10 @@ import {
   terminateCloudExecution
 } from './services/pistonRunner';
 import {
+  inspectImportedSqliteFile,
+  type SqlExecutionPayload
+} from './services/sqlRunner';
+import {
   CursorPosition,
   loadWorkspaceSession,
   saveWorkspaceSession
@@ -98,12 +105,18 @@ import { ExplorerSidebar } from './components/ExplorerSidebar';
 import { SearchSidebar } from './components/SearchSidebar';
 import { CodeEditor, EditorCodeSelection } from './components/CodeEditor';
 import { BottomPanel, TerminalChunk } from './components/BottomPanel';
+import { SqlStudioPane } from './components/SqlStudioPane';
 import { StatusBar } from './components/StatusBar';
 import { CustomSelect } from './components/CustomSelect';
 import { MobileCodingToolbar } from './components/MobileCodingToolbar';
 import { MobileNav, MobileTab } from './components/MobileNav';
 import { HeaderTimer } from './components/HeaderTimer';
+import { QuickThemePicker } from './components/QuickThemePicker';
 import { FloatingToast, ToastItem, ToastTone } from './components/FloatingToast';
+import { DynamicIslandLive } from './components/DynamicIslandLive';
+import { LivingSkyBackdrop } from './components/LivingSkyBackdrop';
+import { FloatingPipWindow } from './components/FloatingPipWindow';
+import { HeroMorphOverlay, HeroMorphSnapshot } from './components/HeroMorphOverlay';
 import { HomeScreen, NewProjectTemplate, QuickStartKind } from './components/HomeScreen';
 import { CommandPalette, PaletteCommand, PaletteIcons } from './components/CommandPalette';
 import { SplashScreen } from './components/SplashScreen';
@@ -184,6 +197,7 @@ import { downloadZipArchive } from './utils/zipExporter';
 import {
   ACCENT_PRESETS,
   VisualPreferences,
+  getLanguageAmbientColors,
   loadVisualPreferences,
   resolveActiveSeason,
   resolveWallpaperStyle,
@@ -335,10 +349,14 @@ function detectLanguage(fileName: string): SupportedLanguage {
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.py')) return 'python';
   if (lower.endsWith('.c')) return 'c';
+  if (lower.endsWith('.java')) return 'java';
+  if (lower.endsWith('.cs')) return 'csharp';
+  if (lower.endsWith('.sql')) return 'sql';
   if (lower.endsWith('.md')) return 'markdown';
   if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
   if (lower.endsWith('.css')) return 'css';
-  if (lower.endsWith('.js') || lower.endsWith('.mjs')) return 'javascript';
+  if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'typescript';
+  if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.jsx')) return 'javascript';
   if (lower.endsWith('.json')) return 'json';
   if (/\.(txt|in|inp|out|csv|dat|log)$/i.test(lower)) return 'plaintext';
   if (/\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|otf)$/i.test(lower)) return 'asset';
@@ -346,12 +364,44 @@ function detectLanguage(fileName: string): SupportedLanguage {
 }
 
 function isWebLanguage(lang?: SupportedLanguage): boolean {
-  return lang === 'html' || lang === 'css' || lang === 'javascript' || lang === 'json' || lang === 'asset';
+  return (
+    lang === 'html' ||
+    lang === 'css' ||
+    lang === 'javascript' ||
+    lang === 'typescript' ||
+    lang === 'json' ||
+    lang === 'asset'
+  );
+}
+
+/** True when a plain `.ts` file has no sibling HTML and no React/DOM calls → run directly in offline TS Console */
+function isStandaloneTsConsoleFile(file: WorkspaceFile, allFiles: WorkspaceFile[]): boolean {
+  if (file.language !== 'typescript') return false;
+  if (file.name.toLowerCase().endsWith('.tsx')) return false;
+  const dir = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
+  const hasSiblingHtml = allFiles.some(
+    (f) =>
+      f.language === 'html' &&
+      (f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '') === dir
+  );
+  if (hasSiblingHtml) return false;
+  if (
+    /from\s+['"]react(?:-dom)?(?:\/client)?['"]|\bdocument\.(?:getElementById|querySelector|createElement|body)\b/.test(
+      file.content
+    )
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function getFileBadgeColor(lang: SupportedLanguage): string {
   if (lang === 'python') return 'bg-emerald-500/15 text-emerald-500';
   if (lang === 'c') return 'bg-sky-500/15 text-sky-500';
+  if (lang === 'java') return 'bg-orange-500/15 text-orange-400';
+  if (lang === 'csharp') return 'bg-violet-500/15 text-violet-400';
+  if (lang === 'sql') return 'bg-cyan-500/15 text-cyan-400';
+  if (lang === 'typescript') return 'bg-blue-500/15 text-blue-400';
   if (lang === 'markdown') return 'bg-amber-500/15 text-amber-500';
   if (lang === 'html') return 'bg-orange-500/15 text-orange-500';
   if (lang === 'css') return 'bg-cyan-500/15 text-cyan-500';
@@ -385,13 +435,34 @@ export default function App() {
   const secondaryEditorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const runWsRef = useRef<WebSocket | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
-  const themeMenuRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const sidebarAssetInputRef = useRef<HTMLInputElement | null>(null);
 
   const liveContentMapRef = useRef<Record<string, string>>({});
 
   const [toast, setToast] = useState<ToastItem | null>(null);
+  const [heroMorph, setHeroMorph] = useState<HeroMorphSnapshot | null>(null);
+  const heroNavTimerRef = useRef<number | null>(null);
+  const lastHeroCardRef = useRef<{
+    rect: { left: number; top: number; width: number; height: number };
+    accentTint?: string;
+  } | null>(null);
+  const handleHeroMorphDone = useCallback(() => setHeroMorph(null), []);
+  const [consolePipOpen, setConsolePipOpen] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<number>(0);
+  const [editorEdgePulse, setEditorEdgePulse] = useState<{
+    kind: 'ac' | 'ce' | 'flash';
+    seq: number;
+  } | null>(null);
+  const editorEdgeTimerRef = useRef<number | null>(null);
+
+  const triggerEditorEdge = useCallback((kind: 'ac' | 'ce' | 'flash') => {
+    if (editorEdgeTimerRef.current) window.clearTimeout(editorEdgeTimerRef.current);
+    setEditorEdgePulse({ kind, seq: Date.now() });
+    editorEdgeTimerRef.current = window.setTimeout(() => {
+      setEditorEdgePulse(null);
+    }, kind === 'ac' ? 1450 : kind === 'ce' ? 1050 : 680);
+  }, []);
 
   const showToast = useCallback((message: string, tone: ToastTone = 'success') => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -436,8 +507,6 @@ export default function App() {
     setHapticsEnabledState(enabled);
   }, []);
 
-  const [themePickerOpen, setThemePickerOpen] = useState(false);
-  const [themePickerFilter, setThemePickerFilter] = useState<'all' | 'dark' | 'light'>('all');
   const [showSplash, setShowSplash] = useState<boolean>(true);
   const [splashPhase, setSplashPhase] = useState<'active' | 'exiting' | 'done'>('active');
   const [showHomeScreen, setShowHomeScreenRaw] = useState<boolean>(true);
@@ -717,12 +786,61 @@ export default function App() {
     }
 
     const perfOn = Boolean(visualPrefs.performanceMode);
+    const liquidOn = !perfOn && visualPrefs.liquidGlass !== false;
+    const livingEdgeOn = !perfOn && visualPrefs.livingEdgeFeedback !== false;
     root.setAttribute('data-perf-mode', perfOn ? 'true' : 'false');
     root.setAttribute('data-glow-caret', !perfOn && visualPrefs.glowCaret ? 'on' : 'off');
+    root.setAttribute('data-liquid-glass', liquidOn ? 'true' : 'false');
+    root.setAttribute('data-living-edge', livingEdgeOn ? 'true' : 'false');
     root.setAttribute('data-wallpaper-active', !perfOn && wallpaperStyle ? 'true' : 'false');
     root.style.setProperty('--glass-blur', perfOn ? '0px' : `${visualPrefs.glassBlur}px`);
     root.style.setProperty('--glass-opacity', perfOn ? '98%' : `${visualPrefs.glassOpacity}%`);
   }, [activeAccentOverride, visualPrefs, wallpaperStyle]);
+
+  // #2 Apple Liquid Glass Specular Rim — RAF-throttled pointer tracker updating --lg-x / --lg-y
+  useEffect(() => {
+    const active =
+      !visualPrefs.performanceMode &&
+      visualPrefs.liquidGlass !== false &&
+      uiDensity !== 'vscode';
+    if (!active) return;
+
+    let rafId = 0;
+    let lastTarget: HTMLElement | null = null;
+    let lastClientX = 0;
+    let lastClientY = 0;
+
+    const flush = () => {
+      rafId = 0;
+      if (!lastTarget) return;
+      const rect = lastTarget.getBoundingClientRect();
+      lastTarget.style.setProperty('--lg-x', `${Math.round(lastClientX - rect.left)}px`);
+      lastTarget.style.setProperty('--lg-y', `${Math.round(lastClientY - rect.top)}px`);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const target = (e.target as HTMLElement | null)?.closest?.('.liquid-glass-surface') as HTMLElement | null;
+      if (!target) return;
+      lastTarget = target;
+      lastClientX = e.clientX;
+      lastClientY = e.clientY;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(flush);
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [visualPrefs.performanceMode, visualPrefs.liquidGlass, uiDensity]);
+
+  useEffect(() => {
+    if (visualPrefs.floatingPipEnabled === false) {
+      setConsolePipOpen(false);
+    }
+  }, [visualPrefs.floatingPipEnabled]);
 
   const [mode, setMode] = useState<ExecutionMode>('standalone');
   const [tree, setTree] = useState<FileNode[]>([]);
@@ -732,8 +850,18 @@ export default function App() {
   const [primaryPath, setPrimaryPath] = useState<string | null>(null);
   const [secondaryPath, setSecondaryPath] = useState<string | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
+  const [splitMounted, setSplitMounted] = useState(false);
+  const [splitVisible, setSplitVisible] = useState(false);
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
   const [splitLayoutOverride, setSplitLayoutOverride] = useState<'auto' | 'horizontal' | 'vertical'>('auto');
   const [activePane, setActivePane] = useState<'primary' | 'secondary'>('primary');
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const tabElMapRef = useRef<Map<string, HTMLDivElement | null>>(new Map());
+  const [tabPill, setTabPill] = useState<{ left: number; width: number; visible: boolean }>({
+    left: 0,
+    width: 0,
+    visible: false
+  });
 
   const [livePreviewOpen, setLivePreviewOpen] = useState(false);
   const [markdownPreviewOpen, setMarkdownPreviewOpen] = useState(false);
@@ -832,6 +960,11 @@ export default function App() {
   const [mobileAiOpen, setMobileAiOpen] = useState(false);
   const [aiAutoPrompt, setAiAutoPrompt] = useState<AiAutoPromptRequest | null>(null);
   const [editorSelection, setEditorSelection] = useState<EditorCodeSelection | null>(null);
+  const [sqlResult, setSqlResult] = useState<SqlExecutionPayload | null>(null);
+  const [importedSqliteDb, setImportedSqliteDb] = useState<{
+    name: string;
+    bytes: Uint8Array;
+  } | null>(null);
   const aiMounted = useMountOnce(ipadRightTool === 'ai' || mobileAiOpen);
   const [githubSettings, setGithubSettings] = useState<GitHubSettings>(() => loadGitHubSettings());
   const [mobileGitHubOpen, setMobileGitHubOpen] = useState(false);
@@ -841,14 +974,23 @@ export default function App() {
   const handleUpdateGitHubSettings = useCallback((patch: Partial<GitHubSettings>) => {
     setGithubSettings((prev) => {
       const next = { ...prev, ...patch };
-      saveGitHubSettings(next);
+      const nativeVault = isNativeIpadBridgeAvailable();
       if (typeof patch.token === 'string') {
         const cleaned = patch.token.trim();
-        if (cleaned) {
-          void nativeKeychainSet(KEYCHAIN_KEYS.GITHUB_PAT, cleaned);
+        if (nativeVault) {
+          if (cleaned) {
+            void nativeKeychainSet(KEYCHAIN_KEYS.GITHUB_PAT, cleaned).then((saved) => {
+              saveGitHubSettings(next, { omitToken: saved });
+            });
+          } else {
+            void nativeKeychainDelete(KEYCHAIN_KEYS.GITHUB_PAT);
+            saveGitHubSettings(next, { omitToken: true });
+          }
         } else {
-          void nativeKeychainDelete(KEYCHAIN_KEYS.GITHUB_PAT);
+          saveGitHubSettings(next);
         }
+      } else {
+        saveGitHubSettings(next, { omitToken: nativeVault });
       }
       return next;
     });
@@ -878,15 +1020,45 @@ export default function App() {
   const handleUpdateAiSettings = useCallback((patch: Partial<AiSettings>) => {
     setAiSettings((prev) => {
       const next = { ...prev, ...patch };
-      saveAiSettings(next);
-      if (typeof patch.apiKey === 'string') {
-        const cleaned = patch.apiKey.trim();
-        if (cleaned) {
-          void nativeKeychainSet(KEYCHAIN_KEYS.GEMINI_API_KEY, cleaned);
-        } else {
-          void nativeKeychainDelete(KEYCHAIN_KEYS.GEMINI_API_KEY);
+      const nativeVault = isNativeIpadBridgeAvailable();
+      const secretTasks: Array<Promise<boolean>> = [];
+
+      if (nativeVault) {
+        if (typeof patch.apiKey === 'string') {
+          const cleaned = patch.apiKey.trim();
+          secretTasks.push(
+            cleaned
+              ? nativeKeychainSet(KEYCHAIN_KEYS.GEMINI_API_KEY, cleaned)
+              : nativeKeychainDelete(KEYCHAIN_KEYS.GEMINI_API_KEY)
+          );
+        }
+        if (typeof patch.extraApiKeys === 'string') {
+          const cleaned = patch.extraApiKeys.trim();
+          secretTasks.push(
+            cleaned
+              ? nativeKeychainSet(KEYCHAIN_KEYS.GEMINI_EXTRA_KEYS, cleaned)
+              : nativeKeychainDelete(KEYCHAIN_KEYS.GEMINI_EXTRA_KEYS)
+          );
+        }
+        if (typeof patch.providerApiKey === 'string') {
+          const cleaned = patch.providerApiKey.trim();
+          secretTasks.push(
+            cleaned
+              ? nativeKeychainSet(KEYCHAIN_KEYS.AI_PROVIDER_API_KEY, cleaned)
+              : nativeKeychainDelete(KEYCHAIN_KEYS.AI_PROVIDER_API_KEY)
+          );
         }
       }
+
+      if (nativeVault && secretTasks.length > 0) {
+        void Promise.all(secretTasks).then((results) => {
+          const allStored = results.every(Boolean);
+          saveAiSettings(next, { omitSecrets: allStored });
+        });
+      } else {
+        saveAiSettings(next, { omitSecrets: nativeVault });
+      }
+
       if (patch.showDockButton === false) {
         setIpadRightTool((cur) => (cur === 'ai' ? null : cur));
         setMobileAiOpen(false);
@@ -895,40 +1067,61 @@ export default function App() {
     });
   }, []);
 
-  // Hydrate secrets from Apple Keychain & check linked iPadOS Files/iCloud Bookmark Folder on boot
+  // Hydrate all secrets from Apple Keychain & migrate any legacy plaintext localStorage keys on boot
   useEffect(() => {
     if (!isNativeIpadBridgeAvailable()) return;
     let cancelled = false;
     void (async () => {
-      const [kcGemini, kcGithub, folderInfo] = await Promise.all([
+      const [kcGemini, kcExtra, kcProvider, kcGithub, folderInfo] = await Promise.all([
         nativeKeychainGet(KEYCHAIN_KEYS.GEMINI_API_KEY),
+        nativeKeychainGet(KEYCHAIN_KEYS.GEMINI_EXTRA_KEYS),
+        nativeKeychainGet(KEYCHAIN_KEYS.AI_PROVIDER_API_KEY),
         nativeKeychainGet(KEYCHAIN_KEYS.GITHUB_PAT),
         getNativeLinkedFolderInfo()
       ]);
       if (cancelled) return;
       if (folderInfo) setLinkedIosFolder(folderInfo);
 
-      if (kcGemini) {
+      const resolvedGemini = kcGemini || aiSettings.apiKey.trim();
+      const resolvedExtra = kcExtra || (aiSettings.extraApiKeys || '').trim();
+      const resolvedProvider = kcProvider || (aiSettings.providerApiKey || '').trim();
+
+      const backfillAi: Array<Promise<boolean>> = [];
+      if (!kcGemini && resolvedGemini) {
+        backfillAi.push(nativeKeychainSet(KEYCHAIN_KEYS.GEMINI_API_KEY, resolvedGemini));
+      }
+      if (!kcExtra && resolvedExtra) {
+        backfillAi.push(nativeKeychainSet(KEYCHAIN_KEYS.GEMINI_EXTRA_KEYS, resolvedExtra));
+      }
+      if (!kcProvider && resolvedProvider) {
+        backfillAi.push(nativeKeychainSet(KEYCHAIN_KEYS.AI_PROVIDER_API_KEY, resolvedProvider));
+      }
+      const aiBackfillOk = backfillAi.length === 0 || (await Promise.all(backfillAi)).every(Boolean);
+
+      if (!cancelled) {
         setAiSettings((prev) => {
-          if (prev.apiKey.trim()) return prev;
-          const next = { ...prev, apiKey: kcGemini };
-          saveAiSettings(next);
+          const next: AiSettings = {
+            ...prev,
+            apiKey: prev.apiKey.trim() || resolvedGemini,
+            extraApiKeys: (prev.extraApiKeys || '').trim() || resolvedExtra,
+            providerApiKey: (prev.providerApiKey || '').trim() || resolvedProvider
+          };
+          saveAiSettings(next, { omitSecrets: aiBackfillOk });
           return next;
         });
-      } else if (aiSettings.apiKey.trim()) {
-        // Backfill existing localStorage key into Apple Keychain
-        void nativeKeychainSet(KEYCHAIN_KEYS.GEMINI_API_KEY, aiSettings.apiKey.trim());
       }
 
-      if (kcGithub) {
+      const resolvedGithub = kcGithub || githubSettings.token.trim();
+      let ghBackfillOk = true;
+      if (!kcGithub && resolvedGithub) {
+        ghBackfillOk = await nativeKeychainSet(KEYCHAIN_KEYS.GITHUB_PAT, resolvedGithub);
+      }
+      if (!cancelled) {
         setGithubSettings((prev) => {
-          if (prev.token.trim()) return prev;
-          const next = { ...prev, token: kcGithub };
-          saveGitHubSettings(next);
+          const next = prev.token.trim() ? prev : { ...prev, token: resolvedGithub };
+          saveGitHubSettings(next, { omitToken: ghBackfillOk });
           return next;
         });
-      } else if (githubSettings.token.trim()) {
-        void nativeKeychainSet(KEYCHAIN_KEYS.GITHUB_PAT, githubSettings.token.trim());
       }
     })();
     return () => {
@@ -960,6 +1153,8 @@ export default function App() {
     latestFiles: WorkspaceFile[];
     accumulatedStdin: string;
     printedStdout: string;
+    selectedSql?: string;
+    selectionRange?: { startLine: number; endLine: number };
   } | null>(null);
   const [diagnosticsMap, setDiagnosticsMap] = useState<Record<string, IdeDiagnostic[]>>({});
 
@@ -1071,6 +1266,7 @@ export default function App() {
     const container = splitContainerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
+    setIsResizingSplit(true);
 
     const onPointerMove = (moveEvent: PointerEvent) => {
       const pct = vertical
@@ -1080,6 +1276,7 @@ export default function App() {
     };
 
     const onPointerUp = () => {
+      setIsResizingSplit(false);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
@@ -1142,17 +1339,6 @@ export default function App() {
   });
 
   useEffect(() => {
-    if (!themePickerOpen) return;
-    const handleOutsideClick = (e: MouseEvent) => {
-      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
-        setThemePickerOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', handleOutsideClick);
-    return () => window.removeEventListener('mousedown', handleOutsideClick);
-  }, [themePickerOpen]);
-
-  useEffect(() => {
     localStorage.setItem('codeide_ui_density', uiDensity);
     document.documentElement.setAttribute('data-ui-density', uiDensity);
     if (isThemeRipplingRef.current) return;
@@ -1188,6 +1374,44 @@ export default function App() {
   const secondaryFile = files.find((f) => f.path === secondaryPath) || null;
   const activeFile = splitOpen && activePane === 'secondary' ? secondaryFile : primaryFile;
   const activeEditorRef = splitOpen && activePane === 'secondary' ? secondaryEditorRef : primaryEditorRef;
+
+  // #8 2-Way Elastic Split View Curtain lifecycle
+  useEffect(() => {
+    if (splitOpen) {
+      setSplitMounted(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => setSplitVisible(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+    if (splitMounted) {
+      setSplitVisible(false);
+      const t = window.setTimeout(() => setSplitMounted(false), 340);
+      return () => window.clearTimeout(t);
+    }
+  }, [splitOpen]);
+
+  // #2 Sliding Liquid Tab Pill tracker
+  useLayoutEffect(() => {
+    if (showHomeScreen || uiDensity === 'vscode' || !activeFile?.path) {
+      setTabPill((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+      return;
+    }
+    const tabEl = tabElMapRef.current.get(activeFile.path);
+    if (!tabEl) {
+      setTabPill((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+      return;
+    }
+    setTabPill({
+      left: tabEl.offsetLeft,
+      width: tabEl.offsetWidth,
+      visible: true
+    });
+  }, [activeFile?.path, openTabPaths.join('|'), uiDensity, showHomeScreen, width, splitOpen]);
 
   const hasWebFiles = useMemo(() => files.some((f) => isWebLanguage(f.language)), [files]);
   const showLiveServerBtn = isWebLanguage(activeFile?.language) || hasWebFiles || livePreviewOpen;
@@ -1777,6 +2001,7 @@ export default function App() {
         const fmt = await formatCodeAsync(content, target.language, editorSettings.tabSize);
         if (!fmt.error && fmt.changed) {
           content = fmt.formatted;
+          triggerEditorEdge('flash');
         }
       }
 
@@ -1798,12 +2023,14 @@ export default function App() {
         );
       }
 
+      setLastSavedAt(Date.now());
+
       if (manualTrigger) {
         hapticLight();
         showToast(`Đã lưu ${target.name}`, 'success');
       }
     },
-    [activeFile, mode, editorSettings.formatOnSave, showToast]
+    [activeFile, mode, editorSettings.formatOnSave, editorSettings.tabSize, showToast, triggerEditorEdge]
   );
 
   const handleCodeChange = (targetFile: WorkspaceFile | null, newCode: string) => {
@@ -1890,7 +2117,7 @@ export default function App() {
     setLogs((prev) => [...prev, { type, text }]);
   }, []);
 
-  const handleRun = async () => {
+  const executeRunCore = async (forceSqlSelection = false) => {
     if (!activeFile || isRunning) return;
     hapticMedium();
 
@@ -1904,7 +2131,7 @@ export default function App() {
 
     await saveFile(currentFile, liveContent, false);
 
-    if (isWebLanguage(currentFile.language)) {
+    if (isWebLanguage(currentFile.language) && !isStandaloneTsConsoleFile(currentFile, files)) {
       if (splitOpen) setSplitOpen(false);
       if (currentFile.language === 'html') setPreviewHtmlPath(currentFile.path);
       setLivePreviewOpen(true);
@@ -1922,6 +2149,7 @@ export default function App() {
     setIsRunning(true);
     setLastElapsedMs(null);
     setLogs([]);
+    setSqlResult(null);
     if (breakpoint === 'mobile') {
       setMobileTab('terminal');
     } else {
@@ -1938,12 +2166,37 @@ export default function App() {
           ? stdinPreset
           : `${stdinPreset}\n`
         : '';
+
+      const matchingSqlSel =
+        currentFile.language === 'sql' &&
+        editorSelection &&
+        editorSelection.filePath === currentFile.path
+          ? editorSelection
+          : null;
+      const trimmedSqlSel = matchingSqlSel?.text.trim() || '';
+      const strippedSqlSel = trimmedSqlSel
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/--[^\n]*/g, '')
+        .trim();
+      const selStartsWithSqlStmt =
+        /^(?:select|with|insert|update|delete|create|drop|alter|pragma|explain)\b/i.test(
+          strippedSqlSel
+        );
+      const useSqlSelection =
+        strippedSqlSel.length >= 4 &&
+        (forceSqlSelection || (selStartsWithSqlStmt && /\s/.test(strippedSqlSel)));
+
       const session = {
         id: Date.now(),
         activeFile: { ...currentFile, content: liveContent },
         latestFiles,
         accumulatedStdin: initialStdin,
-        printedStdout: ''
+        printedStdout: '',
+        selectedSql: useSqlSelection ? trimmedSqlSel : undefined,
+        selectionRange:
+          useSqlSelection && matchingSqlSel
+            ? { startLine: matchingSqlSel.startLine, endLine: matchingSqlSel.endLine }
+            : undefined
       };
       interactiveSessionRef.current = session;
       setIsWaitingForInput(false);
@@ -1991,6 +2244,49 @@ export default function App() {
       setIsRunning(false);
       setLogs((prev) => [...prev, { type: 'stderr', text: 'Không thể kết nối tới LocalCode Execution Server.\n' }]);
     };
+  };
+
+  const handleImportSqliteFile = useCallback(
+    async (file: File) => {
+      try {
+        hapticLight();
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        setImportedSqliteDb({ name: file.name, bytes });
+        const payload = await inspectImportedSqliteFile(bytes, file.name);
+        setSqlResult(payload);
+        if (breakpoint === 'mobile') {
+          setMobileTab('terminal');
+        } else {
+          setBottomOpen(true);
+        }
+        hapticSuccess();
+        showToast(
+          `Đã nạp ${file.name} (${payload.schema.length} bảng sẵn sàng truy vấn)`,
+          'success'
+        );
+      } catch (err: any) {
+        hapticError();
+        showToast(
+          `Không thể mở tệp SQLite: ${err?.message || 'Định dạng không hợp lệ'}`,
+          'error'
+        );
+      }
+    },
+    [breakpoint, showToast]
+  );
+
+  const handleClearImportedDb = useCallback(() => {
+    setImportedSqliteDb(null);
+    showToast('Đã gỡ tệp .sqlite (chuyển lại chế độ chạy từ mã SQL)', 'info');
+  }, [showToast]);
+
+  const handleRun = async () => {
+    await executeRunCore(false);
+  };
+
+  const handleRunSqlSelection = async () => {
+    await executeRunCore(true);
   };
 
   const handleRunRef = useRef(handleRun);
@@ -2074,7 +2370,12 @@ export default function App() {
   useEffect(() => {
     const model = activeEditorRef.current?.getModel();
     if (!model || !activeFile) return;
-    if (activeFile.language !== 'cpp' && activeFile.language !== 'c') {
+    if (
+      activeFile.language !== 'cpp' &&
+      activeFile.language !== 'c' &&
+      activeFile.language !== 'java' &&
+      activeFile.language !== 'csharp'
+    ) {
       monaco.editor.setModelMarkers(model, 'cpp-compiler', []);
       return;
     }
@@ -2104,6 +2405,8 @@ export default function App() {
       latestFiles: WorkspaceFile[];
       accumulatedStdin: string;
       printedStdout: string;
+      selectedSql?: string;
+      selectionRange?: { startLine: number; endLine: number };
     },
     forceEof: boolean,
     suppressHeader: boolean
@@ -2161,6 +2464,10 @@ export default function App() {
           onDiagnostics: (diags) => {
             applyCppCompilerDiagnostics(diags, session.activeFile);
           },
+          onSqlResult: (payload) => {
+            if (interactiveSessionRef.current?.id !== session.id) return;
+            setSqlResult(payload);
+          },
           onFinish: (code, elapsedMs, waitingForInput) => {
             if (interactiveSessionRef.current?.id !== session.id) return;
             setIsRunning(false);
@@ -2196,6 +2503,9 @@ export default function App() {
                 hapticSuccess();
               } else {
                 hapticError();
+                if (!visualPrefs.performanceMode && visualPrefs.livingEdgeFeedback !== false) {
+                  triggerEditorEdge('ce');
+                }
               }
               if (isOfflineCppPreloaded()) {
                 setOfflineCppState('ready');
@@ -2212,7 +2522,11 @@ export default function App() {
         {
           interactive: !forceEof,
           suppressHeader,
-          syncFiles: true
+          syncFiles: true,
+          selectedSql: session.selectedSql,
+          selectionRange: session.selectionRange,
+          importedDbBytes: importedSqliteDb?.bytes || null,
+          importedDbName: importedSqliteDb?.name || null
         }
       );
     } catch (err: any) {
@@ -2274,7 +2588,33 @@ export default function App() {
     const selection = editor.getSelection();
     if (!selection) return;
 
-    const needsSpace = ['def', 'if', 'else', 'for', 'while', 'import', 'return', '#include'].includes(token);
+    const needsSpace = [
+      'def',
+      'if',
+      'else',
+      'for',
+      'while',
+      'import',
+      'return',
+      '#include',
+      'public',
+      'class',
+      'new',
+      'void',
+      'var',
+      'async',
+      'await',
+      'const',
+      'interface',
+      'type',
+      'SELECT',
+      'FROM',
+      'WHERE',
+      'JOIN',
+      'ON',
+      'GROUP BY',
+      'ORDER BY'
+    ].includes(token);
     const text = needsSpace ? `${token} ` : token;
 
     editor.executeEdits('mobile-toolbar', [{ range: selection, text, forceMoveMarkers: true }]);
@@ -2819,6 +3159,7 @@ export default function App() {
       );
     }
 
+    triggerEditorEdge('flash');
     showToast(pick(`Đã căn chỉnh ${activeFile.name}`, `Formatted ${activeFile.name}`), 'success');
     hapticLight();
   };
@@ -2925,6 +3266,22 @@ export default function App() {
       css: {
         name: `style_${suffix}.css`,
         content: `/* CSS3 – Code With You */\n:root {\n  --primary: #3b82f6;\n  --surface: #111827;\n}\n\nbody {\n  margin: 0;\n  font-family: -apple-system, BlinkMacSystemFont, sans-serif;\n  background: var(--surface);\n  color: #f9fafb;\n}\n`
+      },
+      java: {
+        name: `Main_${suffix}.java`,
+        content: `import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        List<String> subjects = List.of("Java OOP", "C# .NET", "SQL", "Web");\n        System.out.println("Xin chao tu OpenJDK! Mon hoc HK5-HK6:");\n        subjects.forEach(s -> System.out.println(" - " + s));\n    }\n}\n`
+      },
+      csharp: {
+        name: `Program_${suffix}.cs`,
+        content: `using System;\nusing System.Linq;\n\nclass Program\n{\n    static void Main()\n    {\n        var scores = new[] { 8.5, 9.2, 7.8, 9.6 };\n        var top = scores.Where(s => s >= 8.5).OrderByDescending(s => s);\n        Console.WriteLine("Xin chao tu .NET C#! Diem cao: " + string.Join(", ", top));\n    }\n}\n`
+      },
+      sql: {
+        name: `query_${suffix}.sql`,
+        content: `-- SQLite 100% Offline – Code With You\nCREATE TABLE Students (\n    id INTEGER PRIMARY KEY,\n    name TEXT NOT NULL,\n    major TEXT NOT NULL,\n    gpa REAL\n);\n\nINSERT INTO Students (id, name, major, gpa) VALUES\n    (1, 'Bui Duc Thang', 'CNPM', 3.85),\n    (2, 'Nguyen Minh Anh', 'CNPM', 3.60),\n    (3, 'Tran Hoang Nam', 'KTPM', 3.92);\n\nSELECT id, name, major, gpa\nFROM Students\nWHERE gpa >= 3.60\nORDER BY gpa DESC;\n`
+      },
+      'react-ts': {
+        name: `App_${suffix}.tsx`,
+        content: `import React, { useState } from 'react';\nimport { createRoot } from 'react-dom/client';\n\nfunction App() {\n  const [count, setCount] = useState<number>(0);\n  return (\n    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: '#0b1120', color: '#f8fafc', fontFamily: 'system-ui, sans-serif' }}>\n      <div style={{ padding: 28, borderRadius: 24, background: 'rgba(56, 189, 248, 0.12)', textAlign: 'center', minWidth: 260 }}>\n        <h2 style={{ margin: '0 0 8px' }}>React + TypeScript</h2>\n        <p style={{ opacity: 0.75, margin: '0 0 18px', fontSize: 14 }}>Chạy trực tiếp trên Live Preview</p>\n        <button\n          onClick={() => setCount((c) => c + 1)}\n          style={{ padding: '10px 22px', borderRadius: 999, border: 'none', background: '#38bdf8', color: '#082f49', fontWeight: 700, cursor: 'pointer' }}\n        >\n          Count: {count}\n        </button>\n      </div>\n    </div>\n  );\n}\n\ncreateRoot(document.getElementById('root')!).render(<App />);\n`
       }
     };
 
@@ -2978,12 +3335,60 @@ export default function App() {
                     content: `// Dự án ${projectName}\nconsole.log("Khởi chạy ${projectName} thành công!");\n`
                   }
                 ]
-              : [
-                  {
-                    rel: `${projectName}/main.cpp`,
-                    content: `#include <iostream>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    cout << "Hello ${projectName}!\\n";\n    return 0;\n}\n`
-                  }
-                ];
+              : template === 'java'
+                ? [
+                    {
+                      rel: `${projectName}/Main.java`,
+                      content: `import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        List<Student> list = new ArrayList<>();\n        list.add(new Student("SV01", "Bui Duc Thang", 3.85));\n        list.add(new Student("SV02", "Nguyen Minh Anh", 3.60));\n        list.add(new Student("SV03", "Tran Hoang Nam", 3.92));\n\n        list.sort(Comparator.comparingDouble(Student::getGpa).reversed());\n        System.out.println("=== ${projectName} (Java OOP) ===");\n        list.forEach(System.out::println);\n    }\n}\n`
+                    },
+                    {
+                      rel: `${projectName}/Student.java`,
+                      content: `public class Student {\n    private final String id;\n    private final String name;\n    private final double gpa;\n\n    public Student(String id, String name, double gpa) {\n        this.id = id;\n        this.name = name;\n        this.gpa = gpa;\n    }\n\n    public double getGpa() {\n        return gpa;\n    }\n\n    @Override\n    public String toString() {\n        return String.format("[%s] %s - GPA: %.2f", id, name, gpa);\n    }\n}\n`
+                    }
+                  ]
+                : template === 'csharp'
+                  ? [
+                      {
+                        rel: `${projectName}/Program.cs`,
+                        content: `using System;\nusing System.Collections.Generic;\nusing System.Linq;\n\nrecord Student(string Id, string Name, double Gpa);\n\nclass Program\n{\n    static void Main()\n    {\n        var students = new List<Student>\n        {\n            new("SV01", "Bui Duc Thang", 3.85),\n            new("SV02", "Nguyen Minh Anh", 3.60),\n            new("SV03", "Tran Hoang Nam", 3.92)\n        };\n\n        var honors = students\n            .Where(s => s.Gpa >= 3.6)\n            .OrderByDescending(s => s.Gpa);\n\n        Console.WriteLine("=== ${projectName} (.NET C# LINQ) ===");\n        foreach (var sv in honors)\n            Console.WriteLine($"[{sv.Id}] {sv.Name} - GPA: {sv.Gpa:F2}");\n    }\n}\n`
+                      }
+                    ]
+                  : template === 'sql'
+                    ? [
+                        {
+                          rel: `${projectName}/query.sql`,
+                          content: `-- Dự án SQLite Offline: ${projectName}\n-- Bấm Run để tự nạp schema.sql + thực thi truy vấn & in bảng kết quả\n\nSELECT\n    s.name AS SinhVien,\n    c.title AS MonHoc,\n    e.score AS Diem\nFROM Enrollments e\nINNER JOIN Students s ON s.id = e.student_id\nINNER JOIN Courses c ON c.id = e.course_id\nORDER BY e.score DESC;\n\nSELECT\n    s.name AS SinhVien,\n    ROUND(AVG(e.score), 2) AS DiemTB,\n    COUNT(*) AS SoMon\nFROM Enrollments e\nINNER JOIN Students s ON s.id = e.student_id\nGROUP BY s.id\nORDER BY DiemTB DESC;\n`
+                        },
+                        {
+                          rel: `${projectName}/schema.sql`,
+                          content: `CREATE TABLE Students (\n    id INTEGER PRIMARY KEY,\n    name TEXT NOT NULL,\n    class_name TEXT NOT NULL\n);\n\nCREATE TABLE Courses (\n    id INTEGER PRIMARY KEY,\n    title TEXT NOT NULL,\n    credits INTEGER NOT NULL\n);\n\nCREATE TABLE Enrollments (\n    student_id INTEGER REFERENCES Students(id),\n    course_id INTEGER REFERENCES Courses(id),\n    score REAL NOT NULL,\n    PRIMARY KEY (student_id, course_id)\n);\n\nINSERT INTO Students VALUES\n    (1, 'Bui Duc Thang', 'CNPM-K18'),\n    (2, 'Nguyen Minh Anh', 'CNPM-K18'),\n    (3, 'Tran Hoang Nam', 'CNPM-K18');\n\nINSERT INTO Courses VALUES\n    (101, 'Lap trinh Java', 3),\n    (102, 'Lap trinh .NET', 4),\n    (103, 'Web nang cao', 4);\n\nINSERT INTO Enrollments VALUES\n    (1, 101, 9.0), (1, 102, 8.8), (1, 103, 9.5),\n    (2, 101, 8.2), (2, 102, 8.5),\n    (3, 101, 9.4), (3, 103, 9.1);\n`
+                        }
+                      ]
+                    : template === 'react-ts'
+                      ? [
+                          {
+                            rel: `${projectName}/App.tsx`,
+                            content: `import React, { useState } from 'react';\n\ninterface Task {\n  id: number;\n  title: string;\n  done: boolean;\n}\n\nexport default function App() {\n  const [tasks, setTasks] = useState<Task[]>([\n    { id: 1, title: 'Ôn tập React Hooks & TypeScript', done: true },\n    { id: 2, title: 'Thực hành bài tập Web nâng cao', done: false }\n  ]);\n  const [draft, setDraft] = useState('');\n\n  const addTask = (e: React.FormEvent) => {\n    e.preventDefault();\n    if (!draft.trim()) return;\n    setTasks((prev) => [...prev, { id: Date.now(), title: draft.trim(), done: false }]);\n    setDraft('');\n  };\n\n  const toggleTask = (id: number) =>\n    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));\n\n  return (\n    <main className="card">\n      <h1>${projectName}</h1>\n      <p className="sub">React 18 + TypeScript · Live Preview</p>\n      <form onSubmit={addTask} className="row">\n        <input\n          value={draft}\n          onChange={(e) => setDraft(e.target.value)}\n          placeholder="Thêm công việc mới..."\n        />\n        <button type="submit">Thêm</button>\n      </form>\n      <ul>\n        {tasks.map((t) => (\n          <li key={t.id} onClick={() => toggleTask(t.id)} className={t.done ? 'done' : ''}>\n            <span>{t.done ? '✓' : '○'}</span> {t.title}\n          </li>\n        ))}\n      </ul>\n    </main>\n  );\n}\n`
+                          },
+                          {
+                            rel: `${projectName}/main.tsx`,
+                            content: `import React from 'react';\nimport { createRoot } from 'react-dom/client';\nimport App from './App';\n\ncreateRoot(document.getElementById('root')!).render(<App />);\n`
+                          },
+                          {
+                            rel: `${projectName}/index.html`,
+                            content: `<!DOCTYPE html>\n<html lang="vi">\n<head>\n  <meta charset="UTF-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n  <title>${projectName}</title>\n  <link rel="stylesheet" href="./styles.css" />\n</head>\n<body>\n  <div id="root"></div>\n  <script type="module" src="./main.tsx"></script>\n</body>\n</html>\n`
+                          },
+                          {
+                            rel: `${projectName}/styles.css`,
+                            content: `body {\n  margin: 0;\n  min-height: 100vh;\n  display: grid;\n  place-items: center;\n  background: radial-gradient(circle at 20% 0%, #1e293b, #090d16);\n  color: #f8fafc;\n  font-family: -apple-system, BlinkMacSystemFont, sans-serif;\n}\n.card {\n  width: min(380px, 90vw);\n  padding: 24px;\n  border-radius: 24px;\n  background: rgba(255, 255, 255, 0.06);\n  backdrop-filter: blur(20px);\n}\nh1 { margin: 0; font-size: 22px; }\n.sub { margin: 4px 0 18px; font-size: 12px; opacity: 0.65; }\n.row { display: flex; gap: 8px; margin-bottom: 14px; }\ninput {\n  flex: 1; padding: 10px 14px; border-radius: 999px; border: none;\n  background: rgba(255, 255, 255, 0.09); color: #fff; outline: none;\n}\nbutton {\n  padding: 10px 16px; border-radius: 999px; border: none;\n  background: #38bdf8; color: #082f49; font-weight: 700; cursor: pointer;\n}\nul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }\nli {\n  padding: 10px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.05);\n  cursor: pointer; font-size: 13.5px;\n}\nli.done { opacity: 0.55; text-decoration: line-through; }\n`
+                          }
+                        ]
+                      : [
+                          {
+                            rel: `${projectName}/main.cpp`,
+                            content: `#include <iostream>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    cout << "Hello ${projectName}!\\n";\n    return 0;\n}\n`
+                          }
+                        ];
 
     for (const pf of projectFiles) {
       if (mode === 'local') {
@@ -3144,12 +3549,18 @@ export default function App() {
     if (!fileToRun) {
       return { id: tc.id, status: 'err', actualOutput: '', stderr: 'Chưa mở tệp mã nguồn.' };
     }
-    if (fileToRun.language !== 'cpp' && fileToRun.language !== 'c' && fileToRun.language !== 'python') {
+    if (
+      fileToRun.language !== 'cpp' &&
+      fileToRun.language !== 'c' &&
+      fileToRun.language !== 'python' &&
+      fileToRun.language !== 'java' &&
+      fileToRun.language !== 'csharp'
+    ) {
       return {
         id: tc.id,
         status: 'err',
         actualOutput: '',
-        stderr: 'Bộ chấm Test Case hỗ trợ C, C++ và Python.'
+        stderr: 'Bộ chấm Test Case hỗ trợ C, C++, Python, Java và C#.'
       };
     }
 
@@ -3421,8 +3832,14 @@ export default function App() {
       if (allPassed) {
         hapticCelebration();
         setCelebrateKey((k) => k + 1);
+        if (!visualPrefs.performanceMode && visualPrefs.livingEdgeFeedback !== false) {
+          triggerEditorEdge('ac');
+        }
       } else {
         hapticWarning();
+        if (stoppedOnCe && !visualPrefs.performanceMode && visualPrefs.livingEdgeFeedback !== false) {
+          triggerEditorEdge('ce');
+        }
       }
       showToast(
         stoppedOnCe
@@ -4061,6 +4478,7 @@ export default function App() {
           ed.setValue(nextCode);
         }
       }
+      triggerEditorEdge('flash');
       hapticSuccess();
       showToast(
         pick(
@@ -4074,7 +4492,7 @@ export default function App() {
         setDiffOpen(true);
       }
     },
-    [activeFile, activeEditorRef, handleCodeChange, pick, saveSnapshot, showToast]
+    [activeFile, activeEditorRef, handleCodeChange, pick, saveSnapshot, showToast, triggerEditorEdge]
   );
 
   const handleAcceptAiProposal = useCallback(
@@ -4108,6 +4526,7 @@ export default function App() {
       }
       setAiDiffProposal(null);
       setDiffOpen(false);
+      triggerEditorEdge('flash');
       hapticSuccess();
       showToast(
         pick(
@@ -4117,7 +4536,7 @@ export default function App() {
         'success'
       );
     },
-    [activeFile, activeEditorRef, files, handleCodeChange, pick, saveSnapshot, showToast]
+    [activeFile, activeEditorRef, files, handleCodeChange, pick, saveSnapshot, showToast, triggerEditorEdge]
   );
 
   const handleInsertAiCode = useCallback(
@@ -4131,6 +4550,7 @@ export default function App() {
             { range: sel, text: snippet, forceMoveMarkers: true }
           ]);
           ed.focus();
+          triggerEditorEdge('flash');
           showToast(
             pick('Đã chèn đoạn mã vào vị trí con trỏ', 'Inserted snippet at cursor'),
             'success'
@@ -4140,12 +4560,13 @@ export default function App() {
       }
       const prevContent = liveContentMapRef.current[activeFile.path] ?? activeFile.content;
       handleCodeChange(activeFile, `${prevContent}\n${snippet}`);
+      triggerEditorEdge('flash');
       showToast(
         pick(`Đã chèn đoạn mã vào cuối ${activeFile.name}`, `Appended snippet to ${activeFile.name}`),
         'success'
       );
     },
-    [activeFile, activeEditorRef, handleCodeChange, pick, showToast]
+    [activeFile, activeEditorRef, handleCodeChange, pick, showToast, triggerEditorEdge]
   );
 
   const handleAskAiAboutError = useCallback(() => {
@@ -5012,15 +5433,109 @@ export default function App() {
     ? 'Đang chấm Test Cases...'
     : `Đang chạy ${activeFile?.name || 'mã nguồn'}...`;
 
-  const renderWallpaperBackdrop = wallpaperStyle ? (
-    <div
-      aria-hidden="true"
-      style={wallpaperStyle}
-      className="fixed -inset-1 z-0 pointer-events-none transition-all duration-500"
-    />
-  ) : null;
+  const dynamicIslandEnabled =
+    !visualPrefs.performanceMode && visualPrefs.dynamicIslandLive !== false;
+  const liquidGlassEnabled =
+    !visualPrefs.performanceMode && visualPrefs.liquidGlass !== false;
+  const heroMorphEnabled =
+    !visualPrefs.performanceMode && visualPrefs.heroCardMorph !== false;
+  const floatingPipEnabled = visualPrefs.floatingPipEnabled !== false;
+  const livingEdgeEnabled =
+    !visualPrefs.performanceMode && visualPrefs.livingEdgeFeedback !== false;
+
+  const langAura = getLanguageAmbientColors(activeFile?.language);
+
+  const renderWallpaperBackdrop = (
+    <>
+      {wallpaperStyle ? (
+        <div
+          aria-hidden="true"
+          style={wallpaperStyle}
+          className="fixed -inset-1 z-0 pointer-events-none transition-all duration-500"
+        />
+      ) : (
+        <LivingSkyBackdrop
+          mode={visualPrefs.livingSky}
+          performanceMode={Boolean(visualPrefs.performanceMode)}
+          subtle={!showHomeScreen}
+        />
+      )}
+      {/* #2 Subtle Language-Reactive Living Ambient Aura inside IDE */}
+      {!showHomeScreen && liquidGlassEnabled && uiDensity !== 'vscode' && (
+        <div
+          aria-hidden="true"
+          style={{
+            background: `radial-gradient(620px circle at 18% 12%, ${langAura.primary}, transparent 64%), radial-gradient(560px circle at 86% 86%, ${langAura.secondary}, transparent 64%)`
+          }}
+          className="ambient-lang-aura fixed inset-0 z-0 pointer-events-none transition-all duration-700"
+        />
+      )}
+    </>
+  );
+
+  const renderFeedbackIsland = (isMobileView = false) => (
+    <>
+      {dynamicIslandEnabled ? (
+        <DynamicIslandLive
+          enabled={dynamicIslandEnabled}
+          toast={toast ? { message: toast.message, tone: toast.tone, seq: toast.id } : null}
+          isRunning={isRunning}
+          isRunningTests={isRunningTests}
+          activeFileName={activeFile?.name}
+          activeLanguage={activeFile?.language}
+          activeContest={dsaModeEnabled ? activeContest : null}
+          contestRemainingSec={contestRemainingSec}
+          zenMode={zenMode && !showHomeScreen}
+          celebrateKey={celebrateKey}
+          onKill={handleKill}
+          onRun={handleRun}
+          onExitZen={() => setZenMode(false)}
+          onSelectContestProblem={(idx) => void handleSelectContestProblem(idx)}
+          onFinishContest={() => handleFinishContest(false)}
+        />
+      ) : (
+        <FloatingToast
+          toast={toast}
+          isMobile={isMobileView}
+          isRunning={isRunning || isRunningTests}
+          runningLabel={runningIslandLabel}
+          celebrateKey={celebrateKey}
+        />
+      )}
+    </>
+  );
 
   const isActiveFileCppOrC = activeFile?.language === 'cpp' || activeFile?.language === 'c';
+  const isActiveFileSql = activeFile?.language === 'sql';
+  const activeSqlSelection =
+    isActiveFileSql &&
+    editorSelection &&
+    activeFile &&
+    editorSelection.filePath === activeFile.path &&
+    editorSelection.text.trim().length >= 4
+      ? editorSelection
+      : null;
+  const sqlStudioBaseProps = {
+    sqlResult,
+    isRunning,
+    fileName: activeFile?.name,
+    hasSelection: Boolean(activeSqlSelection),
+    selectionRange: activeSqlSelection
+      ? { startLine: activeSqlSelection.startLine, endLine: activeSqlSelection.endLine }
+      : null,
+    importedDbName: importedSqliteDb?.name || null,
+    onImportSqliteFile: handleImportSqliteFile,
+    onClearImportedDb: handleClearImportedDb,
+    onRunAll: handleRun,
+    onRunSelection: handleRunSqlSelection,
+    onClear: () => {
+      setLogs([]);
+      setSqlResult(null);
+      setLastElapsedMs(null);
+    },
+    onInsertSqlToken: handleInsertToken,
+    onAskAiError: aiSettings.showDockButton ? handleAskAiAboutError : undefined
+  };
 
   const handleToggleDebugLocal = useCallback(() => {
     const next = !compilerSettings.debugLocal;
@@ -5530,6 +6045,8 @@ export default function App() {
     </>
   );
 
+  /* ===================== UNIFIED TOP-LEVEL SCREEN RENDER (KEEPS OVERLAYS CONTINUOUS) ===================== */
+  const activeScreenView = (() => {
   /* ===================== HOME / WELCOME SCREEN (IPAD & IPHONE) ===================== */
   if (showHomeScreen) {
     return (
@@ -5579,8 +6096,52 @@ export default function App() {
           onOpenDsaArena={() => setDsaArenaOpen(true)}
           dsaModeEnabled={dsaModeEnabled}
           githubPendingCount={githubPendingCount}
-          onOpenFile={(file) => {
+          onOpenFile={(file, originRect) => {
             flushLiveContent();
+            if (heroNavTimerRef.current) {
+              window.clearTimeout(heroNavTimerRef.current);
+              heroNavTimerRef.current = null;
+            }
+            if (heroMorphEnabled && originRect) {
+              const langAccent =
+                file.language === 'cpp' || file.language === 'c'
+                  ? '#38BDF8'
+                  : file.language === 'java'
+                    ? '#F97316'
+                    : file.language === 'csharp'
+                      ? '#8B5CF6'
+                      : file.language === 'sql'
+                        ? '#06B6D4'
+                        : file.language === 'typescript'
+                          ? '#38BDF8'
+                          : file.language === 'python'
+                            ? '#10B981'
+                            : file.language === 'html'
+                              ? '#F97316'
+                              : file.language === 'css'
+                                ? '#A855F7'
+                                : file.language === 'javascript'
+                                  ? '#EAB308'
+                                  : undefined;
+              lastHeroCardRef.current = { rect: originRect, accentTint: langAccent };
+              setHeroMorph({
+                id: Date.now() + Math.random(),
+                direction: 'expand',
+                originRect,
+                fileName: file.name,
+                accentTint: langAccent
+              });
+              // Let the card expand at 60/120fps first while Home is still up,
+              // then mount Editor + Monaco cleanly behind the opaque cover at 230ms.
+              heroNavTimerRef.current = window.setTimeout(() => {
+                heroNavTimerRef.current = null;
+                openFileInActivePane(file);
+                setLivePreviewOpen(false);
+                setShowHomeScreen(false);
+                setMobileTab('editor');
+              }, 230);
+              return;
+            }
             openFileInActivePane(file);
             setLivePreviewOpen(false);
             setShowHomeScreen(false);
@@ -5608,6 +6169,7 @@ export default function App() {
             setShowSplash(true);
           }}
           splashPhase={splashPhase}
+          disablePopAnimation={heroMorphEnabled}
           activeSeason={resolveActiveSeason(visualPrefs.seasonalTheme)}
           performanceMode={Boolean(visualPrefs.performanceMode)}
           activeWallpaperPreset={visualPrefs.wallpaperPreset}
@@ -5660,14 +6222,6 @@ export default function App() {
             />
           </Suspense>
         )}
-
-        <FloatingToast
-          toast={toast}
-          isMobile={breakpoint === 'mobile'}
-          isRunning={isRunning || isRunningTests}
-          runningLabel={runningIslandLabel}
-          celebrateKey={celebrateKey}
-        />
       </>
     );
   }
@@ -5682,7 +6236,7 @@ export default function App() {
           onTouchEnd={handleEdgeTouchEnd}
           style={{ backgroundColor: 'var(--bg-canvas)' }}
           className={`glass-canvas ${
-            isNativeMotionAvailable() ? '' : 'ios-view-push'
+            isNativeMotionAvailable() || heroMorphEnabled ? '' : 'ios-view-push'
           } w-full h-full flex flex-col overflow-hidden theme-scope relative z-10`}
         >
         <header
@@ -5700,7 +6254,35 @@ export default function App() {
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
-              onClick={() => setShowHomeScreen(true)}
+              onClick={() => {
+                if (heroNavTimerRef.current) {
+                  window.clearTimeout(heroNavTimerRef.current);
+                  heroNavTimerRef.current = null;
+                }
+                if (heroMorphEnabled && activeFile) {
+                  const vw = window.innerWidth;
+                  const vh = window.innerHeight;
+                  const saved = lastHeroCardRef.current;
+                  setHeroMorph({
+                    id: Date.now() + Math.random(),
+                    direction: 'collapse',
+                    originRect: saved?.rect || {
+                      left: Math.round(Math.max(16, vw * 0.08)),
+                      top: Math.round(Math.max(120, vh * 0.34)),
+                      width: Math.round(vw * 0.44),
+                      height: 168
+                    },
+                    fileName: activeFile.name,
+                    accentTint: saved?.accentTint
+                  });
+                  heroNavTimerRef.current = window.setTimeout(() => {
+                    heroNavTimerRef.current = null;
+                    setShowHomeScreen(true);
+                  }, 24);
+                  return;
+                }
+                setShowHomeScreen(true);
+              }}
               style={{ color: 'var(--text-primary)' }}
               className="w-9 h-9 rounded-xl hover:bg-[var(--bg-elevated)] flex items-center justify-center shrink-0 btn-lift"
               title="Về Trang chủ"
@@ -5992,59 +6574,70 @@ export default function App() {
                 >
                   <span className="w-10 h-1 rounded-full opacity-40" style={{ backgroundColor: 'var(--text-secondary)' }} />
                 </div>
-                <BottomPanel
-                  mode={mode}
-                  logs={logs}
-                  diagnostics={allDiagnostics}
-                  isRunning={isRunning}
-                  stdinPreset={stdinPreset}
-                  autoEof={autoEof}
-                  testCases={activeTestCases}
-                  testResults={activeTestResults}
-                  isRunningTests={isRunningTests}
-                  onChangeTestCases={handleChangeActiveTestCases}
-                  onRunAllTests={handleRunAllTests}
-                  onRunSingleTest={handleRunSingleTest}
-                  onChangeStdinPreset={setStdinPreset}
-                  onChangeAutoEof={setAutoEof}
-                  onRunWithInput={handleRun}
-                  onSendStdin={handleSendStdin}
-                  onSendEof={handleSendEof}
-                  isWaitingForInput={isWaitingForInput}
-                  hideVirtualKeyboard={Boolean(editorSettings.hardwareKeyboardMode)}
-                  onKill={handleKill}
-                  onClear={() => setLogs([])}
-                  onJumpToDiagnostic={(d) => {
-                    const found = files.find((f) => f.uri === d.uri);
-                    if (found) {
-                      flushLiveContent();
-                      setPrimaryPath(found.path);
+                {isActiveFileSql ? (
+                  <SqlStudioPane
+                    {...sqlStudioBaseProps}
+                    onClose={() => setMobileTab('editor')}
+                    isSheet
+                  />
+                ) : (
+                  <BottomPanel
+                    mode={mode}
+                    logs={logs}
+                    diagnostics={allDiagnostics}
+                    isRunning={isRunning}
+                    stdinPreset={stdinPreset}
+                    autoEof={autoEof}
+                    testCases={activeTestCases}
+                    testResults={activeTestResults}
+                    isRunningTests={isRunningTests}
+                    onChangeTestCases={handleChangeActiveTestCases}
+                    onRunAllTests={handleRunAllTests}
+                    onRunSingleTest={handleRunSingleTest}
+                    onChangeStdinPreset={setStdinPreset}
+                    onChangeAutoEof={setAutoEof}
+                    onRunWithInput={handleRun}
+                    onSendStdin={handleSendStdin}
+                    onSendEof={handleSendEof}
+                    isWaitingForInput={isWaitingForInput}
+                    hideVirtualKeyboard={Boolean(editorSettings.hardwareKeyboardMode)}
+                    onKill={handleKill}
+                    onClear={() => {
+                      setLogs([]);
+                      setSqlResult(null);
+                    }}
+                    onJumpToDiagnostic={(d) => {
+                      const found = files.find((f) => f.uri === d.uri);
+                      if (found) {
+                        flushLiveContent();
+                        setPrimaryPath(found.path);
+                      }
+                      setMobileTab('editor');
+                      setTimeout(() => {
+                        primaryEditorRef.current?.revealLineInCenter(d.line);
+                        primaryEditorRef.current?.setPosition({ lineNumber: d.line, column: d.column });
+                      }, 50);
+                    }}
+                    onClose={() => setMobileTab('editor')}
+                    onAskAiError={aiSettings.showDockButton ? handleAskAiAboutError : undefined}
+                    isCppOrC={isActiveFileCppOrC}
+                    debugLocal={Boolean(compilerSettings.debugLocal)}
+                    onToggleDebugLocal={handleToggleDebugLocal}
+                    sanitizer={Boolean(compilerSettings.sanitizer)}
+                    onToggleSanitizer={handleToggleSanitizer}
+                    timeLimitMs={compilerSettings.timeLimitMs || 2000}
+                    onChangeTimeLimitMs={handleChangeTimeLimitMs}
+                    onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
+                    onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
+                    vizFrameCount={vizFrames.length}
+                    onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
+                    onAskAiEdgeTests={
+                      aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
                     }
-                    setMobileTab('editor');
-                    setTimeout(() => {
-                      primaryEditorRef.current?.revealLineInCenter(d.line);
-                      primaryEditorRef.current?.setPosition({ lineNumber: d.line, column: d.column });
-                    }, 50);
-                  }}
-                  onClose={() => setMobileTab('editor')}
-                  onAskAiError={aiSettings.showDockButton ? handleAskAiAboutError : undefined}
-                  isCppOrC={isActiveFileCppOrC}
-                  debugLocal={Boolean(compilerSettings.debugLocal)}
-                  onToggleDebugLocal={handleToggleDebugLocal}
-                  sanitizer={Boolean(compilerSettings.sanitizer)}
-                  onToggleSanitizer={handleToggleSanitizer}
-                  timeLimitMs={compilerSettings.timeLimitMs || 2000}
-                  onChangeTimeLimitMs={handleChangeTimeLimitMs}
-                  onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
-                  onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
-                  vizFrameCount={vizFrames.length}
-                  onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
-                  onAskAiEdgeTests={
-                    aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
-                  }
-                  onExplainFailedTest={aiSettings.showDockButton ? handleExplainFailedTest : undefined}
-                  isSheet
-                />
+                    onExplainFailedTest={aiSettings.showDockButton ? handleExplainFailedTest : undefined}
+                    isSheet
+                  />
+                )}
               </div>
             </div>
           )}
@@ -6188,14 +6781,6 @@ export default function App() {
 
         {renderCommandPalette}
 
-        <FloatingToast
-          toast={toast}
-          isMobile
-          isRunning={isRunning || isRunningTests}
-          runningLabel={runningIslandLabel}
-          celebrateKey={celebrateKey}
-        />
-
         {!isKeyboardOpen && (
           <MobileNav
             activeTab={mobileTab}
@@ -6228,7 +6813,7 @@ export default function App() {
         ? 'gap-1.5'
         : 'gap-2.5';
   const showRightConsoleDock =
-    bottomOpen && consoleDock === 'right' && (breakpoint === 'desktop' || width >= 900);
+    !consolePipOpen && bottomOpen && consoleDock === 'right' && (breakpoint === 'desktop' || width >= 900);
   const showRightPanel = !zenMode && (ipadRightTool !== null || showRightConsoleDock);
   const projectKey = activeFile?.path || 'workspace';
 
@@ -6271,7 +6856,7 @@ export default function App() {
                 : 'max(12px, env(safe-area-inset-left))'
         }}
         className={`glass-canvas ${
-          isNativeMotionAvailable() ? '' : 'ios-view-push'
+          isNativeMotionAvailable() || heroMorphEnabled ? '' : 'ios-view-push'
         } w-full h-full flex flex-col ${outerGapClass} overflow-hidden select-none relative z-10`}
       >
 
@@ -6289,8 +6874,8 @@ export default function App() {
         </div>
       )}
 
-      {/* FLOATING GLASS EXIT PILL IN ZEN MODE */}
-      {zenMode && (
+      {/* FLOATING GLASS EXIT PILL IN ZEN MODE (hidden when Dynamic Island Live handles Zen) */}
+      {zenMode && !dynamicIslandEnabled && (
         <div className="fixed top-3 right-4 z-40 flex items-center gap-1.5 ios-popover-enter">
           <button
             type="button"
@@ -6328,7 +6913,35 @@ export default function App() {
         {/* Left: Minimalist App Logo aligned over Left Pill + Split toggle */}
         <div className="flex items-center gap-1.5 shrink-0 relative z-10">
           <button
-            onClick={() => setShowHomeScreen(true)}
+            onClick={() => {
+              if (heroNavTimerRef.current) {
+                window.clearTimeout(heroNavTimerRef.current);
+                heroNavTimerRef.current = null;
+              }
+              if (heroMorphEnabled && activeFile) {
+                const vw = window.innerWidth;
+                const vh = window.innerHeight;
+                const saved = lastHeroCardRef.current;
+                setHeroMorph({
+                  id: Date.now() + Math.random(),
+                  direction: 'collapse',
+                  originRect: saved?.rect || {
+                    left: Math.round(Math.max(24, vw * 0.12)),
+                    top: Math.round(Math.max(120, vh * 0.34)),
+                    width: 260,
+                    height: 196
+                  },
+                  fileName: activeFile.name,
+                  accentTint: saved?.accentTint
+                });
+                heroNavTimerRef.current = window.setTimeout(() => {
+                  heroNavTimerRef.current = null;
+                  setShowHomeScreen(true);
+                }, 24);
+                return;
+              }
+              setShowHomeScreen(true);
+            }}
             className="w-11 h-9 rounded-full hover:bg-[var(--bg-panel)] flex items-center justify-center transition-colors btn-lift"
             title={pick('Về Trang chủ (Home)', 'Go to Home')}
           >
@@ -6373,7 +6986,7 @@ export default function App() {
                   : 'var(--shadow-card)',
             color: 'var(--text-secondary)'
           }}
-          className="vscode-chrome-pill relative z-10 hidden sm:flex flex-1 max-w-md h-9 px-3.5 rounded-full items-center justify-between gap-2 text-xs hover:bg-[var(--bg-panel-alt)] transition-colors min-w-0"
+          className="liquid-glass-surface vscode-chrome-pill relative z-10 hidden sm:flex flex-1 max-w-md h-9 px-3.5 rounded-full items-center justify-between gap-2 text-xs hover:bg-[var(--bg-panel-alt)] transition-colors min-w-0"
           title={pick('Mở Command Palette & tìm tệp nhanh (⌘P)', 'Open Command Palette & Quick Open (⌘P)')}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -6416,7 +7029,7 @@ export default function App() {
               boxShadow:
                 'var(--shadow-card), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 6%, transparent)'
             }}
-            className="vscode-chrome-pill h-9 p-1 rounded-full flex items-center gap-0.5 shrink-0"
+            className="liquid-glass-surface vscode-chrome-pill h-9 p-1 rounded-full flex items-center gap-0.5 shrink-0"
           >
             {dsaModeEnabled && (
               <button
@@ -6476,319 +7089,18 @@ export default function App() {
               <PanelBottom size={14.5} strokeWidth={1.85} />
             </button>
 
-            <div className="relative" ref={themeMenuRef}>
-              <button
-                type="button"
-                onClick={() => {
-                  hapticLight();
-                  setThemePickerOpen((v) => !v);
-                }}
-                style={{
-                  backgroundColor: themePickerOpen ? 'var(--bg-panel-alt)' : 'transparent',
-                  color: themePickerOpen ? 'var(--text-primary)' : 'var(--text-secondary)'
-                }}
-                className="relative w-7 h-7 rounded-full hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] flex items-center justify-center active:scale-90 transition-all"
-                title={pick(
-                  `Giao diện & Zen Mode · ${currentThemeObj.name}`,
-                  `Themes & Zen Mode · ${currentThemeObj.name}`
-                )}
-              >
-                <Palette size={14.5} strokeWidth={1.85} />
-                <span
-                  style={{
-                    backgroundColor: 'var(--accent-primary)',
-                    boxShadow: '0 0 0 1.5px var(--bg-panel)'
-                  }}
-                  className="absolute bottom-1 right-1 w-[6px] h-[6px] rounded-full"
-                />
-              </button>
-
-              {themePickerOpen && (
-                <div
-                  style={{
-                    background:
-                      'radial-gradient(260px circle at 14% 0%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 70%), radial-gradient(200px circle at 92% 96%, color-mix(in srgb, var(--accent-secondary) 11%, transparent), transparent 70%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
-                    backdropFilter: 'blur(38px) saturate(195%)',
-                    WebkitBackdropFilter: 'blur(38px) saturate(195%)',
-                    boxShadow: '0 34px 86px -18px rgba(0, 0, 0, 0.7)',
-                    color: 'var(--text-primary)'
-                  }}
-                  className="absolute right-0 mt-2.5 w-[336px] max-w-[92vw] max-h-[80vh] overflow-y-auto no-scrollbar rounded-[28px] p-4 z-50 arena-modal-bloom space-y-3.5"
-                >
-                  {/* Header + Quick All / Dark / Light Filter */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        style={{
-                          backgroundColor:
-                            'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
-                          color: 'var(--accent-primary)'
-                        }}
-                        className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
-                      >
-                        <Palette size={13.5} />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-[12.5px] font-bold tracking-tight truncate leading-tight">
-                          {pick('Giao diện nhanh', 'Quick Theme')}
-                        </div>
-                        <div
-                          className="text-[10px] truncate opacity-65"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          {currentThemeObj.name}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div
-                      style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                      className="p-0.5 rounded-full inline-flex items-center gap-0.5 shrink-0"
-                    >
-                      {(
-                        [
-                          { id: 'all', label: pick('Tất cả', 'All') },
-                          { id: 'dark', label: pick('Tối', 'Dark') },
-                          { id: 'light', label: pick('Sáng', 'Light') }
-                        ] as const
-                      ).map((opt) => {
-                        const active = themePickerFilter === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => {
-                              hapticLight();
-                              setThemePickerFilter(opt.id);
-                            }}
-                            style={
-                              active
-                                ? {
-                                    backgroundColor: 'var(--bg-panel)',
-                                    color: 'var(--text-primary)',
-                                    boxShadow: '0 2px 6px rgba(0, 0, 0, 0.22)'
-                                  }
-                                : { color: 'var(--text-secondary)' }
-                            }
-                            className={`h-6 px-2 rounded-full text-[10px] transition-all ${
-                              active ? 'font-bold' : 'font-medium opacity-75 hover:opacity-100'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* 3-Column Visual Mini-IDE Theme Preview Grid */}
-                  <div className="grid grid-cols-3 gap-2">
-                    {UI_THEMES.filter(
-                      (t) => themePickerFilter === 'all' || t.mode === themePickerFilter
-                    ).map((t) => {
-                      const selected = t.id === uiTheme;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => {
-                            hapticLight();
-                            handleChangeUiTheme(t.id);
-                            showToast(`Theme: ${t.name}`, 'info');
-                          }}
-                          style={{
-                            backgroundColor: 'var(--bg-panel-alt)',
-                            boxShadow: selected
-                              ? `0 0 0 2px ${t.accentSwatch}, 0 8px 18px -10px ${t.accentSwatch}`
-                              : undefined
-                          }}
-                          className="group p-1.5 rounded-[14px] text-left hover:-translate-y-0.5 hover:brightness-110 active:scale-95 transition-all space-y-1.5"
-                        >
-                          {/* Mini Live IDE Code Preview Swatch */}
-                          <div
-                            style={{ backgroundColor: t.canvasBg }}
-                            className="h-[40px] rounded-[9px] p-1 flex gap-1 relative overflow-hidden"
-                          >
-                            <div
-                              style={{ backgroundColor: t.bgSwatch }}
-                              className="w-4 rounded-[4px] p-0.5 flex flex-col gap-0.5 shrink-0"
-                            >
-                              <span
-                                className="block h-0.5 w-full rounded-full opacity-75"
-                                style={{ backgroundColor: t.accentSwatch }}
-                              />
-                              <span
-                                className="block h-0.5 w-3/4 rounded-full opacity-25"
-                                style={{ backgroundColor: t.syntax.foreground }}
-                              />
-                            </div>
-                            <div
-                              style={{ backgroundColor: t.bgSwatch }}
-                              className="flex-1 rounded-[4px] p-1 flex flex-col justify-center gap-1"
-                            >
-                              <div className="flex items-center gap-1">
-                                <span
-                                  className="block h-1 w-3.5 rounded-full"
-                                  style={{ backgroundColor: `#${t.syntax.keyword}` }}
-                                />
-                                <span
-                                  className="block h-1 w-5 rounded-full"
-                                  style={{ backgroundColor: `#${t.syntax.type}` }}
-                                />
-                              </div>
-                              <div className="flex items-center gap-1 pl-1">
-                                <span
-                                  className="block h-1 w-6 rounded-full"
-                                  style={{ backgroundColor: `#${t.syntax.string}` }}
-                                />
-                              </div>
-                            </div>
-
-                            {selected && (
-                              <span
-                                style={{ backgroundColor: t.accentSwatch }}
-                                className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full flex items-center justify-center text-white shadow-sm"
-                              >
-                                <Check size={8.5} strokeWidth={3} />
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="px-0.5 flex items-center justify-between gap-1">
-                            <span
-                              className="text-[10.5px] truncate"
-                              style={{
-                                color: selected ? 'var(--text-primary)' : 'var(--text-secondary)',
-                                fontWeight: selected ? 700 : 500
-                              }}
-                            >
-                              {t.shortName}
-                            </span>
-                            <span
-                              className="w-1.5 h-1.5 rounded-full shrink-0"
-                              style={{ backgroundColor: t.accentSwatch }}
-                            />
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Quick Accent Swatch Strip */}
-                  <div
-                    style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                    className="px-3 py-2 rounded-[16px] flex items-center justify-between gap-2"
-                  >
-                    <span
-                      className="text-[11px] font-semibold shrink-0"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      {pick('Màu nhấn', 'Accent')}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      {ACCENT_PRESETS.map((ac) => {
-                        const selected = visualPrefs.accentColor === ac.id;
-                        return (
-                          <button
-                            key={ac.id}
-                            type="button"
-                            onClick={() => {
-                              hapticLight();
-                              handleUpdateVisualPrefs({ accentColor: ac.id });
-                            }}
-                            style={{
-                              background:
-                                ac.id === 'auto'
-                                  ? 'conic-gradient(#3B82F6, #10B981, #8B5CF6, #EC4899, #F59E0B, #3B82F6)'
-                                  : ac.primary,
-                              boxShadow: selected
-                                ? `0 0 0 2px var(--bg-panel-alt), 0 0 0 3.75px ${ac.primary}`
-                                : undefined
-                            }}
-                            className="w-4 h-4 rounded-full flex items-center justify-center hover:scale-110 active:scale-95 transition-transform"
-                            title={
-                              ac.id === 'auto'
-                                ? pick('Tự động theo Theme', 'Auto (Theme Accent)')
-                                : ac.label
-                            }
-                          >
-                            {selected && (
-                              <Check size={9} strokeWidth={3} className="text-white drop-shadow-sm" />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Layout Density + Hero Focus Mode CTA */}
-                  <div className="space-y-2">
-                    <div
-                      style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                      className="p-0.5 rounded-full grid grid-cols-3 gap-0.5"
-                    >
-                      {(
-                        [
-                          { id: 'bento', label: 'Bento' },
-                          { id: 'compact', label: 'Compact' },
-                          { id: 'vscode', label: 'VS Code' }
-                        ] as const
-                      ).map((opt) => {
-                        const active = uiDensity === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => {
-                              hapticLight();
-                              setUiDensity(opt.id);
-                            }}
-                            style={
-                              active
-                                ? {
-                                    backgroundColor: 'var(--accent-primary)',
-                                    color: '#FFFFFF',
-                                    boxShadow: '0 4px 12px -4px var(--accent-glow)'
-                                  }
-                                : { color: 'var(--text-secondary)' }
-                            }
-                            className="h-7 rounded-full text-[11px] font-bold transition-all"
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        hapticLight();
-                        toggleFocusMode();
-                        setThemePickerOpen(false);
-                      }}
-                      style={{
-                        background: isFocusMode
-                          ? 'linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-secondary) 100%)'
-                          : 'radial-gradient(180px circle at 12% 50%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 72%), var(--bg-panel-alt)',
-                        color: isFocusMode ? '#FFFFFF' : 'var(--text-primary)',
-                        boxShadow: isFocusMode
-                          ? '0 10px 24px -10px var(--accent-glow)'
-                          : undefined
-                      }}
-                      className="arena-sheen-card w-full h-9 px-3.5 rounded-full text-[12px] font-bold flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 transition-all overflow-hidden"
-                    >
-                      {isFocusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} style={{ color: 'var(--accent-primary)' }} />}
-                      <span>
-                        {isFocusMode
-                          ? pick('Thoát chế độ Tập trung', 'Exit Zen Mode')
-                          : pick('Chế độ Tập trung (Zen Mode)', 'Focus Mode (Zen Mode)')}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <QuickThemePicker
+              uiTheme={uiTheme}
+              accentColor={visualPrefs.accentColor}
+              uiDensity={uiDensity}
+              isFocusMode={isFocusMode}
+              onChangeUiTheme={handleChangeUiTheme}
+              onChangeAccentColor={(accentColor) => handleUpdateVisualPrefs({ accentColor })}
+              onChangeUiDensity={setUiDensity}
+              onToggleFocusMode={toggleFocusMode}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onNotify={(msg) => showToast(msg, 'info')}
+            />
 
             <button
               type="button"
@@ -7045,8 +7357,43 @@ export default function App() {
             isVscodeDensity ? 'gap-0' : uiDensity === 'compact' ? 'gap-1.5' : 'gap-2.5'
           }`}
         >
-          {/* EDITOR CARD — BORDERLESS FLOATING PILL TABS (CONCENTRIC APPLE BENTO) */}
-          <main className="flex-1 min-w-0 min-h-0 ide-card flex flex-col overflow-hidden">
+          {/* EDITOR CARD — BORDERLESS FLOATING PILL TABS + #6 LIVING EDGE FEEDBACK */}
+          <main className="liquid-glass-surface relative flex-1 min-w-0 min-h-0 ide-card flex flex-col overflow-hidden">
+            {(livingEdgeEnabled || editorEdgePulse?.kind === 'flash') &&
+              !visualPrefs.performanceMode &&
+              editorEdgePulse && (
+                <div
+                  key={editorEdgePulse.seq}
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-0 z-30 rounded-[inherit] overflow-hidden ${
+                    editorEdgePulse.kind === 'ac'
+                      ? 'editor-edge-ac-overlay'
+                      : editorEdgePulse.kind === 'ce'
+                        ? 'editor-edge-ce-overlay'
+                        : 'editor-code-flash-overlay'
+                  }`}
+                >
+                  {editorEdgePulse.kind === 'ac' && (
+                    <span
+                      style={{
+                        background:
+                          'linear-gradient(90deg, transparent 0%, rgba(16, 185, 129, 0.95) 45%, rgba(56, 189, 248, 0.95) 60%, transparent 100%)',
+                        boxShadow: '0 0 18px rgba(16, 185, 129, 0.85)'
+                      }}
+                      className="editor-edge-ac-beam block h-[2.5px] w-[55%]"
+                    />
+                  )}
+                  {editorEdgePulse.kind === 'flash' && (
+                    <span
+                      style={{
+                        background:
+                          'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent) 55%, color-mix(in srgb, var(--accent-primary) 34%, transparent) 92%, transparent 100%)'
+                      }}
+                      className="editor-code-flash-sweep block w-full h-[38%]"
+                    />
+                  )}
+                </div>
+              )}
             {dsaModeEnabled && activeContest && activeContest.finishedAt === null && (
               <ContestHudBar
                 session={activeContest}
@@ -7060,18 +7407,45 @@ export default function App() {
               style={{ backgroundColor: 'var(--bg-panel)' }}
               className="vscode-tab-bar h-11 px-2 flex items-center justify-between gap-2 shrink-0"
             >
-              <div className="vscode-tab-list flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar">
+              <div
+                ref={tabListRef}
+                className="vscode-tab-list relative flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar"
+              >
+                {!isVscodeDensity && tabPill.visible && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      top: '50%',
+                      width: `${tabPill.width}px`,
+                      height: '32px',
+                      transform: `translate3d(${tabPill.left}px, -50%, 0)`,
+                      background:
+                        'radial-gradient(120px circle at 18% 50%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 72%), var(--bg-panel-alt)',
+                      boxShadow:
+                        '0 4px 14px -6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+                      transition:
+                        'transform 0.36s cubic-bezier(0.32, 1.15, 0.38, 1), width 0.34s cubic-bezier(0.32, 1.12, 0.38, 1), opacity 0.2s ease'
+                    }}
+                    className="pointer-events-none rounded-[10px] z-0"
+                  />
+                )}
                 {openTabs.map((tab) => {
                   const isActive = activeFile?.path === tab.path;
                   return (
                     <div
                       key={tab.path}
+                      ref={(el) => {
+                        tabElMapRef.current.set(tab.path, el);
+                      }}
                       onClick={() => openFileInActivePane(tab)}
                       style={{
-                        backgroundColor: isActive ? 'var(--bg-panel-alt)' : 'transparent',
+                        backgroundColor:
+                          isActive && isVscodeDensity ? 'var(--bg-panel-alt)' : 'transparent',
                         color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)'
                       }}
-                      className={`vscode-editor-tab group relative h-8 px-3 rounded-[10px] text-[12.5px] flex items-center gap-2 cursor-pointer shrink-0 transition-colors ${
+                      className={`vscode-editor-tab group relative z-10 h-8 px-3 rounded-[10px] text-[12.5px] flex items-center gap-2 cursor-pointer shrink-0 transition-colors ${
                         isActive
                           ? 'vscode-editor-tab-active font-semibold'
                           : 'font-normal opacity-80 hover:opacity-100 hover:bg-[var(--bg-panel-alt)]/55'
@@ -7229,10 +7603,21 @@ export default function App() {
             >
               <div
                 onClick={() => setActivePane('primary')}
-                style={splitOpen ? { flexBasis: `${splitRatio}%`, flexGrow: 0, flexShrink: 0 } : undefined}
-                className={`${splitOpen ? '' : 'flex-1'} min-w-0 min-h-0 flex flex-col relative`}
+                style={
+                  splitMounted
+                    ? {
+                        flexBasis: splitVisible ? `${splitRatio}%` : '100%',
+                        flexGrow: 0,
+                        flexShrink: 0,
+                        transition: isResizingSplit
+                          ? 'none'
+                          : 'flex-basis 0.38s cubic-bezier(0.22, 1, 0.36, 1)'
+                      }
+                    : undefined
+                }
+                className={`${splitMounted ? '' : 'flex-1'} min-w-0 min-h-0 flex flex-col relative`}
               >
-                {splitOpen && (
+                {splitMounted && (
                   <div
                     style={{ backgroundColor: 'var(--bg-panel-alt)' }}
                     className="h-8 px-2.5 flex items-center justify-between gap-2 text-[11px] shrink-0"
@@ -7332,30 +7717,60 @@ export default function App() {
                 </div>
               )}
 
-              {splitOpen && (
+              {splitMounted && (
                 <>
-                  {/* RESIZABLE BORDERLESS SPLIT EDITOR HANDLE */}
+                  {/* RESIZABLE BORDERLESS GLOWING SPLIT EDITOR HANDLE */}
                   <div
                     onPointerDown={(e) => startResizeSplit(e, splitIsVertical)}
                     onDoubleClick={() => setSplitRatio(50)}
                     title={pick('Kéo để chỉnh tỷ lệ (Nháy đúp về 50/50)', 'Drag to resize (Double-click for 50/50)')}
-                    style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                    style={{
+                      backgroundColor: isResizingSplit
+                        ? 'color-mix(in srgb, var(--accent-primary) 22%, var(--bg-panel-alt))'
+                        : 'var(--bg-panel-alt)',
+                      opacity: splitVisible ? 1 : 0,
+                      width: splitIsVertical ? '100%' : splitVisible ? '8px' : '0px',
+                      height: splitIsVertical ? (splitVisible ? '8px' : '0px') : '100%',
+                      transition: isResizingSplit
+                        ? 'none'
+                        : 'width 0.32s cubic-bezier(0.22, 1, 0.36, 1), height 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, background-color 0.2s ease'
+                    }}
                     className={`${
-                      splitIsVertical
-                        ? 'h-2 w-full cursor-row-resize'
-                        : 'w-2 h-full cursor-col-resize'
-                    } touch-none flex items-center justify-center group shrink-0 hover:bg-[var(--accent-primary)]/20 transition-colors`}
+                      splitIsVertical ? 'cursor-row-resize' : 'cursor-col-resize'
+                    } touch-none flex items-center justify-center group shrink-0 hover:bg-[var(--accent-primary)]/20 overflow-hidden`}
                   >
                     <span
+                      style={
+                        isResizingSplit
+                          ? {
+                              backgroundColor: 'var(--accent-primary)',
+                              boxShadow: '0 0 12px var(--accent-primary)'
+                            }
+                          : undefined
+                      }
                       className={`${
-                        splitIsVertical ? 'w-10 h-0.5' : 'w-0.5 h-10'
-                      } rounded-full bg-[var(--text-secondary)]/30 group-hover:bg-[var(--accent-primary)] transition-colors`}
+                        splitIsVertical ? 'w-12 h-[3px]' : 'w-[3px] h-12'
+                      } rounded-full bg-[var(--text-secondary)]/30 group-hover:bg-[var(--accent-primary)] group-hover:shadow-[0_0_12px_var(--accent-primary)] transition-all`}
                     />
                   </div>
 
                   <div
                     onClick={() => setActivePane('secondary')}
-                    className="flex-1 min-w-0 min-h-0 flex flex-col relative"
+                    style={{
+                      flex: splitVisible ? '1 1 0%' : '0 0 0%',
+                      opacity: splitVisible ? 1 : 0,
+                      transform: splitVisible
+                        ? 'translate3d(0, 0, 0) scale(1)'
+                        : splitIsVertical
+                          ? 'translate3d(0, 18px, 0) scale(0.97)'
+                          : 'translate3d(22px, 0, 0) scale(0.97)',
+                      filter: splitVisible ? 'blur(0px)' : 'blur(4px)',
+                      pointerEvents: splitVisible ? 'auto' : 'none',
+                      transition: isResizingSplit
+                        ? 'none'
+                        : 'flex 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), filter 0.24s ease'
+                    }}
+                    className="min-w-0 min-h-0 flex flex-col relative overflow-hidden"
                   >
                     <div
                       style={{ backgroundColor: 'var(--bg-panel-alt)' }}
@@ -7480,7 +7895,7 @@ export default function App() {
           </main>
 
           {/* INVISIBLE HOVER-ONLY RESIZE HANDLE IN GAP BETWEEN EDITOR & CONSOLE */}
-          {breakpoint === 'desktop' && !zenMode && bottomOpen && consoleDock === 'bottom' && (
+          {breakpoint === 'desktop' && !zenMode && !consolePipOpen && bottomOpen && consoleDock === 'bottom' && (
             <div
               onPointerDown={startResizeBottom}
               title="Kéo lên / xuống để chỉnh chiều cao Console"
@@ -7494,9 +7909,9 @@ export default function App() {
           {breakpoint === 'desktop' && !zenMode && (
             <div
               style={{
-                height: bottomOpen && consoleDock === 'bottom' ? `${bottomHeight}px` : '0px',
+                height: !consolePipOpen && bottomOpen && consoleDock === 'bottom' ? `${bottomHeight}px` : '0px',
                 marginTop:
-                  bottomOpen && consoleDock === 'bottom'
+                  !consolePipOpen && bottomOpen && consoleDock === 'bottom'
                     ? '0px'
                     : isVscodeDensity
                       ? '0px'
@@ -7508,82 +7923,108 @@ export default function App() {
                   : 'height 0.38s cubic-bezier(0.22, 1, 0.36, 1), margin-top 0.38s cubic-bezier(0.22, 1, 0.36, 1)'
               }}
               className={`w-full shrink-0 overflow-hidden ${
-                bottomOpen && consoleDock === 'bottom' ? '' : 'pointer-events-none'
+                !consolePipOpen && bottomOpen && consoleDock === 'bottom' ? '' : 'pointer-events-none'
               }`}
             >
               <section
                 style={{
                   height: `${bottomHeight}px`,
-                  opacity: bottomOpen && consoleDock === 'bottom' ? 1 : 0,
+                  opacity: !consolePipOpen && bottomOpen && consoleDock === 'bottom' ? 1 : 0,
                   transform:
-                    bottomOpen && consoleDock === 'bottom'
+                    !consolePipOpen && bottomOpen && consoleDock === 'bottom'
                       ? 'translate3d(0, 0, 0) scale(1)'
                       : 'translate3d(0, 20px, 0) scale(0.96)',
-                  filter: bottomOpen && consoleDock === 'bottom' ? 'blur(0px)' : 'blur(3px)',
+                  filter: !consolePipOpen && bottomOpen && consoleDock === 'bottom' ? 'blur(0px)' : 'blur(3px)',
                   transformOrigin: 'center bottom',
                   transition: isResizingBottom
                     ? 'none'
                     : 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease, filter 0.26s ease'
                 }}
-                className="vscode-bottom-pane w-full ide-card flex flex-col overflow-hidden relative"
+                className="liquid-glass-surface vscode-bottom-pane w-full ide-card flex flex-col overflow-hidden relative"
               >
                 <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-                  <BottomPanel
-                    mode={mode}
-                    logs={logs}
-                    diagnostics={allDiagnostics}
-                    isRunning={isRunning}
-                    lastElapsedMs={lastElapsedMs}
-                    stdinPreset={stdinPreset}
-                    autoEof={autoEof}
-                    testCases={activeTestCases}
-                    testResults={activeTestResults}
-                    isRunningTests={isRunningTests}
-                    onChangeTestCases={handleChangeActiveTestCases}
-                    onRunAllTests={handleRunAllTests}
-                    onRunSingleTest={handleRunSingleTest}
-                    onChangeStdinPreset={setStdinPreset}
-                    onChangeAutoEof={setAutoEof}
-                    onRunWithInput={handleRun}
-                    onSendStdin={handleSendStdin}
-                    onSendEof={handleSendEof}
-                    isWaitingForInput={isWaitingForInput}
-                    hideVirtualKeyboard={Boolean(editorSettings.hardwareKeyboardMode)}
-                    onKill={handleKill}
-                    onClear={() => {
-                      setLogs([]);
-                      setLastElapsedMs(null);
-                    }}
-                    onJumpToDiagnostic={(d) => {
-                      const found = files.find((f) => f.uri === d.uri);
-                      if (found) openFileInActivePane(found);
-                      setTimeout(() => {
-                        activeEditorRef.current?.revealLineInCenter(d.line);
-                        activeEditorRef.current?.setPosition({ lineNumber: d.line, column: d.column });
-                        activeEditorRef.current?.focus();
-                      }, 40);
-                    }}
-                    onClose={() => setBottomOpen(false)}
-                    dockPosition={consoleDock}
-                    onToggleDockPosition={handleToggleConsoleDock}
-                    requestedTab={requestedConsoleTab}
-                    onAskAiError={aiSettings.showDockButton ? handleAskAiAboutError : undefined}
-                    isCppOrC={isActiveFileCppOrC}
-                    debugLocal={Boolean(compilerSettings.debugLocal)}
-                    onToggleDebugLocal={handleToggleDebugLocal}
-                    sanitizer={Boolean(compilerSettings.sanitizer)}
-                    onToggleSanitizer={handleToggleSanitizer}
-                    timeLimitMs={compilerSettings.timeLimitMs || 2000}
-                    onChangeTimeLimitMs={handleChangeTimeLimitMs}
-                    onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
-                    onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
-                    vizFrameCount={vizFrames.length}
-                    onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
-                    onAskAiEdgeTests={
-                      aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
-                    }
-                    onExplainFailedTest={aiSettings.showDockButton ? handleExplainFailedTest : undefined}
-                  />
+                  {isActiveFileSql ? (
+                    <SqlStudioPane
+                      {...sqlStudioBaseProps}
+                      onClose={() => setBottomOpen(false)}
+                      dockPosition={consoleDock}
+                      onToggleDockPosition={handleToggleConsoleDock}
+                      onPopOutPip={
+                        floatingPipEnabled
+                          ? () => {
+                              hapticSelection();
+                              setConsolePipOpen(true);
+                            }
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    <BottomPanel
+                      mode={mode}
+                      logs={logs}
+                      diagnostics={allDiagnostics}
+                      isRunning={isRunning}
+                      lastElapsedMs={lastElapsedMs}
+                      stdinPreset={stdinPreset}
+                      autoEof={autoEof}
+                      testCases={activeTestCases}
+                      testResults={activeTestResults}
+                      isRunningTests={isRunningTests}
+                      onChangeTestCases={handleChangeActiveTestCases}
+                      onRunAllTests={handleRunAllTests}
+                      onRunSingleTest={handleRunSingleTest}
+                      onChangeStdinPreset={setStdinPreset}
+                      onChangeAutoEof={setAutoEof}
+                      onRunWithInput={handleRun}
+                      onSendStdin={handleSendStdin}
+                      onSendEof={handleSendEof}
+                      isWaitingForInput={isWaitingForInput}
+                      hideVirtualKeyboard={Boolean(editorSettings.hardwareKeyboardMode)}
+                      onKill={handleKill}
+                      onClear={() => {
+                        setLogs([]);
+                        setSqlResult(null);
+                        setLastElapsedMs(null);
+                      }}
+                      onJumpToDiagnostic={(d) => {
+                        const found = files.find((f) => f.uri === d.uri);
+                        if (found) openFileInActivePane(found);
+                        setTimeout(() => {
+                          activeEditorRef.current?.revealLineInCenter(d.line);
+                          activeEditorRef.current?.setPosition({ lineNumber: d.line, column: d.column });
+                          activeEditorRef.current?.focus();
+                        }, 40);
+                      }}
+                      onClose={() => setBottomOpen(false)}
+                      dockPosition={consoleDock}
+                      onToggleDockPosition={handleToggleConsoleDock}
+                      onPopOutPip={
+                        floatingPipEnabled
+                          ? () => {
+                              hapticSelection();
+                              setConsolePipOpen(true);
+                            }
+                          : undefined
+                      }
+                      requestedTab={requestedConsoleTab}
+                      onAskAiError={aiSettings.showDockButton ? handleAskAiAboutError : undefined}
+                      isCppOrC={isActiveFileCppOrC}
+                      debugLocal={Boolean(compilerSettings.debugLocal)}
+                      onToggleDebugLocal={handleToggleDebugLocal}
+                      sanitizer={Boolean(compilerSettings.sanitizer)}
+                      onToggleSanitizer={handleToggleSanitizer}
+                      timeLimitMs={compilerSettings.timeLimitMs || 2000}
+                      onChangeTimeLimitMs={handleChangeTimeLimitMs}
+                      onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
+                      onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
+                      vizFrameCount={vizFrames.length}
+                      onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
+                      onAskAiEdgeTests={
+                        aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
+                      }
+                      onExplainFailedTest={aiSettings.showDockButton ? handleExplainFailedTest : undefined}
+                    />
+                  )}
                 </div>
               </section>
             </div>
@@ -7635,7 +8076,7 @@ export default function App() {
                   ? 'none'
                   : 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease, filter 0.26s ease'
               }}
-              className="vscode-right-pane shrink-0 h-full ide-card flex flex-col overflow-hidden"
+              className="liquid-glass-surface vscode-right-pane shrink-0 h-full ide-card flex flex-col overflow-hidden relative"
             >
               <div
                 key={renderedRightKind}
@@ -7719,6 +8160,21 @@ export default function App() {
                       />
                     </Suspense>
                   ) : null
+                ) : isActiveFileSql ? (
+                  <SqlStudioPane
+                    {...sqlStudioBaseProps}
+                    onClose={() => setBottomOpen(false)}
+                    dockPosition={consoleDock}
+                    onToggleDockPosition={handleToggleConsoleDock}
+                    onPopOutPip={
+                      floatingPipEnabled
+                        ? () => {
+                            hapticSelection();
+                            setConsolePipOpen(true);
+                          }
+                        : undefined
+                    }
+                  />
                 ) : (
                   <BottomPanel
                     mode={mode}
@@ -7744,6 +8200,7 @@ export default function App() {
                     onKill={handleKill}
                     onClear={() => {
                       setLogs([]);
+                      setSqlResult(null);
                       setLastElapsedMs(null);
                     }}
                     onJumpToDiagnostic={(d) => {
@@ -7758,6 +8215,14 @@ export default function App() {
                     onClose={() => setBottomOpen(false)}
                     dockPosition={consoleDock}
                     onToggleDockPosition={handleToggleConsoleDock}
+                    onPopOutPip={
+                      floatingPipEnabled
+                        ? () => {
+                            hapticSelection();
+                            setConsolePipOpen(true);
+                          }
+                        : undefined
+                    }
                     requestedTab={requestedConsoleTab}
                     onAskAiError={aiSettings.showDockButton ? handleAskAiAboutError : undefined}
                     isCppOrC={isActiveFileCppOrC}
@@ -7795,6 +8260,8 @@ export default function App() {
             compilerSettings={compilerSettings}
             lspStatus={lspStatus}
             errorCount={allDiagnostics.filter((d) => d.severity === 'error').length}
+            lastSavedAt={lastSavedAt}
+            isDirty={Boolean(activeFile?.dirty)}
             onChangeCompiler={handleUpdateCompiler}
             onOpenShortcutsHud={() => {
               setShortcutsHudHoldMode(false);
@@ -7945,56 +8412,67 @@ export default function App() {
             >
               <span className="w-10 h-1 rounded-full opacity-40" style={{ backgroundColor: 'var(--text-secondary)' }} />
             </div>
-            <BottomPanel
-              mode={mode}
-              logs={logs}
-              diagnostics={allDiagnostics}
-              isRunning={isRunning}
-              stdinPreset={stdinPreset}
-              autoEof={autoEof}
-              testCases={activeTestCases}
-              testResults={activeTestResults}
-              isRunningTests={isRunningTests}
-              onChangeTestCases={handleChangeActiveTestCases}
-              onRunAllTests={handleRunAllTests}
-              onRunSingleTest={handleRunSingleTest}
-              onChangeStdinPreset={setStdinPreset}
-              onChangeAutoEof={setAutoEof}
-              onRunWithInput={handleRun}
-              onSendStdin={handleSendStdin}
-              onSendEof={handleSendEof}
-              isWaitingForInput={isWaitingForInput}
-              hideVirtualKeyboard={Boolean(editorSettings.hardwareKeyboardMode)}
-              onKill={handleKill}
-              onClear={() => setLogs([])}
-              onJumpToDiagnostic={(d) => {
-                setBottomOpen(false);
-                const found = files.find((f) => f.uri === d.uri);
-                if (found) openFileInActivePane(found);
-                setTimeout(() => {
-                  activeEditorRef.current?.revealLineInCenter(d.line);
-                  activeEditorRef.current?.setPosition({ lineNumber: d.line, column: d.column });
-                }, 40);
-              }}
-              onClose={() => setBottomOpen(false)}
-              requestedTab={requestedConsoleTab}
-              isCppOrC={isActiveFileCppOrC}
-              debugLocal={Boolean(compilerSettings.debugLocal)}
-              onToggleDebugLocal={handleToggleDebugLocal}
-              sanitizer={Boolean(compilerSettings.sanitizer)}
-              onToggleSanitizer={handleToggleSanitizer}
-              timeLimitMs={compilerSettings.timeLimitMs || 2000}
-              onChangeTimeLimitMs={handleChangeTimeLimitMs}
-              onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
-              onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
-              vizFrameCount={vizFrames.length}
-              onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
-              onAskAiEdgeTests={
-                aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
-              }
-              onExplainFailedTest={aiSettings.showDockButton ? handleExplainFailedTest : undefined}
-              isSheet
-            />
+            {isActiveFileSql ? (
+              <SqlStudioPane
+                {...sqlStudioBaseProps}
+                onClose={() => setBottomOpen(false)}
+                isSheet
+              />
+            ) : (
+              <BottomPanel
+                mode={mode}
+                logs={logs}
+                diagnostics={allDiagnostics}
+                isRunning={isRunning}
+                stdinPreset={stdinPreset}
+                autoEof={autoEof}
+                testCases={activeTestCases}
+                testResults={activeTestResults}
+                isRunningTests={isRunningTests}
+                onChangeTestCases={handleChangeActiveTestCases}
+                onRunAllTests={handleRunAllTests}
+                onRunSingleTest={handleRunSingleTest}
+                onChangeStdinPreset={setStdinPreset}
+                onChangeAutoEof={setAutoEof}
+                onRunWithInput={handleRun}
+                onSendStdin={handleSendStdin}
+                onSendEof={handleSendEof}
+                isWaitingForInput={isWaitingForInput}
+                hideVirtualKeyboard={Boolean(editorSettings.hardwareKeyboardMode)}
+                onKill={handleKill}
+                onClear={() => {
+                  setLogs([]);
+                  setSqlResult(null);
+                }}
+                onJumpToDiagnostic={(d) => {
+                  setBottomOpen(false);
+                  const found = files.find((f) => f.uri === d.uri);
+                  if (found) openFileInActivePane(found);
+                  setTimeout(() => {
+                    activeEditorRef.current?.revealLineInCenter(d.line);
+                    activeEditorRef.current?.setPosition({ lineNumber: d.line, column: d.column });
+                  }, 40);
+                }}
+                onClose={() => setBottomOpen(false)}
+                requestedTab={requestedConsoleTab}
+                isCppOrC={isActiveFileCppOrC}
+                debugLocal={Boolean(compilerSettings.debugLocal)}
+                onToggleDebugLocal={handleToggleDebugLocal}
+                sanitizer={Boolean(compilerSettings.sanitizer)}
+                onToggleSanitizer={handleToggleSanitizer}
+                timeLimitMs={compilerSettings.timeLimitMs || 2000}
+                onChangeTimeLimitMs={handleChangeTimeLimitMs}
+                onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
+                onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
+                vizFrameCount={vizFrames.length}
+                onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
+                onAskAiEdgeTests={
+                  aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
+                }
+                onExplainFailedTest={aiSettings.showDockButton ? handleExplainFailedTest : undefined}
+                isSheet
+              />
+            )}
           </div>
         </div>
       )}
@@ -8079,13 +8557,90 @@ export default function App() {
 
       {renderCommandPalette}
 
-      <FloatingToast
-        toast={toast}
-        isRunning={isRunning || isRunningTests}
-        runningLabel={runningIslandLabel}
-        celebrateKey={celebrateKey}
-      />
+      {/* #5 STAGE MANAGER FLOATING PIP CONSOLE WINDOW (MAGNETIC CORNER SNAP) */}
+      {floatingPipEnabled && consolePipOpen && !showHomeScreen && (
+        <FloatingPipWindow
+          title={isActiveFileSql ? 'SQL Studio (PiP)' : pick('Console & Tests (PiP)', 'Console & Tests (PiP)')}
+          icon={isActiveFileSql ? <Database size={13} /> : <Terminal size={13} />}
+          onDockBack={() => {
+            setConsolePipOpen(false);
+            setBottomOpen(true);
+          }}
+          onClose={() => {
+            setConsolePipOpen(false);
+            setBottomOpen(false);
+          }}
+        >
+          {isActiveFileSql ? (
+            <SqlStudioPane {...sqlStudioBaseProps} />
+          ) : (
+            <BottomPanel
+              mode={mode}
+              logs={logs}
+              diagnostics={allDiagnostics}
+              isRunning={isRunning}
+              lastElapsedMs={lastElapsedMs}
+              stdinPreset={stdinPreset}
+              autoEof={autoEof}
+              testCases={activeTestCases}
+              testResults={activeTestResults}
+              isRunningTests={isRunningTests}
+              onChangeTestCases={handleChangeActiveTestCases}
+              onRunAllTests={handleRunAllTests}
+              onRunSingleTest={handleRunSingleTest}
+              onChangeStdinPreset={setStdinPreset}
+              onChangeAutoEof={setAutoEof}
+              onRunWithInput={handleRun}
+              onSendStdin={handleSendStdin}
+              onSendEof={handleSendEof}
+              isWaitingForInput={isWaitingForInput}
+              hideVirtualKeyboard={Boolean(editorSettings.hardwareKeyboardMode)}
+              onKill={handleKill}
+              onClear={() => {
+                setLogs([]);
+                setSqlResult(null);
+                setLastElapsedMs(null);
+              }}
+              onJumpToDiagnostic={(d) => {
+                const found = files.find((f) => f.uri === d.uri);
+                if (found) openFileInActivePane(found);
+                setTimeout(() => {
+                  activeEditorRef.current?.revealLineInCenter(d.line);
+                  activeEditorRef.current?.setPosition({ lineNumber: d.line, column: d.column });
+                  activeEditorRef.current?.focus();
+                }, 40);
+              }}
+              requestedTab={requestedConsoleTab}
+              onAskAiError={aiSettings.showDockButton ? handleAskAiAboutError : undefined}
+              isCppOrC={isActiveFileCppOrC}
+              debugLocal={Boolean(compilerSettings.debugLocal)}
+              onToggleDebugLocal={handleToggleDebugLocal}
+              sanitizer={Boolean(compilerSettings.sanitizer)}
+              onToggleSanitizer={handleToggleSanitizer}
+              timeLimitMs={compilerSettings.timeLimitMs || 2000}
+              onChangeTimeLimitMs={handleChangeTimeLimitMs}
+              onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
+              onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
+              vizFrameCount={vizFrames.length}
+              onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
+              onAskAiEdgeTests={
+                aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
+              }
+              onExplainFailedTest={aiSettings.showDockButton ? handleExplainFailedTest : undefined}
+            />
+          )}
+        </FloatingPipWindow>
+      )}
       </div>
+    </>
+  );
+  })();
+
+  return (
+    <>
+      {activeScreenView}
+      {renderFeedbackIsland(breakpoint === 'mobile')}
+      <HeroMorphOverlay morph={heroMorph} onDone={handleHeroMorphDone} />
     </>
   );
 }

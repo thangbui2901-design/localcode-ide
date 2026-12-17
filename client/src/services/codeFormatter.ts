@@ -639,10 +639,28 @@ export function formatCode(
       return formatJson(code, Math.min(4, Math.max(2, tabSize)));
     case 'cpp':
     case 'c':
-      return formatCLike(code, tabSize, true);
+    case 'java':
+    case 'csharp':
+      return formatCLike(code, tabSize, language === 'cpp' || language === 'c');
     case 'javascript':
     case 'typescript':
       return formatCLike(code, Math.min(4, tabSize), false);
+    case 'sql': {
+      const normalized = normalizeNewlines(code);
+      const majorKeywords =
+        /\b(select|from|where|inner join|left join|right join|full join|join|on|group by|order by|having|limit|offset|insert into|values|update|set|delete from|create table|drop table|alter table|as|and|or|not|in|is null|is not null|distinct|count|sum|avg|min|max|desc|asc|primary key|foreign key|references|not null|check|default|union all|union)\b/gi;
+      const lines = normalized.split('\n').map((line) => {
+        const trimmed = line.replace(/[ \t]+$/, '');
+        if (!trimmed.trim() || trimmed.trimStart().startsWith('--')) return trimmed;
+        // Uppercase SQL keywords only outside single-quoted string literals
+        return trimmed
+          .split(/('(?:''|[^'])*')/g)
+          .map((seg, i) => (i % 2 === 1 ? seg : seg.replace(majorKeywords, (m) => m.toUpperCase())))
+          .join('');
+      });
+      const formatted = `${collapseBlankLines(lines, 1).join('\n')}\n`;
+      return { formatted, changed: formatted !== code, engine: 'builtin' };
+    }
     case 'python':
       return formatPython(code, 4);
     case 'html':
@@ -693,6 +711,7 @@ const PRETTIER_PARSER_MAP: Record<string, string> = {
   html: 'html',
   css: 'css',
   javascript: 'babel',
+  typescript: 'babel-ts',
   json: 'json'
 };
 
@@ -719,13 +738,13 @@ export async function formatCodeAsync(
         plugins: [htmlPlugin, cssPlugin, babelPlugin, estreePlugin],
         tabWidth: Math.min(4, Math.max(2, tabSize)),
         semi: true,
-        singleQuote: language === 'javascript',
+        singleQuote: language === 'javascript' || language === 'typescript',
         printWidth: 100
       });
       return { formatted, changed: formatted !== code, engine: 'prettier' };
     } catch (err) {
-      // Surface syntax error cleanly for JSON/JS, or fallback gracefully
-      if (language === 'json' || language === 'javascript') {
+      // Surface syntax error cleanly for JSON/JS/TS, or fallback gracefully
+      if (language === 'json' || language === 'javascript' || language === 'typescript') {
         const msg = err instanceof Error ? err.message.split('\n')[0] : 'Syntax error';
         return { formatted: code, changed: false, engine: 'prettier', error: msg };
       }

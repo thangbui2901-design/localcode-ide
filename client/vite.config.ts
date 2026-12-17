@@ -90,6 +90,34 @@ export default defineConfig({
             }
           },
           {
+            urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/npm\/sql\.js.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'sqljs-wasm-offline-cache',
+              expiration: {
+                maxEntries: 12,
+                maxAgeSeconds: 60 * 60 * 24 * 90
+              },
+              cacheableResponse: {
+                statuses: [0, 200]
+              }
+            }
+          },
+          {
+            urlPattern: /^https:\/\/esm\.sh\/react.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'react-esm-offline-cache',
+              expiration: {
+                maxEntries: 25,
+                maxAgeSeconds: 60 * 60 * 24 * 90
+              },
+              cacheableResponse: {
+                statuses: [0, 200]
+              }
+            }
+          },
+          {
             urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
             handler: 'CacheFirst',
             options: {

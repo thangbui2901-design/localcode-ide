@@ -30,10 +30,14 @@ interface SnippetsSettingsSectionProps {
 const LANG_FILTERS: Array<{ id: 'all' | SnippetLanguage; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'cpp', label: 'C++' },
+  { id: 'java', label: 'Java' },
+  { id: 'csharp', label: 'C#' },
+  { id: 'sql', label: 'SQL' },
   { id: 'python', label: 'Py' },
   { id: 'html', label: 'HTML' },
   { id: 'css', label: 'CSS' },
-  { id: 'javascript', label: 'JS' }
+  { id: 'javascript', label: 'JS' },
+  { id: 'typescript', label: 'TS' }
 ];
 
 const HAIRLINE = 'color-mix(in srgb, var(--text-primary) 6%, transparent)';
@@ -221,10 +225,14 @@ export const SnippetsSettingsSection: React.FC<SnippetsSettingsSectionProps> = (
               onChange={(v) => setLanguage(v as SnippetLanguage)}
               options={[
                 { value: 'cpp', label: 'C / C++' },
+                { value: 'java', label: 'Java' },
+                { value: 'csharp', label: 'C# (.NET)' },
+                { value: 'sql', label: 'SQL' },
                 { value: 'python', label: 'Python' },
                 { value: 'html', label: 'HTML' },
                 { value: 'css', label: 'CSS' },
                 { value: 'javascript', label: 'JavaScript' },
+                { value: 'typescript', label: 'TypeScript / React' },
                 { value: 'all', label: pick('Mọi ngôn ngữ', 'All languages') }
               ]}
             />

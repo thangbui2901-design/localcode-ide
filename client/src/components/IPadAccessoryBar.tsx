@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import type * as monacoEditor from 'monaco-editor';
+import { SupportedLanguage } from '../types/ide';
 import { useI18n } from '../utils/i18n';
 
 interface IPadAccessoryBarProps {
   editor: monacoEditor.editor.IStandaloneCodeEditor | null;
+  language?: SupportedLanguage;
   onRun: () => void;
   isRunning?: boolean;
 }
 
-const QUICK_TOKENS = [
+type TokenDef = { label: string; value: string };
+
+const BASE_TOKENS: TokenDef[] = [
   { label: '⇥ Tab', value: '    ' },
   { label: '{', value: '{' },
   { label: '}', value: '}' },
@@ -16,7 +20,10 @@ const QUICK_TOKENS = [
   { label: ')', value: ')' },
   { label: '[', value: '[' },
   { label: ']', value: ']' },
-  { label: ';', value: ';' },
+  { label: ';', value: ';' }
+];
+
+const CPP_EXTRA: TokenDef[] = [
   { label: '<<', value: ' << ' },
   { label: '>>', value: ' >> ' },
   { label: '->', value: '->' },
@@ -27,12 +34,71 @@ const QUICK_TOKENS = [
   { label: '"', value: '"' }
 ];
 
+const JAVA_EXTRA: TokenDef[] = [
+  { label: 'println', value: 'System.out.println(' },
+  { label: 'public', value: 'public ' },
+  { label: 'new', value: 'new ' },
+  { label: '->', value: ' -> ' },
+  { label: '::', value: '::' },
+  { label: '<>', value: '<>' },
+  { label: '"', value: '"' }
+];
+
+const CSHARP_EXTRA: TokenDef[] = [
+  { label: 'WriteLine', value: 'Console.WriteLine(' },
+  { label: '=>', value: ' => ' },
+  { label: '?.', value: '?.' },
+  { label: '??', value: ' ?? ' },
+  { label: 'var', value: 'var ' },
+  { label: '$""', value: '$""' },
+  { label: '"', value: '"' }
+];
+
+const SQL_TOKENS_BAR: TokenDef[] = [
+  { label: '⇥ Tab', value: '    ' },
+  { label: 'SELECT', value: 'SELECT ' },
+  { label: 'FROM', value: 'FROM ' },
+  { label: 'WHERE', value: 'WHERE ' },
+  { label: 'JOIN', value: 'JOIN ' },
+  { label: 'ON', value: 'ON ' },
+  { label: 'GROUP BY', value: 'GROUP BY ' },
+  { label: 'ORDER BY', value: 'ORDER BY ' },
+  { label: '*', value: '*' },
+  { label: '(', value: '(' },
+  { label: ')', value: ')' },
+  { label: "'", value: "'" },
+  { label: ';', value: ';' }
+];
+
+const TS_REACT_EXTRA: TokenDef[] = [
+  { label: '=>', value: ' => ' },
+  { label: 'const', value: 'const ' },
+  { label: 'interface', value: 'interface ' },
+  { label: '</', value: '</' },
+  { label: '/>', value: '/>' },
+  { label: '?.', value: '?.' },
+  { label: ':', value: ': ' },
+  { label: '"', value: '"' }
+];
+
+function getAccessoryTokens(language?: SupportedLanguage): TokenDef[] {
+  if (language === 'sql') return SQL_TOKENS_BAR;
+  if (language === 'java') return [...BASE_TOKENS, ...JAVA_EXTRA];
+  if (language === 'csharp') return [...BASE_TOKENS, ...CSHARP_EXTRA];
+  if (language === 'typescript' || language === 'javascript' || language === 'html') {
+    return [...BASE_TOKENS, ...TS_REACT_EXTRA];
+  }
+  return [...BASE_TOKENS, ...CPP_EXTRA];
+}
+
 export const IPadAccessoryBar: React.FC<IPadAccessoryBarProps> = ({
   editor,
+  language,
   onRun,
   isRunning = false
 }) => {
   const { pick } = useI18n();
+  const quickTokens = getAccessoryTokens(language);
   const [bottomOffset, setBottomOffset] = useState<number>(0);
   const [isTouchDevice, setIsTouchDevice] = useState<boolean>(false);
 
@@ -90,7 +156,7 @@ export const IPadAccessoryBar: React.FC<IPadAccessoryBarProps> = ({
         {isRunning ? pick('Đang chạy...', 'Running...') : '▶ Run'}
       </button>
 
-      {QUICK_TOKENS.map((token) => (
+      {quickTokens.map((token) => (
         <button
           key={token.label}
           type="button"

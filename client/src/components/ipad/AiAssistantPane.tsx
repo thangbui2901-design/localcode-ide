@@ -1108,10 +1108,17 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   const [autoFixResult, setAutoFixResult] = useState<AutoFixLoopResult | null>(null);
   const autoFixAbortRef = useRef<AbortController | null>(null);
   const isCppActive = activeFile?.language === 'cpp' || activeFile?.language === 'c';
+  const isJavaActive = activeFile?.language === 'java';
+  const isCsharpActive = activeFile?.language === 'csharp';
+  const isSqlActive = activeFile?.language === 'sql';
+  const isTsReactActive =
+    activeFile?.language === 'typescript' ||
+    Boolean(activeFile && /\.(?:tsx|jsx)$/i.test(activeFile.name));
   const isWebActive =
     activeFile?.language === 'html' ||
     activeFile?.language === 'css' ||
-    activeFile?.language === 'javascript';
+    activeFile?.language === 'javascript' ||
+    activeFile?.language === 'typescript';
   const nativeOcrAvailable = isNativeIpadBridgeAvailable();
   const [waitSeconds, setWaitSeconds] = useState(0);
 
@@ -1130,9 +1137,17 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   const activeProvider = resolveActiveProvider(settings);
   const activeProviderPreset = useMemo(() => getProviderPreset(activeProvider), [activeProvider]);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [modelMenuMounted, setModelMenuMounted] = useState(false);
+  const [modelMenuExpanded, setModelMenuExpanded] = useState(false);
+  const [modelMorphPulse, setModelMorphPulse] = useState(false);
+  const [modelPillSize, setModelPillSize] = useState<{ w: number; h: number }>({ w: 148, h: 32 });
+  const [modelContentHeight, setModelContentHeight] = useState<number>(360);
   const [liveOrFreeModels, setLiveOrFreeModels] = useState<GeminiModelInfo[]>([]);
   const [loadingOrFreeModels, setLoadingOrFreeModels] = useState(false);
   const [keyEditorOpen, setKeyEditorOpen] = useState(false);
+  const [keyEditorMounted, setKeyEditorMounted] = useState(false);
+  const [keyEditorExpanded, setKeyEditorExpanded] = useState(false);
+  const [keyEditorHeight, setKeyEditorHeight] = useState<number>(130);
 
   // Auto-fetch currently active `:free` models live from OpenRouter when picker opens
   useEffect(() => {
@@ -1192,6 +1207,12 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
+  const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const modelInnerRef = useRef<HTMLDivElement | null>(null);
+  const modelUnmountRef = useRef<number | null>(null);
+  const modelPulseRef = useRef<number | null>(null);
+  const keyInnerRef = useRef<HTMLDivElement | null>(null);
+  const keyUnmountRef = useRef<number | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const handledAutoPromptIdRef = useRef<number>(0);
 
@@ -1331,6 +1352,132 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       .slice(0, 4);
   }, [activeFile, workspaceFiles]);
 
+  // 2-way elastic spring morph lifecycle for AI Model Picker popover
+  useEffect(() => {
+    const triggerPulse = () => {
+      if (modelPulseRef.current) window.clearTimeout(modelPulseRef.current);
+      setModelMorphPulse(true);
+      modelPulseRef.current = window.setTimeout(() => setModelMorphPulse(false), 400);
+    };
+
+    if (modelMenuOpen) {
+      if (modelUnmountRef.current) {
+        window.clearTimeout(modelUnmountRef.current);
+        modelUnmountRef.current = null;
+      }
+      if (modelTriggerRef.current) {
+        setModelPillSize({
+          w: Math.max(110, Math.round(modelTriggerRef.current.offsetWidth)),
+          h: Math.max(30, Math.round(modelTriggerRef.current.offsetHeight))
+        });
+      }
+      setModelMenuMounted(true);
+      triggerPulse();
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        if (modelInnerRef.current && modelInnerRef.current.scrollHeight > 100) {
+          setModelContentHeight(modelInnerRef.current.scrollHeight);
+        }
+        raf2 = window.requestAnimationFrame(() => setModelMenuExpanded(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+
+    if (modelMenuMounted) {
+      triggerPulse();
+      setModelMenuExpanded(false);
+      modelUnmountRef.current = window.setTimeout(() => {
+        modelUnmountRef.current = null;
+        setModelMenuMounted(false);
+      }, 340);
+    }
+
+    return () => {
+      if (modelUnmountRef.current) {
+        window.clearTimeout(modelUnmountRef.current);
+        modelUnmountRef.current = null;
+      }
+    };
+  }, [modelMenuOpen]);
+
+  useEffect(() => {
+    if (!modelMenuMounted) return;
+    const el = modelInnerRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (el.scrollHeight > 100) setModelContentHeight(el.scrollHeight);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [modelMenuMounted, activeProvider, displayedProviderModels.length, loadingOrFreeModels]);
+
+  // 2-way elastic spring reveal for inline API Key drawer
+  useEffect(() => {
+    if (keyEditorOpen) {
+      if (keyUnmountRef.current) {
+        window.clearTimeout(keyUnmountRef.current);
+        keyUnmountRef.current = null;
+      }
+      setKeyEditorMounted(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        if (keyInnerRef.current && keyInnerRef.current.scrollHeight > 0) {
+          setKeyEditorHeight(keyInnerRef.current.scrollHeight);
+        }
+        raf2 = window.requestAnimationFrame(() => setKeyEditorExpanded(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+
+    if (keyEditorMounted) {
+      if (keyInnerRef.current && keyInnerRef.current.scrollHeight > 0) {
+        setKeyEditorHeight(keyInnerRef.current.scrollHeight);
+      }
+      const raf = window.requestAnimationFrame(() => setKeyEditorExpanded(false));
+      keyUnmountRef.current = window.setTimeout(() => {
+        keyUnmountRef.current = null;
+        setKeyEditorMounted(false);
+      }, 320);
+      return () => {
+        window.cancelAnimationFrame(raf);
+        if (keyUnmountRef.current) {
+          window.clearTimeout(keyUnmountRef.current);
+          keyUnmountRef.current = null;
+        }
+      };
+    }
+  }, [keyEditorOpen]);
+
+  useEffect(() => {
+    if (!keyEditorMounted) return;
+    const el = keyInnerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      if (el.scrollHeight > 0) setKeyEditorHeight(el.scrollHeight);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [keyEditorMounted, activeProvider]);
+
+  useEffect(() => {
+    return () => {
+      if (modelPulseRef.current) window.clearTimeout(modelPulseRef.current);
+      if (modelUnmountRef.current) window.clearTimeout(modelUnmountRef.current);
+      if (keyUnmountRef.current) window.clearTimeout(keyUnmountRef.current);
+    };
+  }, []);
+
   useEffect(() => {
     if (!modelMenuOpen) return;
     const onDown = (e: MouseEvent) => {
@@ -1338,8 +1485,15 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         setModelMenuOpen(false);
       }
     };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModelMenuOpen(false);
+    };
     window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onEsc);
+    };
   }, [modelMenuOpen]);
 
   useEffect(() => {
@@ -2015,6 +2169,210 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       ];
     }
 
+    if (isJavaActive) {
+      return [
+        firstCard,
+        {
+          id: 'java-oop',
+          icon: <GraduationCap size={16} />,
+          accent: '#F97316',
+          title: pick('Soi thiết kế OOP & SOLID', 'Audit Java OOP & SOLID'),
+          subtitle: pick('Đóng gói, kế thừa & clean code', 'Encapsulation & clean OOP'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy đánh giá thiết kế hướng đối tượng (OOP & SOLID) của dự án Java hiện tại: tính đóng gói, constructor, toString/equals, đặt tên và gợi ý tái cấu trúc chuẩn hơn.',
+                'Review the Java OOP & SOLID design across the project files and suggest clean improvements.'
+              ),
+              { includeCode: true, includeSiblings: true, overrideMode: 'tutor' }
+            )
+        },
+        {
+          id: 'java-collections',
+          icon: <Gauge size={16} />,
+          accent: '#10B981',
+          title: pick('Tối ưu Collections / Stream', 'Optimize Collections'),
+          subtitle: pick('ArrayList, HashMap & Stream API', 'Modern Java 21 refactor'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy tối ưu code Java hiện tại dùng Java Collections / Stream API gọn sạch hơn (Java 17/21), kèm bản Diff 1 chạm.',
+                'Optimize this Java code using modern Collections / Stream API with a clean Diff.'
+              ),
+              { includeCode: true, includeSiblings: true, overrideMode: 'coder' }
+            )
+        },
+        {
+          id: 'java-edge',
+          icon: <FlaskConical size={16} />,
+          accent: '#38BDF8',
+          title: pick('Bắt bẫy Null & Scanner', 'Hunt Null & Input Traps'),
+          subtitle: pick('Soi NPE, trôi lệnh nextLine()', 'Catch NPE & Scanner pitfalls'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy soi các lỗi kinh điển trong code Java này: NullPointerException, trôi lệnh Scanner.nextLine() sau nextInt(), so sánh chuỗi bằng ==, hoặc tràn mảng.',
+                'Check this Java code for classic traps: NullPointerException, Scanner nextLine() skip, == on Strings, and bounds.'
+              ),
+              { includeCode: true, includeSiblings: true, overrideMode: 'critic' }
+            )
+        }
+      ];
+    }
+
+    if (isCsharpActive) {
+      return [
+        firstCard,
+        {
+          id: 'cs-linq',
+          icon: <Sparkles size={16} />,
+          accent: '#8B5CF6',
+          title: pick('Viết gọn bằng LINQ', 'Refactor with LINQ'),
+          subtitle: pick('Where · Select · GroupBy · OrderBy', 'Clean .NET 8 LINQ'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy tái cấu trúc vòng lặp và xử lý dữ liệu trong code C# hiện tại sang LINQ & cú pháp .NET 8 hiện đại (record, pattern matching) gọn sạch hơn.',
+                'Refactor this C# code to idiomatic .NET 8 with LINQ, records, and clean null handling.'
+              ),
+              { includeCode: true, includeSiblings: true, overrideMode: 'coder' }
+            )
+        },
+        {
+          id: 'cs-oop',
+          icon: <GraduationCap size={16} />,
+          accent: '#38BDF8',
+          title: pick('Đánh giá OOP & .NET', 'Review C# OOP & Async'),
+          subtitle: pick('Property, Interface & Nullable', 'Properties, DI & null-safety'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy rà soát thiết kế lớp C# (Property, Interface, Nullable reference types, xử lý ngoại lệ) và giải thích cách viết chuẩn .NET.',
+                'Review the C# OOP architecture, properties, null-safety, and .NET best practices.'
+              ),
+              { includeCode: true, includeSiblings: true, overrideMode: 'tutor' }
+            )
+        },
+        {
+          id: 'cs-bugs',
+          icon: <FlaskConical size={16} />,
+          accent: '#F59E0B',
+          title: pick('Soi lỗi Null & Parse', 'Check Null & Parsing'),
+          subtitle: pick('ReadLine null, FormatException', 'Catch null & TryParse traps'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy kiểm tra các lỗi runtime dễ gặp trong code C# này: Console.ReadLine() trả về null, int.Parse thiếu TryParse, truy cập phần tử rỗng hoặc CS8803.',
+                'Audit this C# code for null references, unsafe parsing, and runtime edge cases.'
+              ),
+              { includeCode: true, includeSiblings: true, overrideMode: 'critic' }
+            )
+        }
+      ];
+    }
+
+    if (isSqlActive) {
+      return [
+        firstCard,
+        {
+          id: 'sql-explain',
+          icon: <Lightbulb size={16} />,
+          accent: '#06B6D4',
+          title: pick('Giải thích JOIN & GROUP BY', 'Explain SQL Query'),
+          subtitle: pick('Luồng lọc WHERE → GROUP → HAVING', 'Step-by-step execution flow'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy đọc cả schema.sql (nếu có) và giải thích chi tiết từng mệnh đề trong truy vấn SQL hiện tại theo thứ tự thực thi (FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → ORDER BY).',
+                'Read the schema and explain this SQL query step by step in logical execution order.'
+              ),
+              { includeCode: true, includeSiblings: true, includeConsole: true, overrideMode: 'tutor' }
+            )
+        },
+        {
+          id: 'sql-opt',
+          icon: <Gauge size={16} />,
+          accent: '#10B981',
+          title: pick('Tối ưu truy vấn & Index', 'Optimize SQL & Indexes'),
+          subtitle: pick('Tránh lặp dòng, đề xuất CTE / Index', 'Cleaner joins, CTEs & indexes'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy tối ưu câu lệnh SQL hiện tại (dùng CTE/JOIN chuẩn, tránh subquery chậm hoặc sai lệch khi có NULL/LEFT JOIN) và đề xuất Index phù hợp cho bảng.',
+                'Optimize this SQL query (clean JOIN/CTE, safe NULL handling) and recommend useful indexes.'
+              ),
+              { includeCode: true, includeSiblings: true, includeConsole: true, overrideMode: 'coder' }
+            )
+        },
+        {
+          id: 'sql-norm',
+          icon: <FlaskConical size={16} />,
+          accent: '#F59E0B',
+          title: pick('Kiểm tra chuẩn hóa 3NF', 'Audit Schema & 3NF'),
+          subtitle: pick('Khóa chính, khóa ngoại & ràng buộc', 'Check PK, FK & edge cases'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy kiểm tra thiết kế bảng SQL (PK, FK, chuẩn 1NF/2NF/3NF, dữ liệu trùng/NULL) và gợi ý các truy vấn bài tập hay gặp trên lược đồ này.',
+                'Audit the SQL schema for PK/FK integrity, 3NF normalization, and tricky edge cases.'
+              ),
+              { includeCode: true, includeSiblings: true, overrideMode: 'critic' }
+            )
+        }
+      ];
+    }
+
+    if (isTsReactActive) {
+      return [
+        firstCard,
+        {
+          id: 'ts-hooks',
+          icon: <Bug size={16} />,
+          accent: '#38BDF8',
+          title: pick('Soi React Hooks & State', 'Audit React Hooks'),
+          subtitle: pick('Stale state, re-render & deps', 'Catch Hook & render bugs'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy rà soát toàn bộ React Hooks (useState, useEffect, useMemo, key trong list) và luồng state của component hiện tại xem có lỗi re-render thừa hay stale closure không.',
+                'Audit React Hooks, dependency arrays, list keys, and state updates in this component.'
+              ),
+              { includeCode: true, includeSiblings: true, overrideMode: 'critic' }
+            )
+        },
+        {
+          id: 'ts-types',
+          icon: <Gauge size={16} />,
+          accent: '#10B981',
+          title: pick('Chuẩn hóa TypeScript', 'Strengthen TS Types'),
+          subtitle: pick('Interface, Generic & bỏ any', 'Clean interfaces & strict types'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy cải thiện kiểu dữ liệu TypeScript (Interface, Type, Generic, Event type), loại bỏ `any` và làm mã gọn sạch chuẩn React + TS.',
+                'Strengthen TypeScript types, remove any, and polish this React + TS code cleanly.'
+              ),
+              { includeCode: true, includeSiblings: true, overrideMode: 'coder' }
+            )
+        },
+        {
+          id: 'ts-ui',
+          icon: <Sparkles size={16} />,
+          accent: '#A855F7',
+          title: pick('Nâng cấp UI/UX Component', 'Polish React UI/UX'),
+          subtitle: pick('Responsive, animation & đẹp hơn', 'Modern layout & micro-polish'),
+          action: () =>
+            void sendMessage(
+              pick(
+                'Hãy nâng cấp giao diện component React này đẹp, hiện đại, responsive mượt mà (có thể dùng icon từ lucide-react vì Live Preview hỗ trợ esm.sh).',
+                'Upgrade this React component UI/UX to feel crisp, responsive, and modern.'
+              ),
+              { includeCode: true, includeSiblings: true, overrideMode: 'coder' }
+            )
+        }
+      ];
+    }
+
     return [
       firstCard,
       {
@@ -2067,6 +2425,10 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     failedTests.length,
     hasConsoleError,
     isCppActive,
+    isJavaActive,
+    isCsharpActive,
+    isSqlActive,
+    isTsReactActive,
     isWebActive,
     pick,
     sendMessage,
@@ -2113,13 +2475,41 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         }
       ];
     }
+    if (isSqlActive) {
+      return [
+        {
+          label: pick('Viết thêm truy vấn mẫu', 'More practice queries'),
+          onClick: () =>
+            void sendMessage(
+              pick(
+                'Dựa trên lược đồ bảng hiện tại, hãy gợi ý thêm 3 truy vấn SQL từ cơ bản đến nâng cao (JOIN, GROUP BY, CTE) kèm lời giải.',
+                'Suggest 3 SQL practice queries (JOIN, GROUP BY, CTE) with solutions for this schema.'
+              ),
+              { includeCode: true, includeSiblings: true, overrideMode: 'tutor' }
+            )
+        },
+        {
+          label: pick('Tối ưu & xem Diff', 'Optimize & Diff'),
+          onClick: () =>
+            void sendMessage(
+              pick(
+                'Hãy trả về trọn bộ tệp SQL đã tối ưu và định dạng sạch sẽ để mình bấm Xem Diff và áp dụng.',
+                'Return the complete optimized SQL file so I can preview Diff and apply.'
+              ),
+              { includeCode: true, includeSiblings: true, overrideMode: 'coder' }
+            )
+        }
+      ];
+    }
+
+    const multiFileLang = isWebActive || isJavaActive || isCsharpActive;
     return [
       {
         label: pick('Giải thích kỹ hơn', 'Explain deeper'),
         onClick: () =>
           void sendMessage(
             pick('Giải thích kỹ hơn bằng ví dụ trực quan nhé.', 'Explain deeper with a concrete example.'),
-            { includeCode: true, overrideMode: 'tutor' }
+            { includeCode: true, includeSiblings: multiFileLang, overrideMode: 'tutor' }
           )
       },
       {
@@ -2130,11 +2520,11 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               'Hãy trả về trọn bộ code đã sửa hoàn chỉnh để mình bấm Xem Diff và áp dụng.',
               'Return the complete updated file so I can preview Diff and apply.'
             ),
-            { includeCode: true, includeSiblings: isWebActive, overrideMode: 'coder' }
+            { includeCode: true, includeSiblings: multiFileLang, overrideMode: 'coder' }
           )
       }
     ];
-  }, [isCppActive, isWebActive, pick, sendMessage]);
+  }, [isCppActive, isJavaActive, isCsharpActive, isSqlActive, isWebActive, pick, sendMessage]);
 
   const panelAmbientBg =
     activeSeason === 'christmas'
@@ -2165,6 +2555,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         {/* Left: Model Picker Pill (Borderless Sculpted) */}
         <div className="relative min-w-0 flex items-center gap-1.5" ref={modelMenuRef}>
           <button
+            ref={modelTriggerRef}
             type="button"
             onClick={() => {
               hapticLight();
@@ -2173,10 +2564,14 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             style={{
               backgroundColor: 'var(--bg-panel-alt)',
               color: 'var(--text-primary)',
-              boxShadow: '0 8px 20px -10px rgba(0, 0, 0, 0.35)'
+              boxShadow: modelMenuOpen
+                ? '0 0 0 1px color-mix(in srgb, var(--accent-primary) 36%, transparent), 0 8px 20px -10px rgba(0, 0, 0, 0.35)'
+                : '0 8px 20px -10px rgba(0, 0, 0, 0.35)',
+              transform: modelMorphPulse ? 'scale(0.96)' : 'scale(1)',
+              transition: 'transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.24s ease'
             }}
-            className="arena-sheen-card h-8 pl-2.5 pr-2.5 rounded-full flex items-center gap-1.5 max-w-[195px] overflow-hidden hover:brightness-110 active:scale-[0.97] transition-all"
-            title={pick('Chọn mô hình Gemini & mức suy luận', 'Select Gemini model & thinking level')}
+            className="arena-sheen-card relative z-10 h-8 pl-2.5 pr-2.5 rounded-full flex items-center gap-1.5 max-w-[195px] overflow-hidden hover:brightness-110 active:scale-[0.97]"
+            title={pick('Chọn mô hình AI & mức suy luận', 'Select AI model & thinking level')}
           >
             <GeminiMark size={14} className="shrink-0" />
             <span className="text-[12px] font-semibold tracking-tight truncate">
@@ -2199,281 +2594,361 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             </span>
             <ChevronDown
               size={12}
-              className={`shrink-0 transition-transform duration-200 ${
-                modelMenuOpen ? 'rotate-180' : ''
-              }`}
-              style={{ color: 'var(--text-secondary)' }}
+              style={{
+                color: modelMenuOpen ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                transform: modelMenuOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                transition: 'transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.2s ease'
+              }}
+              className="shrink-0"
             />
           </button>
 
-          {/* BORDERLESS FLOATING MULTI-PROVIDER, MODEL & AI PRO POPOVER */}
-          {modelMenuOpen && (
-            <div
-              style={{
-                background:
-                  'radial-gradient(240px circle at 15% 0%, color-mix(in srgb, var(--accent-primary) 13%, transparent), transparent 72%), var(--bg-panel)',
-                boxShadow: '0 24px 60px -12px rgba(0, 0, 0, 0.62)'
-              }}
-              className="absolute left-0 top-10 w-[304px] max-w-[88vw] rounded-[22px] p-2.5 z-50 backdrop-blur-2xl arena-modal-bloom space-y-2"
-            >
-              {/* 5-Provider Switcher Pills */}
+          {/* FLUID 2-WAY ELASTIC SPRING MORPH AI MODEL PICKER */}
+          {modelMenuMounted && (() => {
+            const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+            const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+            const expandedW = Math.min(314, Math.max(274, vw - 24));
+            const maxH = Math.max(260, vh - 110);
+            const expandedH = Math.min(modelContentHeight, maxH);
+            const needsScroll = modelContentHeight > maxH;
+
+            return (
               <div
-                style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                className="p-0.5 rounded-full flex items-center gap-0.5 overflow-x-auto no-scrollbar"
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'absolute',
+                  left: '0px',
+                  top: modelMenuExpanded ? `${modelPillSize.h + 8}px` : '0px',
+                  width: modelMenuExpanded ? `${expandedW}px` : `${modelPillSize.w}px`,
+                  height: modelMenuExpanded ? `${expandedH}px` : `${modelPillSize.h}px`,
+                  borderRadius: modelMenuExpanded ? '24px' : '16px',
+                  opacity: modelMenuExpanded ? 1 : 0,
+                  pointerEvents: modelMenuExpanded ? 'auto' : 'none',
+                  background:
+                    'radial-gradient(240px circle at 15% 0%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 72%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
+                  backdropFilter: 'blur(34px) saturate(195%)',
+                  WebkitBackdropFilter: 'blur(34px) saturate(195%)',
+                  border: modelMorphPulse
+                    ? '1px solid color-mix(in srgb, var(--accent-primary) 42%, transparent)'
+                    : '1px solid color-mix(in srgb, var(--text-primary) 11%, transparent)',
+                  boxShadow: modelMorphPulse
+                    ? '0 26px 66px -12px rgba(0, 0, 0, 0.72), 0 0 26px -8px color-mix(in srgb, var(--accent-primary) 40%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+                    : '0 26px 64px -14px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+                  overflowX: 'hidden',
+                  overflowY: modelMenuExpanded && needsScroll ? 'auto' : 'hidden',
+                  transition: modelMenuExpanded
+                    ? [
+                        'top 0.38s cubic-bezier(0.22, 1, 0.36, 1)',
+                        'width 0.42s cubic-bezier(0.32, 1.16, 0.38, 1)',
+                        'height 0.42s cubic-bezier(0.32, 1.12, 0.38, 1)',
+                        'border-radius 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+                        'opacity 0.18s ease',
+                        'box-shadow 0.32s ease',
+                        'border-color 0.32s ease'
+                      ].join(', ')
+                    : [
+                        'top 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
+                        'width 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
+                        'height 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
+                        'border-radius 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                        'opacity 0.18s ease 0.1s',
+                        'box-shadow 0.24s ease',
+                        'border-color 0.24s ease'
+                      ].join(', ')
+                }}
+                className="liquid-glass-surface absolute z-50 no-scrollbar"
               >
-                {AI_PROVIDERS.map((prov) => {
-                  const active = activeProvider === prov.id;
-                  return (
+                <div
+                  ref={modelInnerRef}
+                  style={{
+                    width: `${expandedW}px`,
+                    opacity: modelMenuExpanded ? 1 : 0,
+                    transform: modelMenuExpanded
+                      ? 'scale(1) translate3d(0, 0, 0)'
+                      : 'scale(0.88) translate3d(0, -10px, 0)',
+                    filter: modelMenuExpanded ? 'blur(0px)' : 'blur(6px)',
+                    transformOrigin: 'top left',
+                    transition: modelMenuExpanded
+                      ? 'opacity 0.24s ease 0.06s, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.03s, filter 0.24s ease 0.05s'
+                      : 'opacity 0.14s ease, transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), filter 0.14s ease'
+                  }}
+                  className="p-2.5 space-y-2.5"
+                >
+                  {/* 5-Provider Switcher Pills — Compact, Zero Clipping */}
+                  <div
+                    style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                    className="p-0.5 rounded-full flex items-center justify-between gap-0.5"
+                  >
+                    {AI_PROVIDERS.map((prov) => {
+                      const active = activeProvider === prov.id;
+                      return (
+                        <button
+                          key={prov.id}
+                          type="button"
+                          onClick={() => {
+                            hapticLight();
+                            onUpdateSettings({
+                              provider: prov.id,
+                              providerModelId:
+                                prov.id === 'gemini'
+                                  ? settings.providerModelId
+                                  : prov.models[0]?.id || ''
+                            });
+                          }}
+                          style={
+                            active
+                              ? {
+                                  backgroundColor: 'var(--bg-panel)',
+                                  color: 'var(--text-primary)',
+                                  boxShadow: '0 2px 6px rgba(0, 0, 0, 0.22)'
+                                }
+                              : { color: 'var(--text-secondary)' }
+                          }
+                          className={`h-6 px-2 rounded-full text-[9.5px] flex-1 truncate transition-all ${
+                            active ? 'font-bold' : 'font-medium opacity-75 hover:opacity-100'
+                          }`}
+                        >
+                          {prov.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="px-1.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="text-[10px] font-bold uppercase tracking-wider opacity-65 truncate"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {activeProviderPreset.label}
+                      </span>
+                      {activeProvider === 'openrouter' && (loadingOrFreeModels || liveOrFreeModels.length > 0) && (
+                        <span
+                          style={{
+                            backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                            color: '#10B981'
+                          }}
+                          className="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0"
+                        >
+                          {loadingOrFreeModels
+                            ? pick('Đang tải...', 'Loading...')
+                            : pick(`${liveOrFreeModels.length} Free`, `${liveOrFreeModels.length} Live`)}
+                        </span>
+                      )}
+                    </div>
                     <button
-                      key={prov.id}
                       type="button"
                       onClick={() => {
-                        hapticLight();
-                        onUpdateSettings({
-                          provider: prov.id,
-                          providerModelId:
-                            prov.id === 'gemini'
-                              ? settings.providerModelId
-                              : prov.models[0]?.id || ''
-                        });
+                        setModelMenuOpen(false);
+                        setKeyEditorOpen(true);
                       }}
-                      style={
-                        active
-                          ? { backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }
-                          : { color: 'var(--text-secondary)' }
-                      }
-                      className={`h-6 px-2.5 rounded-full text-[10px] shrink-0 transition-all ${
-                        active ? 'font-bold shadow-sm' : 'font-medium opacity-75 hover:opacity-100'
-                      }`}
+                      style={{ color: hasApiKey ? '#10B981' : '#F59E0B' }}
+                      className="text-[10px] font-semibold shrink-0 hover:underline"
                     >
-                      {prov.shortLabel}
+                      {hasApiKey ? pick('Đã có Key', 'Key OK') : pick('+ Nhập Key', '+ Add Key')}
                     </button>
-                  );
-                })}
-              </div>
+                  </div>
 
-              <div className="px-1.5 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    className="text-[10px] font-bold uppercase tracking-wider opacity-65 truncate"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    {activeProviderPreset.label}
-                  </span>
-                  {activeProvider === 'openrouter' && (loadingOrFreeModels || liveOrFreeModels.length > 0) && (
-                    <span
-                      style={{
-                        backgroundColor: 'rgba(16, 185, 129, 0.14)',
-                        color: '#10B981'
-                      }}
-                      className="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0"
+                  {/* Clean Single-Line Model List (Zero Small Truncated Descriptions) */}
+                  <div className="space-y-1 max-h-[210px] overflow-y-auto no-scrollbar">
+                    {displayedProviderModels.map((m) => {
+                      const selected = effectiveModelId === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          title={m.description}
+                          onClick={() => {
+                            hapticLight();
+                            if (activeProvider === 'gemini') {
+                              onUpdateSettings({ modelId: m.id });
+                            } else {
+                              onUpdateSettings({ providerModelId: m.id });
+                            }
+                            setModelMenuOpen(false);
+                          }}
+                          style={{
+                            backgroundColor: selected
+                              ? 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))'
+                              : 'transparent'
+                          }}
+                          className="w-full h-9 px-3 rounded-[13px] text-left hover:bg-[var(--bg-panel-alt)] active:scale-[0.985] transition-all flex items-center justify-between gap-2"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`text-[12px] truncate ${selected ? 'font-bold' : 'font-semibold'}`}
+                              style={{ color: selected ? 'var(--text-primary)' : 'var(--text-primary)' }}
+                            >
+                              {m.label}
+                            </span>
+                            <span
+                              style={{
+                                backgroundColor: 'color-mix(in srgb, var(--text-primary) 6%, transparent)',
+                                color: 'var(--text-secondary)'
+                              }}
+                              className="px-1.5 py-0.5 rounded-full text-[9.5px] font-medium shrink-0 opacity-80"
+                            >
+                              {m.tierLabel}
+                            </span>
+                          </div>
+                          {selected && (
+                            <span
+                              style={{
+                                backgroundColor: 'var(--accent-primary)',
+                                boxShadow: '0 4px 10px -3px var(--accent-glow)'
+                              }}
+                              className="w-4 h-4 rounded-full text-white flex items-center justify-center shrink-0"
+                            >
+                              <Check size={9.5} strokeWidth={3} />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+
+                    {/* Custom Model ID */}
+                    <div
+                      style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                      className="mt-1 p-1.5 rounded-full flex items-center gap-1.5"
                     >
-                      {loadingOrFreeModels
-                        ? pick('Đang tải Free...', 'Loading...')
-                        : pick(`${liveOrFreeModels.length} Free Live`, `${liveOrFreeModels.length} Live`)}
+                      <input
+                        type="text"
+                        value={draftCustomModel}
+                        onChange={(e) => setDraftCustomModel(e.target.value)}
+                        placeholder="Custom Model ID..."
+                        style={{ color: 'var(--text-primary)' }}
+                        className="flex-1 min-w-0 h-6 px-2.5 bg-transparent font-mono text-[10.5px] outline-none select-text"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!draftCustomModel.trim()) return;
+                          if (activeProvider === 'gemini') {
+                            onUpdateSettings({
+                              modelId: '__custom__',
+                              customModelId: draftCustomModel.trim()
+                            });
+                          } else {
+                            onUpdateSettings({
+                              providerModelId: '__custom__',
+                              customModelId: draftCustomModel.trim()
+                            });
+                          }
+                          setModelMenuOpen(false);
+                        }}
+                        style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
+                        className="h-6 px-3 rounded-full text-[10.5px] font-semibold shrink-0 hover:brightness-110"
+                      >
+                        {pick('Dùng', 'Use')}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Thinking Level */}
+                  <div className="pt-0.5 space-y-1.5">
+                    <span
+                      className="px-1.5 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 opacity-65"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      <Brain size={10.5} />
+                      <span>{pick('Độ sâu suy luận', 'Thinking Depth')}</span>
                     </span>
+                    <div
+                      style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                      className="p-0.5 rounded-full grid grid-cols-4 gap-0.5"
+                    >
+                      {(
+                        [
+                          { id: 'minimal', label: pick('Tức thì', 'Instant') },
+                          { id: 'low', label: pick('Nhanh', 'Fast') },
+                          { id: 'medium', label: pick('Chuẩn', 'Pro') },
+                          { id: 'high', label: pick('Sâu', 'Deep') }
+                        ] as Array<{ id: AiThinkingLevel; label: string }>
+                      ).map((lv) => {
+                        const active = settings.thinkingLevel === lv.id;
+                        return (
+                          <button
+                            key={lv.id}
+                            type="button"
+                            onClick={() => {
+                              hapticLight();
+                              onUpdateSettings({ thinkingLevel: lv.id });
+                            }}
+                            style={{
+                              backgroundColor: active ? 'var(--bg-panel)' : 'transparent',
+                              color: active ? 'var(--text-primary)' : 'var(--text-secondary)'
+                            }}
+                            className={`py-1 rounded-full text-[10.5px] transition-all ${
+                              active ? 'font-bold shadow-sm' : 'font-medium opacity-75 hover:opacity-100'
+                            }`}
+                          >
+                            {lv.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Gemini AI Pro Switches: Code Execution & Lock Out Flash-Lite */}
+                  {activeProvider === 'gemini' && (
+                    <div className="pt-0.5 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          hapticLight();
+                          onUpdateSettings({ enableCodeExecution: !(settings.enableCodeExecution ?? true) });
+                        }}
+                        style={{
+                          backgroundColor:
+                            settings.enableCodeExecution !== false
+                              ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
+                              : 'var(--bg-panel-alt)',
+                          color:
+                            settings.enableCodeExecution !== false
+                              ? 'var(--accent-primary)'
+                              : 'var(--text-secondary)'
+                        }}
+                        className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 flex-1 justify-center transition-all"
+                        title={pick(
+                          'Cho phép Gemini tự chạy code Python kiểm chứng đáp án & test trên máy chủ Google',
+                          'Allow Gemini server-side Python code execution to verify answers'
+                        )}
+                      >
+                        <Play size={10} fill="currentColor" />
+                        <span>{pick('Tự chạy kiểm chứng', 'Code Exec')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          hapticLight();
+                          onUpdateSettings({ allowLiteFallback: !Boolean(settings.allowLiteFallback) });
+                        }}
+                        style={{
+                          backgroundColor: !settings.allowLiteFallback
+                            ? 'rgba(16, 185, 129, 0.15)'
+                            : 'var(--bg-panel-alt)',
+                          color: !settings.allowLiteFallback ? '#10B981' : 'var(--text-secondary)'
+                        }}
+                        className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 flex-1 justify-center transition-all"
+                        title={pick(
+                          'Bật = Không bao giờ tự hạ cấp xuống Flash-Lite (chỉ đổi sang 3.8 Flash / Gemma 4 31B)',
+                          'ON = Never silently downgrade to Flash-Lite'
+                        )}
+                      >
+                        <ShieldAlert size={10.5} />
+                        <span>
+                          {!settings.allowLiteFallback
+                            ? pick('Chặn tụt Lite', 'No Lite Drop')
+                            : pick('Cho phép Lite', 'Allow Lite')}
+                        </span>
+                      </button>
+                    </div>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModelMenuOpen(false);
-                    setKeyEditorOpen(true);
-                  }}
-                  style={{ color: hasApiKey ? '#10B981' : '#F59E0B' }}
-                  className="text-[10px] font-semibold shrink-0 hover:underline"
-                >
-                  {hasApiKey ? pick('Đã có Key', 'Key OK') : pick('+ Nhập Key', '+ Add Key')}
-                </button>
               </div>
-
-              <div className="space-y-0.5 max-h-[215px] overflow-y-auto no-scrollbar">
-                {displayedProviderModels.map((m) => {
-                  const selected = effectiveModelId === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        if (activeProvider === 'gemini') {
-                          onUpdateSettings({ modelId: m.id });
-                        } else {
-                          onUpdateSettings({ providerModelId: m.id });
-                        }
-                        setModelMenuOpen(false);
-                      }}
-                      style={{
-                        backgroundColor: selected
-                          ? 'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))'
-                          : 'transparent'
-                      }}
-                      className="w-full px-2.5 py-2 rounded-xl text-left hover:bg-[var(--bg-panel-alt)] transition-colors flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className="text-[12px] font-semibold truncate"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            {m.label}
-                          </span>
-                          <span
-                            className="text-[10px] opacity-60 shrink-0"
-                            style={{ color: 'var(--text-secondary)' }}
-                          >
-                            {m.tierLabel}
-                          </span>
-                        </div>
-                        <p
-                          className="text-[10.5px] leading-snug truncate mt-0.5 opacity-75"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          {m.description}
-                        </p>
-                      </div>
-                      {selected && (
-                        <Check size={13} className="shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                      )}
-                    </button>
-                  );
-                })}
-
-                {/* Custom Model ID */}
-                <div
-                  style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                  className="mt-1 p-2 rounded-xl flex items-center gap-1.5"
-                >
-                  <input
-                    type="text"
-                    value={draftCustomModel}
-                    onChange={(e) => setDraftCustomModel(e.target.value)}
-                    placeholder={pick('Custom Model ID...', 'Custom Model ID...')}
-                    style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
-                    className="flex-1 min-w-0 h-7 px-2.5 rounded-full font-mono text-[10.5px] outline-none select-text"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!draftCustomModel.trim()) return;
-                      if (activeProvider === 'gemini') {
-                        onUpdateSettings({
-                          modelId: '__custom__',
-                          customModelId: draftCustomModel.trim()
-                        });
-                      } else {
-                        onUpdateSettings({
-                          providerModelId: '__custom__',
-                          customModelId: draftCustomModel.trim()
-                        });
-                      }
-                      setModelMenuOpen(false);
-                    }}
-                    style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
-                    className="h-7 px-3 rounded-full text-[10.5px] font-semibold shrink-0 hover:brightness-110"
-                  >
-                    {pick('Dùng', 'Use')}
-                  </button>
-                </div>
-              </div>
-
-              {/* Thinking Level */}
-              <div className="pt-0.5 px-0.5 space-y-1.5">
-                <span
-                  className="px-1.5 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 opacity-65"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  <Brain size={10.5} />
-                  <span>{pick('Độ sâu suy luận', 'Thinking Depth')}</span>
-                </span>
-                <div
-                  style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                  className="p-0.5 rounded-full grid grid-cols-4 gap-0.5"
-                >
-                  {(
-                    [
-                      { id: 'minimal', label: pick('Tức thì', 'Instant') },
-                      { id: 'low', label: pick('Nhanh', 'Fast') },
-                      { id: 'medium', label: pick('Chuẩn', 'Pro') },
-                      { id: 'high', label: pick('Sâu', 'Deep') }
-                    ] as Array<{ id: AiThinkingLevel; label: string }>
-                  ).map((lv) => {
-                    const active = settings.thinkingLevel === lv.id;
-                    return (
-                      <button
-                        key={lv.id}
-                        type="button"
-                        onClick={() => onUpdateSettings({ thinkingLevel: lv.id })}
-                        style={{
-                          backgroundColor: active ? 'var(--bg-panel)' : 'transparent',
-                          color: active ? 'var(--text-primary)' : 'var(--text-secondary)'
-                        }}
-                        className={`py-1 rounded-full text-[10.5px] transition-all ${
-                          active ? 'font-bold shadow-sm' : 'font-medium opacity-75 hover:opacity-100'
-                        }`}
-                      >
-                        {lv.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Gemini AI Pro Switches: Code Execution & Lock Out Flash-Lite */}
-              {activeProvider === 'gemini' && (
-                <div className="pt-1 flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateSettings({ enableCodeExecution: !(settings.enableCodeExecution ?? true) })
-                    }
-                    style={{
-                      backgroundColor:
-                        settings.enableCodeExecution !== false
-                          ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
-                          : 'var(--bg-panel-alt)',
-                      color:
-                        settings.enableCodeExecution !== false
-                          ? 'var(--accent-primary)'
-                          : 'var(--text-secondary)'
-                    }}
-                    className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 flex-1 justify-center transition-all"
-                    title={pick(
-                      'Cho phép Gemini tự chạy code Python kiểm chứng đáp án & test trên máy chủ Google',
-                      'Allow Gemini server-side Python code execution to verify answers'
-                    )}
-                  >
-                    <Play size={10} fill="currentColor" />
-                    <span>{pick('Tự chạy kiểm chứng', 'Code Exec')}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateSettings({ allowLiteFallback: !Boolean(settings.allowLiteFallback) })
-                    }
-                    style={{
-                      backgroundColor: !settings.allowLiteFallback
-                        ? 'rgba(16, 185, 129, 0.15)'
-                        : 'var(--bg-panel-alt)',
-                      color: !settings.allowLiteFallback ? '#10B981' : 'var(--text-secondary)'
-                    }}
-                    className="h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 flex-1 justify-center transition-all"
-                    title={pick(
-                      'Bật = Không bao giờ tự hạ cấp xuống Flash-Lite (chỉ đổi sang 3.8 Flash / Gemma 4 31B)',
-                      'ON = Never silently downgrade to Flash-Lite'
-                    )}
-                  >
-                    <ShieldAlert size={10.5} />
-                    <span>
-                      {!settings.allowLiteFallback
-                        ? pick('Chặn tụt Lite', 'No Lite Drop')
-                        : pick('Cho phép Lite', 'Allow Lite')}
-                    </span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+            );
+          })()}
         </div>
 
         {/* Right Borderless Utility Pills */}
@@ -2492,8 +2967,16 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
 
           <button
             type="button"
-            onClick={() => setKeyEditorOpen((v) => !v)}
-            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+            onClick={() => {
+              hapticLight();
+              setKeyEditorOpen((v) => !v);
+            }}
+            style={{
+              backgroundColor: keyEditorOpen
+                ? 'color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel-alt))'
+                : 'var(--bg-panel-alt)',
+              color: keyEditorOpen ? 'var(--accent-primary)' : 'var(--text-secondary)'
+            }}
             className="relative w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 flex items-center justify-center transition-all active:scale-95"
             title={
               hasApiKey
@@ -2521,16 +3004,43 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         </div>
       </div>
 
-      {/* ==================== BORDERLESS INLINE MULTI-PROVIDER API KEY DRAWER ==================== */}
-      {keyEditorOpen && (
-        <form
-          onSubmit={handleSaveApiKey}
+      {/* ==================== 2-WAY SPRING MULTI-PROVIDER API KEY DRAWER ==================== */}
+      {keyEditorMounted && (
+        <div
           style={{
-            backgroundColor: 'var(--bg-panel-alt)',
-            boxShadow: '0 14px 32px -16px rgba(0, 0, 0, 0.4)'
+            height: keyEditorExpanded ? `${keyEditorHeight}px` : '0px',
+            opacity: keyEditorExpanded ? 1 : 0,
+            overflow: 'hidden',
+            transition: keyEditorExpanded
+              ? 'height 0.4s cubic-bezier(0.32, 1.14, 0.38, 1), opacity 0.22s ease'
+              : 'height 0.28s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.16s ease'
           }}
-          className="relative z-10 mx-3.5 mb-2 p-3.5 rounded-[20px] space-y-2.5 shrink-0 arena-stage-enter"
+          className="relative z-10 shrink-0"
         >
+          <div
+            ref={keyInnerRef}
+            style={{
+              transform: keyEditorExpanded
+                ? 'scale(1) translate3d(0, 0, 0)'
+                : 'scale(0.92) translate3d(0, -10px, 0)',
+              filter: keyEditorExpanded ? 'blur(0px)' : 'blur(5px)',
+              transformOrigin: 'top center',
+              transition: keyEditorExpanded
+                ? 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.03s, filter 0.24s ease 0.03s'
+                : 'transform 0.22s cubic-bezier(0.32, 0.72, 0, 1), filter 0.16s ease'
+            }}
+            className="pb-2"
+          >
+            <form
+              onSubmit={handleSaveApiKey}
+              style={{
+                background:
+                  'radial-gradient(200px circle at 12% 0%, color-mix(in srgb, var(--accent-primary) 14%, transparent), transparent 72%), var(--bg-panel-alt)',
+                border: '1px solid color-mix(in srgb, var(--text-primary) 9%, transparent)',
+                boxShadow: '0 14px 32px -16px rgba(0, 0, 0, 0.45)'
+              }}
+              className="liquid-glass-surface mx-3.5 p-3.5 rounded-[20px] space-y-2.5"
+            >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11.5px] font-semibold flex items-center gap-1.5">
               <KeyRound size={12.5} style={{ color: 'var(--accent-primary)' }} />
@@ -2618,7 +3128,9 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               />
             </div>
           ) : null}
-        </form>
+            </form>
+          </div>
+        </div>
       )}
 
       {/* ==================== MAIN STREAM OR HOMSCREEN-STYLE BENTO WELCOME ==================== */}

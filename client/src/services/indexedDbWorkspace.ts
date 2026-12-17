@@ -120,8 +120,12 @@ export function detectLanguageFromName(fileName: string): SupportedLanguage {
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.py')) return 'python';
   if (lower.endsWith('.c')) return 'c';
+  if (lower.endsWith('.java')) return 'java';
+  if (lower.endsWith('.cs')) return 'csharp';
+  if (lower.endsWith('.sql')) return 'sql';
   if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
   if (lower.endsWith('.css')) return 'css';
+  if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'typescript';
   if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.jsx')) return 'javascript';
   if (lower.endsWith('.json')) return 'json';
   if (lower.endsWith('.md')) return 'markdown';

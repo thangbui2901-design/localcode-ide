@@ -115,7 +115,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
         {/* Top Pill: Workspace & Navigation — Borderless Soft Bento Capsule */}
         <div
           style={pillContainerStyle}
-          className="vscode-activity-group rounded-2xl p-1 sm:p-1.5"
+          className="liquid-glass-surface vscode-activity-group rounded-2xl p-1 sm:p-1.5"
         >
           <div className="relative flex flex-col items-center gap-1">
             <div
@@ -177,7 +177,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
         {/* Middle Pill: iPad Pro Workspace Tools — Borderless Soft Bento Capsule */}
         <div
           style={pillContainerStyle}
-          className="vscode-activity-group rounded-2xl p-1 sm:p-1.5"
+          className="liquid-glass-surface vscode-activity-group rounded-2xl p-1 sm:p-1.5"
         >
           <div className="relative flex flex-col items-center gap-1">
             <div
@@ -293,7 +293,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
       {/* Bottom Pill: Hardware Keyboard Mode & Magic Keyboard HUD — Borderless Soft Bento Capsule */}
       <div
         style={pillContainerStyle}
-        className="vscode-activity-group rounded-2xl p-1 sm:p-1.5 shrink-0"
+        className="liquid-glass-surface vscode-activity-group rounded-2xl p-1 sm:p-1.5 shrink-0"
       >
         <div className="relative flex flex-col items-center gap-1">
           <div

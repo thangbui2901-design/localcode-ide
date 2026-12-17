@@ -22,6 +22,24 @@ import {
   stopNativeLocalWebServer,
   updateNativeLocalWebServerFiles
 } from '../utils/nativeIpadBridge';
+import {
+  ensureTsJsxTranspilerLoaded,
+  isTsJsxTranspilerReady,
+  needsTsOrJsxTranspile,
+  transpileTsOrJsxSync
+} from '../utils/tsJsxTranspiler';
+
+const REACT_BARE_IMPORTS: Record<string, string> = {
+  react: 'https://esm.sh/react@18.3.1',
+  'react/jsx-runtime': 'https://esm.sh/react@18.3.1/jsx-runtime',
+  'react/jsx-dev-runtime': 'https://esm.sh/react@18.3.1/jsx-runtime',
+  'react-dom': 'https://esm.sh/react-dom@18.3.1',
+  'react-dom/client': 'https://esm.sh/react-dom@18.3.1/client'
+};
+
+const REACT_IMPORT_MAP_SCRIPT = `<script type="importmap">${JSON.stringify({
+  imports: REACT_BARE_IMPORTS
+})}</script>`;
 
 export type PreviewViewport = 'desktop' | 'tablet' | 'mobile';
 
@@ -61,9 +79,19 @@ function lookupWorkspaceFile(
   baseDir: string,
   fileMap: Map<string, WorkspaceFile>
 ): WorkspaceFile | undefined {
-  const resolved = resolveRelativePath(rawUrl, baseDir);
-  const rootFallback = resolveRelativePath(rawUrl, '');
-  return fileMap.get(resolved) || fileMap.get(rootFallback);
+  const candidates = [
+    resolveRelativePath(rawUrl, baseDir),
+    resolveRelativePath(rawUrl, '')
+  ];
+  const exts = ['', '.tsx', '.ts', '.jsx', '.js', '/index.tsx', '/index.ts', '/index.jsx', '/index.js'];
+  for (const base of candidates) {
+    if (!base) continue;
+    for (const ext of exts) {
+      const hit = fileMap.get(`${base}${ext}`);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
 }
 
 /** Phân giải đệ quy @import và url(...) trong CSS (chống lặp vô hạn) */
@@ -112,27 +140,74 @@ function escapeInlineScript(jsCode: string): string {
   return jsCode.replace(/<\/(script)/gi, '<\\/$1');
 }
 
-/** Tạo bộ phân giải ES Module (import / export) sang Blob URL cho Live Preview */
-function createJsModuleBundler(fileMap: Map<string, WorkspaceFile>) {
-  const blobCache = new Map<string, string>();
+const NPM_SPECIFIER_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*(?:\/.*)?$/i;
+
+function resolveNpmEsmUrl(spec: string, withReactDeps: boolean): string | null {
+  if (!spec || spec.startsWith('.') || spec.startsWith('/')) return null;
+  if (/^(https?:|data:|blob:)/i.test(spec)) return null;
+  if (REACT_BARE_IMPORTS[spec]) return REACT_BARE_IMPORTS[spec];
+  if (!NPM_SPECIFIER_RE.test(spec)) return null;
+  const encoded = spec.replace(/\s+/g, '');
+  if (withReactDeps) {
+    const sep = encoded.includes('?') ? '&' : '?';
+    return `https://esm.sh/${encoded}${sep}deps=react@18.3.1,react-dom@18.3.1`;
+  }
+  return `https://esm.sh/${encoded}`;
+}
+
+/** Build a tiny ES module that injects/updates a <style data-source="..."> tag (enables Vite-style `import './styles.css'` + CSS Hot-Reload!) */
+function buildCssImportModuleDataUrl(
+  cssFile: WorkspaceFile,
+  fileMap: Map<string, WorkspaceFile>
+): string {
+  const slash = cssFile.path.lastIndexOf('/');
+  const cssDir = slash >= 0 ? cssFile.path.slice(0, slash) : '';
+  const resolvedCss = resolveCssContent(cssFile.content, cssDir, fileMap, new Set([cssFile.path]));
+  const modCode = [
+    `const __path = ${JSON.stringify(cssFile.path)};`,
+    `const __css = ${JSON.stringify(resolvedCss)};`,
+    `let __style = null;`,
+    `const __nodes = document.querySelectorAll('style[data-source]');`,
+    `for (let i = 0; i < __nodes.length; i++) { if (__nodes[i].getAttribute('data-source') === __path) { __style = __nodes[i]; break; } }`,
+    `if (!__style) { __style = document.createElement('style'); __style.setAttribute('data-source', __path); document.head.appendChild(__style); }`,
+    `__style.textContent = __css;`,
+    `export default __css;`
+  ].join('\n');
+  return `data:text/javascript;charset=utf-8,${encodeURIComponent(modCode)}`;
+}
+
+/** Tạo bộ phân giải ES Module (import / export) sang Data URL an toàn trong iframe sandbox tách biệt origin */
+function createJsModuleBundler(fileMap: Map<string, WorkspaceFile>, withReactDeps: boolean) {
+  const urlCache = new Map<string, string>();
   const visiting = new Set<string>();
   const createdUrls: string[] = [];
 
   const transformJsCode = (code: string, baseDir: string): string => {
     const resolveSpecifier = (spec: string): string | null => {
       if (!spec || /^(https?:|data:|blob:)/i.test(spec)) return null;
-      const matched = lookupWorkspaceFile(spec, baseDir, fileMap);
-      if (!matched) return null;
+      if (REACT_BARE_IMPORTS[spec]) return REACT_BARE_IMPORTS[spec];
 
-      if (matched.language === 'javascript') {
-        return getJsBlobUrl(matched);
+      const isLocalPath = spec.startsWith('.') || spec.startsWith('/');
+      const matched = lookupWorkspaceFile(spec, baseDir, fileMap);
+      if (matched) {
+        if (matched.language === 'javascript' || matched.language === 'typescript') {
+          return getJsBlobUrl(matched);
+        }
+        if (matched.language === 'css') {
+          return buildCssImportModuleDataUrl(matched, fileMap);
+        }
+        if (matched.language === 'json') {
+          const jsonModuleCode = `export default ${matched.content};\n`;
+          return `data:text/javascript;charset=utf-8,${encodeURIComponent(jsonModuleCode)}`;
+        }
+        if (matched.language === 'asset' && matched.content.startsWith('data:')) {
+          const assetMod = `export default ${JSON.stringify(matched.content)};\n`;
+          return `data:text/javascript;charset=utf-8,${encodeURIComponent(assetMod)}`;
+        }
       }
-      if (matched.language === 'json') {
-        const jsonModuleCode = `export default ${matched.content};\n`;
-        const jsonBlob = new Blob([jsonModuleCode], { type: 'application/javascript;charset=utf-8' });
-        const jsonUrl = URL.createObjectURL(jsonBlob);
-        createdUrls.push(jsonUrl);
-        return jsonUrl;
+
+      if (!isLocalPath) {
+        return resolveNpmEsmUrl(spec, withReactDeps);
       }
       return null;
     };
@@ -159,19 +234,20 @@ function createJsModuleBundler(fileMap: Map<string, WorkspaceFile>) {
   };
 
   const getJsBlobUrl = (jsFile: WorkspaceFile): string => {
-    const cached = blobCache.get(jsFile.path);
+    const cached = urlCache.get(jsFile.path);
     if (cached) return cached;
     if (visiting.has(jsFile.path)) return '';
 
     visiting.add(jsFile.path);
     const slash = jsFile.path.lastIndexOf('/');
     const jsDir = slash >= 0 ? jsFile.path.slice(0, slash) : '';
-    const transformed = transformJsCode(jsFile.content, jsDir);
+    const compiled = needsTsOrJsxTranspile(jsFile.name)
+      ? transpileTsOrJsxSync(jsFile.content, jsFile.name).code
+      : jsFile.content;
+    const transformed = transformJsCode(compiled, jsDir);
 
-    const blob = new Blob([transformed], { type: 'application/javascript;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    createdUrls.push(url);
-    blobCache.set(jsFile.path, url);
+    const url = `data:text/javascript;charset=utf-8,${encodeURIComponent(transformed)}`;
+    urlCache.set(jsFile.path, url);
     visiting.delete(jsFile.path);
     return url;
   };
@@ -179,10 +255,11 @@ function createJsModuleBundler(fileMap: Map<string, WorkspaceFile>) {
   return { getJsBlobUrl, transformJsCode, createdUrls };
 }
 
-/** Đóng gói mã JS thành Data URL (dùng khi xuất 1 tệp HTML độc lập để không phụ thuộc Blob URL tạm thời) */
+/** Đóng gói mã JS/TS/TSX thành Data URL (dùng khi xuất 1 tệp HTML độc lập để không phụ thuộc Blob URL tạm thời) */
 function createStandaloneJsDataUrl(
   jsFile: WorkspaceFile,
   fileMap: Map<string, WorkspaceFile>,
+  withReactDeps: boolean,
   visiting: Set<string> = new Set()
 ): string {
   if (visiting.has(jsFile.path)) return '';
@@ -193,20 +270,38 @@ function createStandaloneJsDataUrl(
 
   const resolveExportSpecifier = (spec: string): string | null => {
     if (!spec || /^(https?:|data:|blob:)/i.test(spec)) return null;
-    const matched = lookupWorkspaceFile(spec, baseDir, fileMap);
-    if (!matched) return null;
+    if (REACT_BARE_IMPORTS[spec]) return REACT_BARE_IMPORTS[spec];
 
-    if (matched.language === 'javascript') {
-      return createStandaloneJsDataUrl(matched, fileMap, new Set(visiting));
+    const isLocalPath = spec.startsWith('.') || spec.startsWith('/');
+    const matched = lookupWorkspaceFile(spec, baseDir, fileMap);
+    if (matched) {
+      if (matched.language === 'javascript' || matched.language === 'typescript') {
+        return createStandaloneJsDataUrl(matched, fileMap, withReactDeps, new Set(visiting));
+      }
+      if (matched.language === 'css') {
+        return buildCssImportModuleDataUrl(matched, fileMap);
+      }
+      if (matched.language === 'json') {
+        const jsonCode = `export default ${matched.content};\n`;
+        return `data:application/javascript;charset=utf-8,${encodeURIComponent(jsonCode)}`;
+      }
+      if (matched.language === 'asset' && matched.content.startsWith('data:')) {
+        const assetCode = `export default ${JSON.stringify(matched.content)};\n`;
+        return `data:application/javascript;charset=utf-8,${encodeURIComponent(assetCode)}`;
+      }
     }
-    if (matched.language === 'json') {
-      const jsonCode = `export default ${matched.content};\n`;
-      return `data:application/javascript;charset=utf-8,${encodeURIComponent(jsonCode)}`;
+
+    if (!isLocalPath) {
+      return resolveNpmEsmUrl(spec, withReactDeps);
     }
     return null;
   };
 
-  let out = jsFile.content.replace(
+  const compiled = needsTsOrJsxTranspile(jsFile.name)
+    ? transpileTsOrJsxSync(jsFile.content, jsFile.name).code
+    : jsFile.content;
+
+  let out = compiled.replace(
     /(\b(?:import|export)\b[^;'"]*?\bfrom\s*)(['"])([^'"]+)\2/g,
     (full, prefix, quote, spec) => {
       const mapped = resolveExportSpecifier(spec);
@@ -230,7 +325,17 @@ function buildBundledHtml(
   const fileMap = new Map<string, WorkspaceFile>();
   allFiles.forEach((f) => fileMap.set(f.path, f));
 
-  const { getJsBlobUrl, transformJsCode, createdUrls } = createJsModuleBundler(fileMap);
+  const usesReactOrTsx = allFiles.some(
+    (f) =>
+      /\.(?:tsx|jsx)$/i.test(f.name) ||
+      ((f.language === 'javascript' || f.language === 'typescript') &&
+        /from\s+['"]react(?:-dom)?(?:\/client)?['"]/.test(f.content))
+  );
+
+  const { getJsBlobUrl, transformJsCode, createdUrls } = createJsModuleBundler(
+    fileMap,
+    usesReactOrTsx
+  );
 
   const virtualAssets: Record<string, { content: string; mime: string }> = {};
   allFiles.forEach((f) => {
@@ -334,11 +439,110 @@ function buildBundledHtml(
     }, '*');
   }, true);
 
+  function showPreviewErrorOverlay(title, detail) {
+    try {
+      var mount = function () {
+        var existing = document.getElementById('__lc_error_overlay__');
+        if (existing) existing.remove();
+        var wrap = document.createElement('div');
+        wrap.id = '__lc_error_overlay__';
+        wrap.setAttribute('style', 'position:fixed;inset:0;z-index:2147483647;background:rgba(12,14,22,0.82);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);display:flex;align-items:center;justify-content:center;padding:20px;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif;');
+        var card = document.createElement('div');
+        card.setAttribute('style', 'width:100%;max-width:560px;background:linear-gradient(160deg,rgba(32,20,28,0.96),rgba(17,19,28,0.98));color:#f8fafc;border-radius:20px;box-shadow:0 24px 60px -12px rgba(0,0,0,0.65),inset 0 1px 0 rgba(255,255,255,0.08);padding:20px 22px;overflow:hidden;');
+        var hdr = document.createElement('div');
+        hdr.setAttribute('style', 'display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;');
+        var badgeWrap = document.createElement('div');
+        badgeWrap.setAttribute('style', 'display:flex;align-items:center;gap:8px;min-width:0;');
+        var dot = document.createElement('span');
+        dot.setAttribute('style', 'width:9px;height:9px;border-radius:999px;background:#fb7185;box-shadow:0 0 12px #fb7185;flex-shrink:0;');
+        var ttl = document.createElement('div');
+        ttl.textContent = title || 'Preview Error';
+        ttl.setAttribute('style', 'font-size:13px;font-weight:700;color:#fda4af;letter-spacing:-0.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;');
+        badgeWrap.appendChild(dot);
+        badgeWrap.appendChild(ttl);
+        var btn = document.createElement('button');
+        btn.textContent = '✕';
+        btn.setAttribute('style', 'width:26px;height:26px;border-radius:999px;border:none;background:rgba(255,255,255,0.08);color:#cbd5e1;cursor:pointer;font-size:12px;flex-shrink:0;');
+        btn.onclick = function () { wrap.remove(); };
+        hdr.appendChild(badgeWrap);
+        hdr.appendChild(btn);
+        var pre = document.createElement('pre');
+        pre.textContent = String(detail || '');
+        pre.setAttribute('style', 'margin:0;padding:12px 14px;border-radius:14px;background:rgba(0,0,0,0.4);color:#fecdd3;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-word;max-height:52vh;overflow:auto;');
+        var hint = document.createElement('div');
+        hint.textContent = 'Sửa lỗi trong Editor — Live Preview sẽ tự động cập nhật lại ngay.';
+        hint.setAttribute('style', 'margin-top:10px;font-size:11px;color:#94a3b8;');
+        card.appendChild(hdr);
+        card.appendChild(pre);
+        card.appendChild(hint);
+        wrap.appendChild(card);
+        (document.body || document.documentElement).appendChild(wrap);
+      };
+      if (document.body) mount();
+      else document.addEventListener('DOMContentLoaded', mount, { once: true });
+    } catch (err) {}
+  }
+
+  window.__lcReportPreviewError = function (fileName, message) {
+    showPreviewErrorOverlay('Compile Error · ' + (fileName || 'TS/JSX'), message);
+  };
+
   window.addEventListener('error', function (e) {
-    send('error', ['[Runtime Error] ' + e.message + (e.lineno ? ' (dòng ' + e.lineno + ')' : '')]);
+    var msg = (e.message || 'Unknown error') + (e.lineno ? ' (dòng ' + e.lineno + ')' : '');
+    send('error', ['[Runtime Error] ' + msg]);
+    showPreviewErrorOverlay('Runtime Error', e.error && e.error.stack ? e.error.stack : msg);
   });
   window.addEventListener('unhandledrejection', function (e) {
+    var reasonText = e.reason && e.reason.stack ? e.reason.stack : (e.reason && e.reason.message ? e.reason.message : String(e.reason));
     send('error', ['[Promise Error] ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason))]);
+    showPreviewErrorOverlay('Unhandled Promise Rejection', reasonText);
+  });
+
+  // Safe postMessage bridge for CSS Hot Reload & Scroll Sync (works inside strict opaque sandbox)
+  var scrollTimer = null;
+  window.addEventListener('scroll', function () {
+    if (scrollTimer) return;
+    scrollTimer = window.setTimeout(function () {
+      scrollTimer = null;
+      try {
+        window.parent.postMessage({
+          source: 'localcode-live-preview',
+          action: 'scroll',
+          x: window.scrollX || 0,
+          y: window.scrollY || 0
+        }, '*');
+      } catch (err) {}
+    }, 140);
+  }, { passive: true });
+
+  window.addEventListener('message', function (e) {
+    var msg = e.data;
+    if (!msg || msg.source !== 'localcode-host') return;
+    if (msg.action === 'restore-scroll') {
+      try { window.scrollTo(Number(msg.x) || 0, Number(msg.y) || 0); } catch (err) {}
+      return;
+    }
+    if (msg.action === 'css-hot' && Array.isArray(msg.updates)) {
+      var updatedAny = false;
+      var styles = document.querySelectorAll('style[data-source]');
+      for (var i = 0; i < msg.updates.length; i++) {
+        var u = msg.updates[i];
+        for (var j = 0; j < styles.length; j++) {
+          if (styles[j].getAttribute('data-source') === u.path && styles[j].textContent !== u.css) {
+            styles[j].textContent = u.css;
+            updatedAny = true;
+          }
+        }
+      }
+      if (updatedAny) {
+        try {
+          window.parent.postMessage({
+            source: 'localcode-live-preview',
+            action: 'css-hot-ack'
+          }, '*');
+        } catch (err) {}
+      }
+    }
   });
 })();
 </script>`;
@@ -355,10 +559,11 @@ function buildBundledHtml(
       .join('\n');
 
     const jsBlocks = allFiles
-      .filter((f) => f.language === 'javascript')
+      .filter((f) => f.language === 'javascript' || f.language === 'typescript')
       .map((f) => {
         if (standaloneExport) {
-          return `<script type="module">\n${escapeInlineScript(f.content)}\n</script>`;
+          const dataUrl = createStandaloneJsDataUrl(f, fileMap, usesReactOrTsx);
+          return `<script type="module" src="${dataUrl}"></script>`;
         }
         const blobUrl = getJsBlobUrl(f);
         return `<script type="module" data-source="${f.path}" src="${blobUrl}"></script>`;
@@ -372,11 +577,16 @@ function buildBundledHtml(
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Live Preview</title>
+  ${usesReactOrTsx ? REACT_IMPORT_MAP_SCRIPT : ''}
   ${bridgeScript}
   ${cssBlocks}
 </head>
-<body style="font-family: system-ui, sans-serif; padding: 20px;">
-  <p style="opacity: 0.7; font-size: 13px;">Đang chạy xem trước trực tiếp (tạo thêm tệp <b>index.html</b> để thiết kế giao diện đầy đủ).</p>
+<body style="font-family: system-ui, sans-serif; margin: 0; padding: ${usesReactOrTsx ? '0' : '20px'};">
+  <div id="root">${
+    usesReactOrTsx
+      ? ''
+      : '<p style="opacity: 0.7; font-size: 13px;">Đang chạy xem trước trực tiếp (tạo thêm tệp <b>index.html</b> để thiết kế giao diện đầy đủ).</p>'
+  }</div>
   ${jsBlocks}
 </body>
 </html>`,
@@ -427,16 +637,17 @@ function buildBundledHtml(
         const matched = lookupWorkspaceFile(src, baseDir, fileMap);
         if (!matched) return full;
 
-        const hasModuleSyntax = /\b(?:import|export)\b/.test(matched.content);
+        const needsTranspile = needsTsOrJsxTranspile(matched.name);
+        const hasModuleSyntax = needsTranspile || /\b(?:import|export)\b/.test(matched.content);
 
-        // Khi xuất 1 tệp HTML độc lập: nhúng trực tiếp code JS vào thẻ <script> (hoặc data: URL nếu có import)
+        // Khi xuất 1 tệp HTML độc lập: nhúng trực tiếp code JS vào thẻ <script> (hoặc data: URL nếu có import / TS / JSX)
         if (standaloneExport) {
           const cleanAttrs = attrs.replace(srcMatch[0], '').trim();
           const typeAttr = !isModuleAttr && hasModuleSyntax ? ' type="module"' : '';
           const attrString = `${typeAttr}${cleanAttrs ? ` ${cleanAttrs}` : ''}`;
 
           if (hasModuleSyntax) {
-            const dataUrl = createStandaloneJsDataUrl(matched, fileMap);
+            const dataUrl = createStandaloneJsDataUrl(matched, fileMap, usesReactOrTsx);
             return `<script${attrString} src="${dataUrl}"></script>`;
           }
           return `<script${attrString}>\n${escapeInlineScript(matched.content)}\n</script>`;
@@ -473,11 +684,19 @@ function buildBundledHtml(
     return `<style${attrs}>${resolvedInlineCss}</style>`;
   });
 
-  if (bridgeScript) {
+  const hasImportMap = /type\s*=\s*["']?importmap["']?/i.test(html);
+  const headInject = [
+    usesReactOrTsx && !hasImportMap ? REACT_IMPORT_MAP_SCRIPT : '',
+    bridgeScript
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  if (headInject) {
     if (/<head[^>]*>/i.test(html)) {
-      html = html.replace(/<head[^>]*>/i, (m) => `${m}\n${bridgeScript}`);
+      html = html.replace(/<head[^>]*>/i, (m) => `${m}\n${headInject}`);
     } else {
-      html = `${bridgeScript}\n${html}`;
+      html = `${headInject}\n${html}`;
     }
   }
 
@@ -503,6 +722,23 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
   const [cssHotFlashed, setCssHotFlashed] = useState(false);
   const [navigatedPath, setNavigatedPath] = useState<string | null>(null);
   const [nativeServerInfo, setNativeServerInfo] = useState<{ port: number; url: string } | null>(null);
+  const [transpilerReady, setTranspilerReady] = useState<boolean>(() => isTsJsxTranspilerReady());
+
+  const hasTsOrJsxFiles = useMemo(
+    () => files.some((f) => needsTsOrJsxTranspile(f.name)),
+    [files]
+  );
+
+  useEffect(() => {
+    if (!hasTsOrJsxFiles || transpilerReady) return;
+    let cancelled = false;
+    void ensureTsJsxTranspilerLoaded().then((ok) => {
+      if (!cancelled && ok) setTranspilerReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasTsOrJsxFiles, transpilerReady]);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const assetInputRef = useRef<HTMLInputElement | null>(null);
@@ -558,7 +794,23 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
 
   useEffect(() => {
     const handleMessage = (e: MessageEvent) => {
+      if (e.source !== iframeRef.current?.contentWindow) return;
       if (e.data?.source !== 'localcode-live-preview') return;
+
+      if (e.data.action === 'scroll') {
+        savedScrollRef.current = {
+          x: Number(e.data.x) || 0,
+          y: Number(e.data.y) || 0
+        };
+        return;
+      }
+
+      if (e.data.action === 'css-hot-ack') {
+        setCssHotFlashed(true);
+        if (hotFlashTimerRef.current) window.clearTimeout(hotFlashTimerRef.current);
+        hotFlashTimerRef.current = window.setTimeout(() => setCssHotFlashed(false), 1100);
+        return;
+      }
 
       if (e.data.action === 'navigate') {
         const rawHref = String(e.data.href || '');
@@ -628,16 +880,8 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
   }, [files, targetHtmlFile?.path, nativeServerInfo?.port]);
 
   useEffect(() => {
+    if (hasTsOrJsxFiles && !transpilerReady) return;
     const timer = window.setTimeout(() => {
-      try {
-        const win = iframeRef.current?.contentWindow;
-        if (win) {
-          savedScrollRef.current = { x: win.scrollX || 0, y: win.scrollY || 0 };
-        }
-      } catch {
-        // Bỏ qua nếu iframe chưa sẵn sàng
-      }
-
       const prevUrls = activeBlobUrlsRef.current;
       const { html, blobUrls } = buildBundledHtml(targetHtmlFile, filesRef.current, false);
       activeBlobUrlsRef.current = blobUrls;
@@ -652,45 +896,36 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
     }, 220);
 
     return () => window.clearTimeout(timer);
-  }, [structuralSignature, targetHtmlFile]);
+  }, [structuralSignature, targetHtmlFile, hasTsOrJsxFiles, transpilerReady]);
 
   useEffect(() => {
     if (!debouncedHtml) return;
     if (lastStructuralSigRef.current !== structuralSignature) return;
 
     const timer = window.setTimeout(() => {
-      const doc = iframeRef.current?.contentDocument;
-      if (!doc) return;
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
 
       const currentFiles = filesRef.current;
       const fileMap = new Map<string, WorkspaceFile>();
       currentFiles.forEach((f) => fileMap.set(f.path, f));
 
-      let updatedAny = false;
-      currentFiles
+      const updates = currentFiles
         .filter((f) => f.language === 'css')
-        .forEach((cssFile) => {
-          const styleEl = doc.querySelector(`style[data-source="${CSS.escape(cssFile.path)}"]`);
-          if (styleEl) {
-            const slash = cssFile.path.lastIndexOf('/');
-            const cssDir = slash >= 0 ? cssFile.path.slice(0, slash) : '';
-            const resolvedCss = resolveCssContent(
-              cssFile.content,
-              cssDir,
-              fileMap,
-              new Set([cssFile.path])
-            );
-            if (styleEl.textContent !== resolvedCss) {
-              styleEl.textContent = resolvedCss;
-              updatedAny = true;
-            }
-          }
+        .map((cssFile) => {
+          const slash = cssFile.path.lastIndexOf('/');
+          const cssDir = slash >= 0 ? cssFile.path.slice(0, slash) : '';
+          const resolvedCss = resolveCssContent(
+            cssFile.content,
+            cssDir,
+            fileMap,
+            new Set([cssFile.path])
+          );
+          return { path: cssFile.path, css: resolvedCss };
         });
 
-      if (updatedAny) {
-        setCssHotFlashed(true);
-        if (hotFlashTimerRef.current) window.clearTimeout(hotFlashTimerRef.current);
-        hotFlashTimerRef.current = window.setTimeout(() => setCssHotFlashed(false), 1100);
+      if (updates.length > 0) {
+        win.postMessage({ source: 'localcode-host', action: 'css-hot', updates }, '*');
       }
     }, 120);
 
@@ -703,7 +938,7 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
       const win = iframeRef.current?.contentWindow;
       const { x, y } = savedScrollRef.current;
       if (win && (x > 0 || y > 0)) {
-        win.scrollTo(x, y);
+        win.postMessage({ source: 'localcode-host', action: 'restore-scroll', x, y }, '*');
       }
     } catch {
       // Bỏ qua
@@ -959,7 +1194,7 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
             title="Live Server Preview"
             srcDoc={debouncedHtml}
             onLoad={handleIframeLoad}
-            sandbox="allow-scripts allow-forms allow-modals allow-popups allow-same-origin"
+            sandbox="allow-scripts allow-forms allow-modals allow-popups"
             style={
               deviceDimensions
                 ? {

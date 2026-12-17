@@ -14,6 +14,7 @@ import {
 import { EditorSettings, SupportedLanguage, WorkspaceFile } from '../types/ide';
 import { getAllSnippets } from '../services/snippetsStore';
 import { formatCodeAsync } from '../services/codeFormatter';
+import { registerCurriculumLanguageCompletions } from '../utils/languageCompletions';
 import { useI18n } from '../utils/i18n';
 import { hapticLight } from '../utils/iosNative';
 
@@ -82,17 +83,48 @@ function ensureMonacoWebAndCppSupport() {
         target: tsLang.ScriptTarget.ES2020,
         allowNonTsExtensions: true,
         allowJs: true,
-        checkJs: false
+        checkJs: false,
+        jsx: tsLang.JsxEmit.ReactJSX
       });
       tsLang.javascriptDefaults.setEagerModelSync(true);
+    }
+    if (tsLang?.typescriptDefaults) {
+      tsLang.typescriptDefaults.setCompilerOptions({
+        target: tsLang.ScriptTarget.ES2020,
+        module: tsLang.ModuleKind.ESNext,
+        moduleResolution: tsLang.ModuleResolutionKind.NodeJs,
+        allowNonTsExtensions: true,
+        jsx: tsLang.JsxEmit.ReactJSX,
+        esModuleInterop: true,
+        allowSyntheticDefaultImports: true
+      });
+      // Keep syntax errors highlighted, disable unresolved-module semantic squiggles (no local node_modules in browser)
+      tsLang.typescriptDefaults.setDiagnosticsOptions({
+        noSemanticValidation: true,
+        noSyntaxValidation: false
+      });
+      tsLang.typescriptDefaults.setEagerModelSync(true);
     }
   } catch {
     // Bỏ qua nếu worker chưa sẵn sàng
   }
 
-  // Đăng ký nhà cung cấp Snippet IntelliSense động cho C/C++, Python, HTML, CSS, JS
+  registerCurriculumLanguageCompletions();
+
+  // Đăng ký nhà cung cấp Snippet IntelliSense động cho C/C++, Python, Java, C#, SQL, Web & TS
   try {
-    const snippetLangs = ['cpp', 'c', 'python', 'html', 'css', 'javascript'] as const;
+    const snippetLangs = [
+      'cpp',
+      'c',
+      'python',
+      'java',
+      'csharp',
+      'sql',
+      'html',
+      'css',
+      'javascript',
+      'typescript'
+    ] as const;
     for (const monacoLang of snippetLangs) {
       monaco.languages.registerCompletionItemProvider(monacoLang, {
         provideCompletionItems(model, position) {
@@ -103,9 +135,17 @@ function ensureMonacoWebAndCppSupport() {
             startColumn: word.startColumn,
             endColumn: word.endColumn
           };
-          const mappedLang = monacoLang === 'c' ? 'cpp' : monacoLang;
+          const mappedLang =
+            monacoLang === 'c'
+              ? 'cpp'
+              : monacoLang === 'typescript'
+                ? 'javascript'
+                : monacoLang;
           const matching = getAllSnippets().filter(
-            (s) => s.language === 'all' || s.language === mappedLang
+            (s) =>
+              s.language === 'all' ||
+              s.language === mappedLang ||
+              s.language === monacoLang
           );
           return {
             suggestions: matching.map((s) => ({
@@ -129,9 +169,21 @@ function ensureMonacoWebAndCppSupport() {
     // Bỏ qua nếu đã đăng ký
   }
 
-  // Đăng ký bộ Format Code offline (Shift+Alt+F / Format Document) dùng Prettier cho Web & bộ chuẩn cho C++/Python
+  // Đăng ký bộ Format Code offline (Shift+Alt+F / Format Document)
   try {
-    const formattableLangs = ['cpp', 'c', 'python', 'html', 'css', 'javascript', 'json'] as const;
+    const formattableLangs = [
+      'cpp',
+      'c',
+      'python',
+      'java',
+      'csharp',
+      'sql',
+      'html',
+      'css',
+      'javascript',
+      'typescript',
+      'json'
+    ] as const;
     for (const monacoLang of formattableLangs) {
       monaco.languages.registerDocumentFormattingEditProvider(monacoLang, {
         async provideDocumentFormattingEdits(model, options) {
@@ -158,6 +210,12 @@ function mapToMonacoLanguage(lang: SupportedLanguage): string {
       return 'c';
     case 'python':
       return 'python';
+    case 'java':
+      return 'java';
+    case 'csharp':
+      return 'csharp';
+    case 'sql':
+      return 'sql';
     case 'markdown':
       return 'markdown';
     case 'plaintext':
@@ -168,6 +226,8 @@ function mapToMonacoLanguage(lang: SupportedLanguage): string {
       return 'css';
     case 'javascript':
       return 'javascript';
+    case 'typescript':
+      return 'typescript';
     case 'json':
       return 'json';
     default:

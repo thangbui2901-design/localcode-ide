@@ -27,7 +27,8 @@ import {
   LogOut,
   Folder,
   Trash2,
-  Copy
+  Copy,
+  ShieldAlert
 } from 'lucide-react';
 import { FileNode, WorkspaceFile } from '../../types/ide';
 import { AiSettings } from '../../services/geminiAi';
@@ -79,6 +80,105 @@ import type { GitConflictApplyPayload } from './GitConflictResolverModal';
 
 const GitConflictResolverModal = React.lazy(() => import('./GitConflictResolverModal'));
 
+/** 2-way elastic spring reveal drawer matching PiP / Timer / QuickTheme morph physics */
+const GitSpringDrawer: React.FC<{
+  open: boolean;
+  className?: string;
+  children: React.ReactNode;
+}> = ({ open, className = '', children }) => {
+  const [mounted, setMounted] = useState(open);
+  const [expanded, setExpanded] = useState(open);
+  const [height, setHeight] = useState<number>(0);
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  const unmountRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      if (unmountRef.current) {
+        window.clearTimeout(unmountRef.current);
+        unmountRef.current = null;
+      }
+      setMounted(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        if (innerRef.current && innerRef.current.scrollHeight > 0) {
+          setHeight(innerRef.current.scrollHeight);
+        }
+        raf2 = window.requestAnimationFrame(() => setExpanded(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+
+    if (mounted) {
+      if (innerRef.current && innerRef.current.scrollHeight > 0) {
+        setHeight(innerRef.current.scrollHeight);
+      }
+      const raf = window.requestAnimationFrame(() => setExpanded(false));
+      unmountRef.current = window.setTimeout(() => {
+        unmountRef.current = null;
+        setMounted(false);
+      }, 320);
+      return () => {
+        window.cancelAnimationFrame(raf);
+        if (unmountRef.current) {
+          window.clearTimeout(unmountRef.current);
+          unmountRef.current = null;
+        }
+      };
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    const el = innerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      if (el.scrollHeight > 0) setHeight(el.scrollHeight);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mounted]);
+
+  if (!mounted) return null;
+
+  return (
+    <div
+      style={{
+        height: expanded ? `${height}px` : '0px',
+        opacity: expanded ? 1 : 0,
+        marginTop: expanded ? undefined : '0px',
+        marginBottom: expanded ? undefined : '0px',
+        overflow: 'hidden',
+        transition: expanded
+          ? 'height 0.4s cubic-bezier(0.32, 1.14, 0.38, 1), opacity 0.22s ease, margin 0.32s cubic-bezier(0.22, 1, 0.36, 1)'
+          : 'height 0.28s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.16s ease, margin 0.26s cubic-bezier(0.32, 0.72, 0, 1)'
+      }}
+      className={`shrink-0 ${className}`}
+    >
+      <div
+        ref={innerRef}
+        style={{
+          transform: expanded
+            ? 'scale(1) translate3d(0, 0, 0)'
+            : 'scale(0.92) translate3d(0, -10px, 0)',
+          filter: expanded ? 'blur(0px)' : 'blur(5px)',
+          transformOrigin: 'top center',
+          transition: expanded
+            ? 'transform 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.03s, filter 0.24s ease 0.03s'
+            : 'transform 0.22s cubic-bezier(0.32, 0.72, 0, 1), filter 0.16s ease'
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+};
+
 interface GitHubPanelProps {
   files: WorkspaceFile[];
   tree: FileNode[];
@@ -93,6 +193,63 @@ interface GitHubPanelProps {
   onNotify: (message: string, tone?: 'success' | 'info' | 'error') => void;
   onClose: () => void;
   isSheet?: boolean;
+}
+
+interface SecretScanFinding {
+  remotePath: string;
+  kind: string;
+  preview: string;
+}
+
+const SECRET_PATTERNS: Array<{ label: string; regex: RegExp }> = [
+  { label: 'Google / Gemini API Key', regex: /AIza[0-9A-Za-z_-]{35}/ },
+  {
+    label: 'GitHub Token',
+    regex: /\b(?:ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|gho_[A-Za-z0-9]{30,})\b/
+  },
+  { label: 'OpenRouter API Key', regex: /\bsk-or-v1-[A-Za-z0-9]{20,}\b/ },
+  { label: 'Anthropic API Key', regex: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/ },
+  { label: 'OpenAI / DeepSeek Key', regex: /\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b/ },
+  { label: 'Groq API Key', regex: /\bgsk_[A-Za-z0-9]{20,}\b/ },
+  { label: 'AWS Access Key', regex: /\bAKIA[0-9A-Z]{16}\b/ },
+  { label: 'Private Key Block', regex: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ }
+];
+
+const SENSITIVE_FILE_RE = /(?:^|\/)(?:\.env(?:\.[^/]+)?|id_rsa|id_ed25519|.*\.(?:pem|key|p12|keystore))$/i;
+
+function maskSecretSnippet(raw: string): string {
+  const clean = raw.trim();
+  if (clean.length <= 12) return `${clean.slice(0, 4)}••••`;
+  return `${clean.slice(0, 6)}••••${clean.slice(-4)}`;
+}
+
+function scanStagedFilesForSecrets(stagedList: GitHubFileChange[]): SecretScanFinding[] {
+  const findings: SecretScanFinding[] = [];
+  for (const item of stagedList) {
+    if (item.status === 'deleted') continue;
+    const baseName = item.remotePath.split('/').pop() || item.remotePath;
+    if (SENSITIVE_FILE_RE.test(item.remotePath) && !/\.env\.example$/i.test(baseName)) {
+      findings.push({
+        remotePath: item.remotePath,
+        kind: 'Sensitive File',
+        preview: baseName
+      });
+    }
+    const content = item.localContent || '';
+    if (!content || content.startsWith('data:')) continue;
+    for (const pat of SECRET_PATTERNS) {
+      const m = content.match(pat.regex);
+      if (m) {
+        findings.push({
+          remotePath: item.remotePath,
+          kind: pat.label,
+          preview: maskSecretSnippet(m[0])
+        });
+        break;
+      }
+    }
+  }
+  return findings;
 }
 
 function formatRelDate(iso: string, isEn: boolean): string {
@@ -146,6 +303,10 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
     message: string;
     isConflict?: boolean;
     conflictPrUrl?: string;
+  } | null>(null);
+  const [secretGuard, setSecretGuard] = useState<{
+    findings: SecretScanFinding[];
+    forcePush: boolean;
   } | null>(null);
 
   const [activeSubTab, setActiveSubTab] = useState<'changes' | 'prs' | 'history'>('changes');
@@ -662,13 +823,31 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
     );
   };
 
-  const handlePush = async (forcePush = false) => {
+  const handlePush = async (forcePush = false, bypassSecretGuard = false) => {
     if (!hasToken || !hasRepo || syncingState !== 'idle') return;
     const stagedList = changes.filter((c) => selectedPaths.has(c.remotePath));
     if (stagedList.length === 0) {
       onNotify(pick('Chưa chọn tệp nào để đẩy lên GitHub', 'Select at least one file to push'), 'info');
       return;
     }
+
+    if (!bypassSecretGuard) {
+      const detected = scanStagedFilesForSecrets(stagedList);
+      if (detected.length > 0) {
+        setSecretGuard({ findings: detected, forcePush });
+        hapticError();
+        onNotify(
+          pick(
+            `Phát hiện ${detected.length} rủi ro lộ API Key / tệp bí mật trước khi Push!`,
+            `Blocked Push: ${detected.length} potential secret(s) detected!`
+          ),
+          'error'
+        );
+        return;
+      }
+    }
+
+    setSecretGuard(null);
     const finalMsg =
       commitMessage.trim() ||
       (await generateCommitMessageFromDiff(stagedList, undefined, lang));
@@ -1081,8 +1260,16 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
 
           <button
             type="button"
-            onClick={() => setTokenEditorOpen((v) => !v)}
-            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+            onClick={() => {
+              hapticLight();
+              setTokenEditorOpen((v) => !v);
+            }}
+            style={{
+              backgroundColor: tokenEditorOpen
+                ? 'color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel-alt))'
+                : 'var(--bg-panel-alt)',
+              color: tokenEditorOpen ? 'var(--accent-primary)' : 'var(--text-secondary)'
+            }}
             className="relative w-7 h-7 rounded-full hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 flex items-center justify-center transition-all"
             title={
               hasToken
@@ -1110,16 +1297,17 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
         </div>
       </div>
 
-      {/* ==================== INLINE TOKEN DRAWER (BORDERLESS) ==================== */}
-      {tokenEditorOpen && (
+      {/* ==================== INLINE TOKEN DRAWER (2-WAY SPRING MORPH) ==================== */}
+      <GitSpringDrawer open={tokenEditorOpen}>
         <form
           onSubmit={handleConnectToken}
           style={{
             background:
-              'radial-gradient(200px circle at 10% 0%, color-mix(in srgb, var(--accent-primary) 14%, transparent), transparent 72%), var(--bg-panel-alt)',
-            boxShadow: '0 14px 32px -18px rgba(0, 0, 0, 0.5)'
+              'radial-gradient(200px circle at 10% 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 72%), var(--bg-panel-alt)',
+            border: '1px solid color-mix(in srgb, var(--text-primary) 9%, transparent)',
+            boxShadow: '0 16px 36px -18px rgba(0, 0, 0, 0.55)'
           }}
-          className="mx-3 mb-2.5 p-3.5 rounded-[20px] space-y-2.5 shrink-0 arena-stage-enter"
+          className="liquid-glass-surface mx-3 mb-2.5 p-3.5 rounded-[20px] space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11.5px] font-bold flex items-center gap-1.5">
@@ -1199,7 +1387,92 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
             )}
           </div>
         </form>
-      )}
+      </GitSpringDrawer>
+
+      {/* ==================== PRE-PUSH SECRET SCANNER GUARD ==================== */}
+      <GitSpringDrawer open={Boolean(secretGuard)}>
+        {secretGuard && (
+          <div
+            style={{
+              background:
+                'radial-gradient(240px circle at 10% 0%, rgba(245, 158, 11, 0.2), transparent 72%), color-mix(in srgb, var(--bg-panel-alt) 95%, transparent)',
+              boxShadow: '0 18px 40px -18px rgba(0, 0, 0, 0.55)'
+            }}
+            className="mx-3 mb-2.5 p-3.5 rounded-[20px] space-y-2.5 shrink-0"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-amber-400">
+                <ShieldAlert size={15} className="shrink-0" />
+                <span className="text-[12px] font-bold">
+                  {pick('Cảnh báo lộ API Key / Tệp bí mật', 'Potential Secret Detected Before Push')}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSecretGuard(null)}
+                style={{ color: 'var(--text-secondary)' }}
+                className="w-6 h-6 rounded-full hover:bg-[var(--bg-panel)] flex items-center justify-center shrink-0"
+              >
+                <X size={12} />
+              </button>
+            </div>
+
+            <div className="space-y-1 max-h-28 overflow-y-auto no-scrollbar">
+              {secretGuard.findings.map((f, idx) => (
+                <div
+                  key={`${f.remotePath}-${idx}`}
+                  style={{ backgroundColor: 'var(--bg-panel)' }}
+                  className="px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                      {f.remotePath}
+                    </div>
+                    <div className="text-[10px] text-amber-400/90">{f.kind}</div>
+                  </div>
+                  <code className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 font-mono text-[10px] shrink-0">
+                    {f.preview}
+                  </code>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const flagged = new Set(secretGuard.findings.map((f) => f.remotePath));
+                  setSelectedPaths((prev) => {
+                    const next = new Set(prev);
+                    flagged.forEach((p) => next.delete(p));
+                    return next;
+                  });
+                  setSecretGuard(null);
+                  hapticLight();
+                  onNotify(
+                    pick('Đã bỏ chọn các tệp chứa key khỏi lần Push này', 'Unstaged flagged files from this push'),
+                    'info'
+                  );
+                }}
+                style={{
+                  backgroundColor: 'var(--accent-primary)',
+                  color: '#FFFFFF'
+                }}
+                className="h-7 px-3 rounded-full text-[11px] font-bold hover:brightness-110 active:scale-95 transition-all"
+              >
+                {pick('Bỏ chọn tệp chứa key', 'Unstage Flagged Files')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handlePush(secretGuard.forcePush, true)}
+                className="h-7 px-3 rounded-full bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 text-[11px] font-semibold active:scale-95 transition-all"
+              >
+                {pick('Vẫn Push', 'Push Anyway')}
+              </button>
+            </div>
+          </div>
+        )}
+      </GitSpringDrawer>
 
       {/* ==================== ERROR / CONFLICT BANNER ==================== */}
       {errorBanner && (
@@ -1325,6 +1598,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
             <div className="flex items-center gap-1.5">
               <div className="flex-1 min-w-0">
                 <CustomSelect
+                  align="left"
                   value={hasRepo ? `${settings.owner}/${settings.repo}` : ''}
                   onChange={(fullName) => {
                     const found = repos.find((r) => r.fullName === fullName);
@@ -1366,7 +1640,10 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
 
               <button
                 type="button"
-                onClick={() => setNewRepoOpen((v) => !v)}
+                onClick={() => {
+                  hapticLight();
+                  setNewRepoOpen((v) => !v);
+                }}
                 style={{
                   backgroundColor: newRepoOpen ? 'var(--accent-primary)' : 'var(--bg-panel)',
                   color: newRepoOpen ? '#FFFFFF' : 'var(--text-secondary)'
@@ -1374,7 +1651,13 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                 className="w-7 h-7 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] active:scale-95 transition-all shrink-0"
                 title={pick('Tạo repository mới trên GitHub', 'Create new GitHub repository')}
               >
-                <Plus size={13.5} />
+                <Plus
+                  size={13.5}
+                  style={{
+                    transform: newRepoOpen ? 'rotate(45deg)' : 'rotate(0deg)',
+                    transition: 'transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1)'
+                  }}
+                />
               </button>
 
               <button
@@ -1389,12 +1672,16 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
               </button>
             </div>
 
-            {/* Inline New Repo Form */}
-            {newRepoOpen && (
+            {/* Inline New Repo Form — 2-Way Elastic Spring Popup */}
+            <GitSpringDrawer open={newRepoOpen}>
               <form
                 onSubmit={handleCreateRepo}
-                style={{ backgroundColor: 'var(--bg-panel)' }}
-                className="p-2.5 rounded-xl space-y-2 tab-content-enter"
+                style={{
+                  background:
+                    'radial-gradient(180px circle at 10% 0%, color-mix(in srgb, var(--accent-primary) 12%, transparent), transparent 72%), var(--bg-panel)',
+                  border: '1px solid color-mix(in srgb, var(--text-primary) 8%, transparent)'
+                }}
+                className="liquid-glass-surface p-2.5 rounded-[16px] space-y-2"
               >
                 <input
                   type="text"
@@ -1441,7 +1728,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                   </button>
                 </div>
               </form>
-            )}
+            </GitSpringDrawer>
 
             {/* Row 2: Branch + Workspace Scope Filter */}
             {hasRepo && (
@@ -1449,6 +1736,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                 <div className="flex items-center gap-1 min-w-0">
                   <div className="flex-1 min-w-0">
                     <CustomSelect
+                      align="left"
                       value={settings.branch}
                       onChange={(br) =>
                         onUpdateSettings({
@@ -1472,7 +1760,10 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setNewBranchOpen((v) => !v)}
+                    onClick={() => {
+                      hapticLight();
+                      setNewBranchOpen((v) => !v);
+                    }}
                     style={{
                       backgroundColor: newBranchOpen ? 'var(--accent-primary)' : 'var(--bg-panel)',
                       color: newBranchOpen ? '#FFFFFF' : 'var(--text-secondary)'
@@ -1480,7 +1771,13 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                     className="w-6 h-6 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] shrink-0 transition-colors"
                     title={pick('Tạo nhánh (Branch) mới', 'Create new branch')}
                   >
-                    <Plus size={11.5} />
+                    <Plus
+                      size={11.5}
+                      style={{
+                        transform: newBranchOpen ? 'rotate(45deg)' : 'rotate(0deg)',
+                        transition: 'transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1)'
+                      }}
+                    />
                   </button>
                 </div>
 
@@ -1546,28 +1843,35 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
               </div>
             )}
 
-            {/* Inline New Branch Form */}
-            {newBranchOpen && hasRepo && (
-              <form onSubmit={handleCreateBranch} className="flex items-center gap-1.5 tab-content-enter">
+            {/* Inline New Branch Form — 2-Way Elastic Spring Popup */}
+            <GitSpringDrawer open={newBranchOpen && hasRepo}>
+              <form
+                onSubmit={handleCreateBranch}
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--bg-panel) 85%, transparent)',
+                  border: '1px solid color-mix(in srgb, var(--text-primary) 8%, transparent)'
+                }}
+                className="p-1.5 rounded-full flex items-center gap-1.5"
+              >
                 <input
                   type="text"
                   autoFocus
                   value={newBranchName}
                   onChange={(e) => setNewBranchName(e.target.value)}
                   placeholder={pick('Tên nhánh mới (vd: dev, feat-dp)...', 'New branch name (e.g. dev)...')}
-                  style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
-                  className="flex-1 h-7 px-3 rounded-full text-[11px] outline-none select-text"
+                  style={{ color: 'var(--text-primary)' }}
+                  className="flex-1 h-6 px-2.5 bg-transparent text-[11px] outline-none select-text"
                 />
                 <button
                   type="submit"
                   disabled={creatingBranch || !newBranchName.trim()}
                   style={{ backgroundColor: 'var(--accent-primary)', color: '#FFFFFF' }}
-                  className="h-7 px-3 rounded-full text-[10.5px] font-semibold disabled:opacity-45 shrink-0"
+                  className="h-6 px-3 rounded-full text-[10.5px] font-semibold disabled:opacity-45 shrink-0"
                 >
                   {creatingBranch ? '...' : pick('Tạo', 'Create')}
                 </button>
               </form>
-            )}
+            </GitSpringDrawer>
 
             {/* Row 3: Unified Borderless Action Bar (Fetch · Pull · Pages) */}
             {hasRepo && (
@@ -1699,11 +2003,15 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
               </div>
             )}
 
-            {/* Pull Confirmation Prompt when Local Has Uncommitted Edits */}
-            {confirmPullMode === 'prompt' && (
+            {/* Pull Confirmation Prompt when Local Has Uncommitted Edits — 2-Way Elastic Spring Popup */}
+            <GitSpringDrawer open={confirmPullMode === 'prompt'}>
               <div
-                style={{ backgroundColor: 'var(--bg-panel)' }}
-                className="p-2.5 rounded-xl space-y-2 text-[11px] tab-content-enter"
+                style={{
+                  background:
+                    'radial-gradient(200px circle at 12% 0%, color-mix(in srgb, var(--accent-primary) 13%, transparent), transparent 72%), var(--bg-panel)',
+                  border: '1px solid color-mix(in srgb, var(--text-primary) 8%, transparent)'
+                }}
+                className="liquid-glass-surface p-2.5 rounded-[16px] space-y-2 text-[11px]"
               >
                 <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                   {pick(
@@ -1750,7 +2058,7 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
                   </button>
                 </div>
               </div>
-            )}
+            </GitSpringDrawer>
 
             {/* Live Progress Status */}
             {progressLabel && (

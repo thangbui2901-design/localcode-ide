@@ -105,8 +105,8 @@ function runWebViewTransitionRipple(
 
   const rootEl = document.documentElement;
   const myToken = ++activeTransitionToken;
-  const DURATION = 500;
-  const EASING = 'cubic-bezier(0.4, 0, 0.2, 1)';
+  const DURATION = 540;
+  const EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
   let finalized = false;
   const finalize = () => {
@@ -128,6 +128,7 @@ function runWebViewTransitionRipple(
       .then(() => {
         if (myToken !== activeTransitionToken) return;
         rootEl.classList.remove('theme-rippling');
+        spawnHollowAccentHalo(x, y, endRadius, accentColor);
         rootEl.animate(
           {
             clipPath: [

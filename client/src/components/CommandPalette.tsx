@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Home,
@@ -92,8 +92,16 @@ function getLangLabel(lang: SupportedLanguage | undefined, isEn: boolean): strin
       return 'C';
     case 'python':
       return 'Python';
+    case 'java':
+      return 'Java';
+    case 'csharp':
+      return 'C#';
+    case 'sql':
+      return 'SQL';
     case 'javascript':
       return 'JavaScript';
+    case 'typescript':
+      return 'TypeScript';
     case 'html':
       return 'HTML';
     case 'css':
@@ -258,8 +266,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [openSessionKey, setOpenSessionKey] = useState(0);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const listWrapRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Map<number, HTMLButtonElement | null>>(new Map());
   const closeTimerRef = useRef<number | null>(null);
+  const [pillRect, setPillRect] = useState<{ top: number; height: number; visible: boolean }>({
+    top: 0,
+    height: 44,
+    visible: false
+  });
 
   const isApplePlatform =
     typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || '');
@@ -371,6 +385,27 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   }, [selectedIndex, open]);
 
+  useLayoutEffect(() => {
+    if (!open || allItems.length === 0) {
+      setPillRect((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+      return;
+    }
+    const container = listWrapRef.current;
+    const activeBtn = rowRefs.current.get(selectedIndex);
+    if (!container || !activeBtn) {
+      setPillRect((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+      return;
+    }
+    let nextTop = 0;
+    let cur: HTMLElement | null = activeBtn;
+    while (cur && cur !== container) {
+      nextTop += cur.offsetTop;
+      cur = cur.offsetParent as HTMLElement | null;
+    }
+    const nextHeight = activeBtn.offsetHeight;
+    setPillRect({ top: nextTop, height: nextHeight, visible: true });
+  }, [open, selectedIndex, allItems.length, effectiveScope, query, openSessionKey]);
+
   if (!open) return null;
 
   const activeItem = allItems[selectedIndex] || null;
@@ -413,15 +448,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         onMouseEnter={() => setSelectedIndex(idx)}
         onClick={() => executeItem(idx)}
         style={{
-          backgroundColor: active
-            ? 'color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel-alt))'
-            : 'transparent',
+          backgroundColor: 'transparent',
           color: 'var(--text-primary)',
           animationDelay: shouldCascadeRows && idx < 8 ? `${95 + idx * 24}ms` : undefined
         }}
         className={`${
           shouldCascadeRows && idx < 8 ? 'spotlight-row-enter' : ''
-        } w-full px-2.5 py-2 rounded-[12px] flex items-center justify-between gap-2.5 text-left transition-colors`}
+        } relative z-10 w-full px-2.5 py-2 rounded-[12px] flex items-center justify-between gap-2.5 text-left transition-colors`}
       >
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <div
@@ -522,7 +555,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           }}
           className={`${
             closing ? 'spotlight-shell-out' : 'spotlight-shell-in'
-          } relative z-10 w-full rounded-[24px] overflow-hidden flex flex-col max-h-[76vh]`}
+          } liquid-glass-surface relative z-10 w-full rounded-[24px] overflow-hidden flex flex-col max-h-[76vh]`}
         >
           {/* SUBTLE LIQUID-GLASS PRISM SHIMMER SWEEP ON OPEN */}
           <div
@@ -642,8 +675,32 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
         {/* BORDERLESS SPOTLIGHT SPLIT BODY: GROUPED LIST + FLOATING QUICK LOOK */}
         <div className="relative z-10 flex-1 min-h-0 flex gap-2 px-2 pb-2 overflow-hidden">
-          {/* LEFT COLUMN: GROUPED RESULTS (ZERO SCROLLBAR, ZERO DIVIDERS) */}
-          <div className="w-full sm:w-[55%] max-h-[404px] overflow-y-auto no-scrollbar px-1 py-1 space-y-3">
+          {/* LEFT COLUMN: GROUPED RESULTS + SLIDING ELASTIC SELECTION PILL */}
+          <div
+            ref={listWrapRef}
+            className="relative w-full sm:w-[55%] max-h-[404px] overflow-y-auto no-scrollbar px-1 py-1"
+          >
+            {allItems.length > 0 && (
+              <div
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: '4px',
+                  right: '4px',
+                  height: `${pillRect.height}px`,
+                  transform: `translate3d(0, ${pillRect.top}px, 0)`,
+                  opacity: pillRect.visible ? 1 : 0,
+                  background:
+                    'radial-gradient(200px circle at 10% 50%, color-mix(in srgb, var(--accent-primary) 24%, transparent), transparent 72%), color-mix(in srgb, var(--accent-primary) 15%, var(--bg-panel-alt))',
+                  boxShadow:
+                    '0 8px 20px -12px color-mix(in srgb, var(--accent-primary) 55%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+                  transition:
+                    'transform 0.28s cubic-bezier(0.32, 1.14, 0.38, 1), height 0.22s ease, opacity 0.16s ease'
+                }}
+                className="pointer-events-none rounded-[12px] z-0"
+              />
+            )}
             {allItems.length === 0 ? (
               <div className="py-12 px-4 text-center space-y-1.5">
                 <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
@@ -656,7 +713,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 </div>
               </div>
             ) : (
-              <>
+              <div className="space-y-3">
                 {fileItems.length > 0 && (
                   <div className="space-y-0.5">
                     <div
@@ -680,7 +737,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     {commandItems.map((item, idx) => renderRow(item, fileItems.length + idx))}
                   </div>
                 )}
-              </>
+              </div>
             )}
           </div>
 

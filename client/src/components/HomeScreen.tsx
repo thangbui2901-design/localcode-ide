@@ -25,7 +25,8 @@ import {
   FolderPlus,
   Trophy,
   Zap,
-  Lock
+  Lock,
+  Check
 } from 'lucide-react';
 import { DeviceBreakpoint, FileNode, SupportedLanguage, WorkspaceFile } from '../types/ide';
 import {
@@ -56,11 +57,24 @@ export type QuickStartKind =
   | 'css'
   | 'cpp-oop'
   | 'web-starter'
-  | 'c';
+  | 'c'
+  | 'java'
+  | 'csharp'
+  | 'sql'
+  | 'react-ts';
 
-export type NewProjectTemplate = 'web' | 'cpp' | 'cpp-oop' | 'python' | 'javascript';
+export type NewProjectTemplate =
+  | 'web'
+  | 'react-ts'
+  | 'cpp'
+  | 'cpp-oop'
+  | 'java'
+  | 'csharp'
+  | 'sql'
+  | 'python'
+  | 'javascript';
 
-type ProjectFilter = 'all' | 'folders' | 'cpp' | 'python' | 'web';
+type ProjectFilter = 'all' | 'folders' | 'cpp' | 'jvm' | 'sql' | 'python' | 'web';
 
 interface HomeScreenProps {
   breakpoint: DeviceBreakpoint;
@@ -73,7 +87,10 @@ interface HomeScreenProps {
   onOpenSettings: () => void;
   onOpenCommandPalette: () => void;
   onOpenProjects: () => void;
-  onOpenFile: (file: WorkspaceFile) => void;
+  onOpenFile: (
+    file: WorkspaceFile,
+    originRect?: { left: number; top: number; width: number; height: number }
+  ) => void;
   onRunActive?: () => void;
   onOpenGitHub?: () => void;
   onOpenDsaArena?: () => void;
@@ -89,6 +106,7 @@ interface HomeScreenProps {
   onImportBackup: (file: File) => void;
   onReplaySplash?: () => void;
   splashPhase?: 'active' | 'exiting' | 'done';
+  disablePopAnimation?: boolean;
   activeSeason?: ActiveSeason;
   performanceMode?: boolean;
   activeWallpaperPreset?: WallpaperPresetId;
@@ -111,7 +129,7 @@ interface GalleryProjectItem {
   fileCount: number;
   sizeLabel: string;
   timeLabel: string;
-  langCategory: 'cpp' | 'python' | 'web' | 'other';
+  langCategory: 'cpp' | 'jvm' | 'sql' | 'python' | 'web' | 'other';
   langBadge: string;
   langTint: string;
   previewLines: string[];
@@ -198,6 +216,77 @@ const CssBadge: React.FC<{ size?: string }> = ({ size = 'w-4 h-4' }) => (
   </svg>
 );
 
+const JavaBadge: React.FC<{ size?: string }> = ({ size = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 48 48" className={`${size} shrink-0`}>
+    <rect x="4" y="4" width="40" height="40" rx="10" fill="#EA580C" />
+    <text
+      x="24"
+      y="30"
+      textAnchor="middle"
+      fill="#FFFFFF"
+      fontSize="14.5"
+      fontWeight="800"
+      fontFamily="system-ui, -apple-system, sans-serif"
+    >
+      JAVA
+    </text>
+  </svg>
+);
+
+const CsharpBadge: React.FC<{ size?: string }> = ({ size = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 48 48" className={`${size} shrink-0`}>
+    <polygon points="24,4 42,14 42,34 24,44 6,34 6,14" fill="#7C3AED" />
+    <text
+      x="24"
+      y="30"
+      textAnchor="middle"
+      fill="#FFFFFF"
+      fontSize="17"
+      fontWeight="800"
+      fontFamily="system-ui, -apple-system, sans-serif"
+    >
+      C#
+    </text>
+  </svg>
+);
+
+const SqlBadge: React.FC<{ size?: string }> = ({ size = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 48 48" className={`${size} shrink-0`}>
+    <ellipse cx="24" cy="12" rx="15" ry="6" fill="#22D3EE" />
+    <path d="M9 12v10c0 3.3 6.7 6 15 6s15-2.7 15-6V12" fill="#0891B2" />
+    <path d="M9 22v11c0 3.3 6.7 6 15 6s15-2.7 15-6V22" fill="#0E7490" />
+    <ellipse cx="24" cy="12" rx="15" ry="6" fill="#22D3EE" />
+  </svg>
+);
+
+const ReactTsBadge: React.FC<{ size?: string }> = ({ size = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 48 48" className={`${size} shrink-0`}>
+    <rect x="4" y="4" width="40" height="40" rx="10" fill="#16222F" />
+    <circle cx="24" cy="24" r="3.4" fill="#61DAFB" />
+    <ellipse cx="24" cy="24" rx="14" ry="5.6" fill="none" stroke="#61DAFB" strokeWidth="2.4" />
+    <ellipse
+      cx="24"
+      cy="24"
+      rx="14"
+      ry="5.6"
+      fill="none"
+      stroke="#61DAFB"
+      strokeWidth="2.4"
+      transform="rotate(60 24 24)"
+    />
+    <ellipse
+      cx="24"
+      cy="24"
+      rx="14"
+      ry="5.6"
+      fill="none"
+      stroke="#61DAFB"
+      strokeWidth="2.4"
+      transform="rotate(120 24 24)"
+    />
+  </svg>
+);
+
 const BlueFolderIcon: React.FC<{ size?: string }> = ({ size = 'w-6 h-5' }) => (
   <svg viewBox="0 0 36 30" className={`${size} shrink-0`}>
     <defs>
@@ -250,10 +339,20 @@ function formatRelativeTime(timestamp: number | undefined, isEn: boolean): strin
   return new Date(timestamp).toLocaleDateString(isEn ? 'en-US' : 'vi-VN');
 }
 
-function getLangCategory(lang?: SupportedLanguage): 'cpp' | 'python' | 'web' | 'other' {
+function getLangCategory(lang?: SupportedLanguage): 'cpp' | 'jvm' | 'sql' | 'python' | 'web' | 'other' {
   if (lang === 'cpp' || lang === 'c') return 'cpp';
+  if (lang === 'java' || lang === 'csharp') return 'jvm';
+  if (lang === 'sql') return 'sql';
   if (lang === 'python') return 'python';
-  if (lang === 'html' || lang === 'css' || lang === 'javascript' || lang === 'json') return 'web';
+  if (
+    lang === 'html' ||
+    lang === 'css' ||
+    lang === 'javascript' ||
+    lang === 'typescript' ||
+    lang === 'json'
+  ) {
+    return 'web';
+  }
   return 'other';
 }
 
@@ -263,10 +362,18 @@ function getLangBadgeLabel(lang?: SupportedLanguage): string {
       return 'C++';
     case 'c':
       return 'C';
+    case 'java':
+      return 'Java';
+    case 'csharp':
+      return 'C#';
+    case 'sql':
+      return 'SQL';
     case 'python':
       return 'Python';
     case 'javascript':
       return 'JS';
+    case 'typescript':
+      return 'TSX';
     case 'html':
       return 'HTML';
     case 'css':
@@ -285,6 +392,14 @@ function getLangAccentTint(lang?: SupportedLanguage, isFolder?: boolean): string
   switch (lang) {
     case 'html':
       return '#ea580c';
+    case 'java':
+      return '#f97316';
+    case 'csharp':
+      return '#8b5cf6';
+    case 'sql':
+      return '#06b6d4';
+    case 'typescript':
+      return '#38bdf8';
     case 'css':
       return '#0ea5e9';
     case 'javascript':
@@ -431,7 +546,7 @@ interface GalleryCardProps {
   splashPhase: 'active' | 'exiting' | 'done';
   allowStagger: boolean;
   activeSeason: ActiveSeason;
-  onOpen: () => void;
+  onOpen: (rect?: { left: number; top: number; width: number; height: number }) => void;
   onOpenActionSheet: () => void;
 }
 
@@ -473,7 +588,10 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
     <div
       onPointerMove={handleSpotlightMove}
       onPointerLeave={handleSpotlightLeave}
-      onClick={onOpen}
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        onOpen({ left: r.left, top: r.top, width: r.width, height: r.height });
+      }}
       style={{
         background: cardBg,
         boxShadow: surfaceShadow,
@@ -486,7 +604,7 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
           : allowStagger
             ? 'home-stagger transition-all duration-300'
             : 'transition-all duration-300'
-      } group spotlight-card arena-sheen-card relative rounded-[24px] overflow-hidden flex flex-col cursor-pointer hover:-translate-y-1.5 active:scale-[0.985]`}
+      } liquid-glass-surface group spotlight-card arena-sheen-card relative rounded-[24px] overflow-hidden flex flex-col cursor-pointer hover:-translate-y-1.5 active:scale-[0.985]`}
     >
       {/* SEASONAL TOP RIM & CORNER STICKER PACK */}
       <SeasonalCardTopDecor season={activeSeason} cardIndex={index} />
@@ -674,9 +792,13 @@ interface ProjectListRowProps {
   item: GalleryProjectItem;
   isLatest: boolean;
   index: number;
+  surfaceShadow: string;
+  splashPhase?: 'active' | 'exiting' | 'done';
+  allowStagger?: boolean;
+  activeSeason?: ActiveSeason;
   isSwiped: boolean;
   onSetSwiped: (id: string | null) => void;
-  onOpen: () => void;
+  onOpen: (rect?: { left: number; top: number; width: number; height: number }) => void;
   onOpenActionSheet: () => void;
   onPin: () => void;
   onExportZip: () => void;
@@ -687,6 +809,10 @@ const ProjectListRow: React.FC<ProjectListRowProps> = ({
   item,
   isLatest,
   index,
+  surfaceShadow,
+  splashPhase = 'done',
+  allowStagger = true,
+  activeSeason = 'none',
   isSwiped,
   onSetSwiped,
   onOpen,
@@ -695,6 +821,7 @@ const ProjectListRow: React.FC<ProjectListRowProps> = ({
   onExportZip,
   onDelete
 }) => {
+  const { pick } = useI18n();
   const [dragOffset, setDragOffset] = useState<number | null>(null);
   const startRef = useRef<{ x: number; y: number; base: number; locked: 'h' | 'v' | null } | null>(
     null
@@ -703,6 +830,15 @@ const ProjectListRow: React.FC<ProjectListRowProps> = ({
 
   const currentX = dragOffset !== null ? dragOffset : isSwiped ? -SWIPE_ACTION_WIDTH : 0;
   const showSwipeTray = currentX < -2;
+  const isSplashReveal = splashPhase !== 'done';
+  const revealDelay = isSplashReveal ? `${155 + Math.min(index, 7) * 45}ms` : undefined;
+
+  const rowBg =
+    activeSeason === 'christmas'
+      ? `radial-gradient(240px circle at 96% 18%, rgba(56, 189, 248, 0.13), transparent 72%), radial-gradient(180px circle at 4% 90%, rgba(16, 185, 129, 0.09), transparent 70%), var(--bg-panel)`
+      : activeSeason === 'tet'
+        ? `radial-gradient(240px circle at 96% 18%, rgba(244, 63, 94, 0.13), transparent 72%), radial-gradient(180px circle at 4% 90%, rgba(251, 191, 36, 0.1), transparent 70%), var(--bg-panel)`
+        : `radial-gradient(240px circle at 4% 50%, color-mix(in srgb, ${item.langTint} 13%, transparent), transparent 68%), radial-gradient(200px circle at 96% 50%, color-mix(in srgb, ${item.langTint} 8%, transparent), transparent 72%), var(--bg-panel)`;
 
   const onTouchStart = (e: React.TouchEvent) => {
     const t = e.touches[0];
@@ -758,13 +894,22 @@ const ProjectListRow: React.FC<ProjectListRowProps> = ({
 
   return (
     <div
-      style={{ animationDelay: `${70 + Math.min(index, 8) * 30}ms` }}
-      className="home-stagger relative overflow-hidden rounded-[14px]"
+      style={{
+        transitionDelay: revealDelay,
+        animationDelay: allowStagger ? `${65 + Math.min(index, 10) * 28}ms` : undefined
+      }}
+      className={`${
+        isSplashReveal
+          ? 'home-gallery-card'
+          : allowStagger
+            ? 'home-stagger'
+            : ''
+      } relative overflow-hidden rounded-[20px]`}
     >
       {showSwipeTray && (
         <div
           style={{ width: `${SWIPE_ACTION_WIDTH}px` }}
-          className="absolute inset-y-0 right-0 flex items-stretch select-none"
+          className="absolute inset-y-0 right-0 flex items-stretch select-none rounded-r-[20px] overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
           <button
@@ -776,7 +921,7 @@ const ProjectListRow: React.FC<ProjectListRowProps> = ({
             className="flex-1 bg-amber-500 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold"
           >
             {item.isPinned ? <PinOff size={13} /> : <Pin size={13} />}
-            <span>{item.isPinned ? 'Bỏ ghim' : 'Ghim'}</span>
+            <span>{item.isPinned ? pick('Bỏ ghim', 'Unpin') : pick('Ghim', 'Pin')}</span>
           </button>
           <button
             type="button"
@@ -798,17 +943,19 @@ const ProjectListRow: React.FC<ProjectListRowProps> = ({
             className="flex-1 bg-rose-500 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold"
           >
             <Trash2 size={13} />
-            <span>Xóa</span>
+            <span>{pick('Xóa', 'Delete')}</span>
           </button>
         </div>
       )}
 
       <div
+        onPointerMove={handleSpotlightMove}
+        onPointerLeave={handleSpotlightLeave}
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
         onTouchCancel={onTouchEnd}
-        onClick={() => {
+        onClick={(e) => {
           if (didSwipeRef.current) {
             didSwipeRef.current = false;
             return;
@@ -817,65 +964,96 @@ const ProjectListRow: React.FC<ProjectListRowProps> = ({
             onSetSwiped(null);
             return;
           }
-          onOpen();
+          const r = e.currentTarget.getBoundingClientRect();
+          onOpen({ left: r.left, top: r.top, width: r.width, height: r.height });
         }}
         style={{
-          backgroundColor: showSwipeTray ? 'var(--bg-panel)' : undefined,
+          background: rowBg,
+          boxShadow: surfaceShadow,
           transform: `translate3d(${currentX}px, 0, 0)`,
-          transition: dragOffset === null ? 'transform 0.34s var(--ease-ios-spring)' : 'none'
+          transition:
+            dragOffset === null
+              ? 'transform 0.34s var(--ease-ios-spring), filter 0.22s ease'
+              : 'none'
         }}
-        className="group relative z-10 px-3.5 py-2.5 rounded-[14px] flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-panel-alt)] transition-colors"
+        className="liquid-glass-surface spotlight-card arena-sheen-card group relative z-10 px-4 py-3 rounded-[20px] flex items-center justify-between gap-3.5 cursor-pointer hover:brightness-105 active:scale-[0.992] overflow-hidden"
       >
-        <div className="flex items-center gap-3 min-w-0 flex-1">
+        <div className="flex items-center gap-3.5 min-w-0 flex-1">
           <div
-            style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-            className="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0"
+            style={{
+              background: `radial-gradient(36px circle at 30% 25%, color-mix(in srgb, ${item.langTint} 26%, transparent), transparent 76%), color-mix(in srgb, var(--bg-canvas) 54%, var(--bg-panel-alt))`,
+              boxShadow: '0 8px 18px -10px rgba(0, 0, 0, 0.45)'
+            }}
+            className="w-10 h-10 rounded-[13px] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform duration-300"
           >
             {item.isFolder ? (
               <BlueFolderIcon size="w-5 h-4" />
             ) : (
-              <FileTypeIcon fileName={item.name} size={19} />
+              <FileTypeIcon fileName={item.name} size={20} />
             )}
           </div>
 
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <span
-                className="text-[13.5px] font-semibold truncate"
+                className="text-[13.5px] font-semibold tracking-[-0.01em] truncate"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {item.name}
               </span>
               {item.isPinned && (
-                <Pin size={10.5} className="text-amber-400 shrink-0 fill-amber-400/75" />
+                <Pin size={10.5} className="text-amber-400 shrink-0 fill-amber-400/80" />
               )}
               {isLatest && !item.isPinned && (
                 <span
                   className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                  style={{
+                    backgroundColor: 'var(--accent-primary)',
+                    boxShadow: '0 0 8px var(--accent-primary)'
+                  }}
                 />
               )}
             </div>
-            <p
+            <div
               style={{ color: 'var(--text-secondary)' }}
-              className="font-mono text-[11px] opacity-65 truncate mt-0.5"
+              className="font-mono text-[11px] opacity-80 truncate mt-0.5"
             >
-              {item.previewSummary ||
-                (item.isFolder ? `${item.fileCount} tệp trong dự án` : 'Tệp trống')}
-            </p>
+              {!item.isFolder && item.previewSummary ? (
+                renderTintedCodeLine(item.previewSummary)
+              ) : (
+                <span className="font-sans opacity-75">
+                  {item.isFolder
+                    ? `${item.fileCount} ${pick('tệp trong dự án', 'files in project')}`
+                    : pick('Tệp trống', 'Empty file')}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="text-right hidden sm:block">
-            <div className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <span
+            style={{
+              backgroundColor: `color-mix(in srgb, ${item.langTint} 15%, var(--bg-panel-alt))`,
+              color: item.langTint
+            }}
+            className="hidden sm:inline-flex items-center h-6 px-2.5 rounded-full text-[10px] font-bold uppercase tracking-[0.05em] shrink-0"
+          >
+            {item.isFolder ? `${item.fileCount} ${pick('tệp', 'files')}` : item.langBadge}
+          </span>
+
+          <div className="text-right hidden md:block min-w-[66px]">
+            <div
+              className="text-[11px] font-medium tabular-nums"
+              style={{ color: 'var(--text-primary)', opacity: 0.78 }}
+            >
               {item.timeLabel}
             </div>
             <div
-              className="text-[10px] font-mono opacity-60"
+              className="text-[10px] font-mono opacity-55 tabular-nums"
               style={{ color: 'var(--text-secondary)' }}
             >
-              {item.isFolder ? `${item.fileCount} tệp` : item.langBadge} · {item.sizeLabel}
+              {item.sizeLabel}
             </div>
           </div>
 
@@ -885,11 +1063,14 @@ const ProjectListRow: React.FC<ProjectListRowProps> = ({
               e.stopPropagation();
               onOpenActionSheet();
             }}
-            style={{ color: 'var(--text-secondary)' }}
-            className="w-7 h-7 rounded-full sm:opacity-40 sm:group-hover:opacity-100 flex items-center justify-center hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-all shrink-0"
-            title="Tùy chọn"
+            style={{
+              backgroundColor: 'var(--bg-panel-alt)',
+              color: 'var(--text-secondary)'
+            }}
+            className="w-7 h-7 rounded-full sm:opacity-55 sm:group-hover:opacity-100 flex items-center justify-center hover:brightness-110 hover:text-[var(--text-primary)] active:scale-90 transition-all shrink-0"
+            title={pick('Tùy chọn', 'Options')}
           >
-            <MoreHorizontal size={15} />
+            <MoreHorizontal size={14.5} />
           </button>
         </div>
       </div>
@@ -926,6 +1107,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onImportBackup,
   onReplaySplash,
   splashPhase = 'done',
+  disablePopAnimation = false,
   activeSeason = 'none',
   performanceMode = false,
   activeWallpaperPreset = 'none',
@@ -1009,31 +1191,176 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [swipedRowId, setSwipedRowId] = useState<string | null>(null);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [createMenuMounted, setCreateMenuMounted] = useState(false);
+  const [createMenuExpanded, setCreateMenuExpanded] = useState(false);
+  const [createMorphPulse, setCreateMorphPulse] = useState(false);
+  const [createPillSize, setCreatePillSize] = useState<{ w: number; h: number }>({ w: 122, h: 40 });
+  const [createMenuHeight, setCreateMenuHeight] = useState<number>(330);
   const [actionTarget, setActionTarget] = useState<GalleryProjectItem | null>(null);
+  const [actionMounted, setActionMounted] = useState(false);
+  const [actionVisible, setActionVisible] = useState(false);
+  const [renderedActionTarget, setRenderedActionTarget] = useState<GalleryProjectItem | null>(null);
+  const [hoveredDockIdx, setHoveredDockIdx] = useState<number | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [createModalMounted, setCreateModalMounted] = useState(false);
+  const [createModalVisible, setCreateModalVisible] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectTemplate, setNewProjectTemplate] = useState<NewProjectTemplate>('web');
   const [creating, setCreating] = useState(false);
   const [renameTarget, setRenameTarget] = useState<GalleryProjectItem | null>(null);
+  const [renameMounted, setRenameMounted] = useState(false);
+  const [renameVisible, setRenameVisible] = useState(false);
+  const [renderedRenameTarget, setRenderedRenameTarget] = useState<GalleryProjectItem | null>(null);
   const [renameValue, setRenameValue] = useState('');
 
   const createMenuRef = useRef<HTMLDivElement>(null);
+  const createTriggerRef = useRef<HTMLButtonElement>(null);
+  const createInnerRef = useRef<HTMLDivElement>(null);
+  const createUnmountRef = useRef<number | null>(null);
+  const createPulseRef = useRef<number | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const mainScrollRef = useRef<HTMLElement>(null);
 
   const pinnedSet = useMemo(() => new Set(pinnedPaths), [pinnedPaths]);
 
   useEffect(() => {
-    if (!actionTarget && !renameTarget) return;
+    if (!actionTarget && !renameTarget && !createModalOpen) return;
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setActionTarget(null);
         setRenameTarget(null);
+        setCreateModalOpen(false);
       }
     };
     document.addEventListener('keydown', handleEsc);
     return () => document.removeEventListener('keydown', handleEsc);
-  }, [actionTarget, renameTarget]);
+  }, [actionTarget, renameTarget, createModalOpen]);
+
+  // 2-way smooth bloom/collapse lifecycle for Create New Project modal
+  useEffect(() => {
+    if (createModalOpen) {
+      setCreateModalMounted(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => setCreateModalVisible(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+    if (createModalMounted) {
+      setCreateModalVisible(false);
+      const t = window.setTimeout(() => setCreateModalMounted(false), 280);
+      return () => window.clearTimeout(t);
+    }
+  }, [createModalOpen]);
+
+  // 2-way elastic bloom/collapse lifecycle for File Action Sheet
+  useEffect(() => {
+    if (actionTarget) {
+      setRenderedActionTarget(actionTarget);
+      setActionMounted(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => setActionVisible(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+    if (actionMounted) {
+      setActionVisible(false);
+      const t = window.setTimeout(() => {
+        setActionMounted(false);
+        setRenderedActionTarget(null);
+      }, 270);
+      return () => window.clearTimeout(t);
+    }
+  }, [actionTarget]);
+
+  // 2-way elastic bloom/collapse lifecycle for Rename Modal
+  useEffect(() => {
+    if (renameTarget) {
+      setRenderedRenameTarget(renameTarget);
+      setRenameMounted(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => setRenameVisible(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+    if (renameMounted) {
+      setRenameVisible(false);
+      const t = window.setTimeout(() => {
+        setRenameMounted(false);
+        setRenderedRenameTarget(null);
+      }, 270);
+      return () => window.clearTimeout(t);
+    }
+  }, [renameTarget]);
+
+  // 2-way elastic spring morph lifecycle for "+ Tạo mới" popover
+  useEffect(() => {
+    const triggerPulse = () => {
+      if (createPulseRef.current) window.clearTimeout(createPulseRef.current);
+      setCreateMorphPulse(true);
+      createPulseRef.current = window.setTimeout(() => setCreateMorphPulse(false), 400);
+    };
+
+    if (createMenuOpen) {
+      if (createUnmountRef.current) {
+        window.clearTimeout(createUnmountRef.current);
+        createUnmountRef.current = null;
+      }
+      if (createTriggerRef.current) {
+        setCreatePillSize({
+          w: Math.max(104, Math.round(createTriggerRef.current.offsetWidth)),
+          h: Math.max(36, Math.round(createTriggerRef.current.offsetHeight))
+        });
+      }
+      setCreateMenuMounted(true);
+      triggerPulse();
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        if (createInnerRef.current && createInnerRef.current.scrollHeight > 100) {
+          setCreateMenuHeight(createInnerRef.current.scrollHeight);
+        }
+        raf2 = window.requestAnimationFrame(() => setCreateMenuExpanded(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+
+    if (createMenuMounted) {
+      triggerPulse();
+      setCreateMenuExpanded(false);
+      createUnmountRef.current = window.setTimeout(() => {
+        createUnmountRef.current = null;
+        setCreateMenuMounted(false);
+      }, 340);
+    }
+
+    return () => {
+      if (createUnmountRef.current) {
+        window.clearTimeout(createUnmountRef.current);
+        createUnmountRef.current = null;
+      }
+    };
+  }, [createMenuOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (createPulseRef.current) window.clearTimeout(createPulseRef.current);
+      if (createUnmountRef.current) window.clearTimeout(createUnmountRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!createMenuOpen) return;
@@ -1124,6 +1451,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       if (q && !item.name.toLowerCase().includes(q)) return false;
       if (filter === 'folders') return item.isFolder;
       if (filter === 'cpp') return item.langCategory === 'cpp';
+      if (filter === 'jvm') return item.langCategory === 'jvm';
+      if (filter === 'sql') return item.langCategory === 'sql';
       if (filter === 'python') return item.langCategory === 'python';
       if (filter === 'web') return item.langCategory === 'web';
       return true;
@@ -1176,10 +1505,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     badge: React.ReactNode;
   }> = [
     { kind: 'cpp', label: 'C++', sub: 'GCC 14.2', badge: <CppBadge size="w-4 h-4" /> },
+    { kind: 'java', label: 'Java', sub: 'OpenJDK', badge: <JavaBadge size="w-4 h-4" /> },
+    { kind: 'csharp', label: 'C# .NET', sub: '.NET 8', badge: <CsharpBadge size="w-4 h-4" /> },
+    { kind: 'sql', label: 'SQL', sub: 'SQLite', badge: <SqlBadge size="w-4 h-4" /> },
+    { kind: 'react-ts', label: 'React TS', sub: 'TSX Live', badge: <ReactTsBadge size="w-4 h-4" /> },
     { kind: 'python', label: 'Python', sub: 'Pyodide', badge: <PythonBadge size="w-4 h-4" /> },
     { kind: 'html', label: 'HTML5', sub: 'Live Preview', badge: <HtmlBadge size="w-4 h-4" /> },
     { kind: 'javascript', label: 'JavaScript', sub: 'ES2024', badge: <JsBadge size="w-4 h-4" /> },
-    { kind: 'css', label: 'CSS3', sub: 'Stylesheet', badge: <CssBadge size="w-4 h-4" /> },
     {
       kind: 'web-starter',
       label: 'Web Starter',
@@ -1200,19 +1532,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     mountedWithSplashRef.current = true;
   }
   const allowPopAnimation =
-    !mountedWithSplashRef.current && splashPhase === 'done' && !isNativeMotionAvailable();
+    !disablePopAnimation &&
+    !mountedWithSplashRef.current &&
+    splashPhase === 'done' &&
+    !isNativeMotionAvailable();
 
   const hasFolders = useMemo(() => galleryItems.some((p) => p.isFolder), [galleryItems]);
+  const hasJvm = useMemo(() => galleryItems.some((p) => p.langCategory === 'jvm'), [galleryItems]);
+  const hasSql = useMemo(() => galleryItems.some((p) => p.langCategory === 'sql'), [galleryItems]);
 
   const filterOptions: Array<{ id: ProjectFilter; label: string }> = useMemo(
     () => [
       { id: 'all', label: pick('Tất cả', 'All') },
       ...(hasFolders ? [{ id: 'folders' as const, label: pick('Thư mục', 'Folders') }] : []),
       { id: 'cpp', label: 'C / C++' },
+      ...(hasJvm ? [{ id: 'jvm' as const, label: 'Java / C#' }] : []),
+      ...(hasSql ? [{ id: 'sql' as const, label: 'SQL' }] : []),
       { id: 'python', label: 'Python' },
       { id: 'web', label: 'Web' }
     ],
-    [hasFolders, pick]
+    [hasFolders, hasJvm, hasSql, pick]
   );
 
   const surfaceShadow = '0 18px 42px -18px rgba(0, 0, 0, 0.45)';
@@ -1238,7 +1577,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         ref={importInputRef}
         type="file"
         multiple
-        accept=".cpp,.cc,.cxx,.c,.h,.hpp,.py,.html,.htm,.css,.js,.mjs,.json,.md,.txt"
+        accept=".cpp,.cc,.cxx,.c,.h,.hpp,.java,.cs,.sql,.py,.html,.htm,.css,.js,.mjs,.jsx,.ts,.tsx,.json,.md,.txt"
         className="hidden"
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
@@ -1455,7 +1794,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               {latestEditable && (
                 <button
                   type="button"
-                  onClick={() => onOpenFile(latestEditable)}
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    onOpenFile(latestEditable, {
+                      left: r.left,
+                      top: r.top,
+                      width: r.width,
+                      height: r.height
+                    });
+                  }}
                   style={{
                     backgroundColor: 'var(--accent-primary)',
                     boxShadow: '0 8px 20px -8px var(--accent-glow)'
@@ -1469,40 +1816,110 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </button>
               )}
 
-              {/* CRAFT-STYLE "+ TẠO MỚI" POPOVER TRIGGER (NO PILL SOUP!) */}
+              {/* CRAFT-STYLE "+ TẠO MỚI" 2-WAY ELASTIC SPRING MORPH POPOVER */}
               <div ref={createMenuRef} className="relative flex-1 sm:flex-none">
                 <button
+                  ref={createTriggerRef}
                   type="button"
                   onClick={() => setCreateMenuOpen((prev) => !prev)}
                   style={{
                     backgroundColor: 'var(--bg-panel)',
                     color: 'var(--text-primary)',
-                    boxShadow: surfaceShadow
+                    boxShadow: createMenuOpen
+                      ? `0 0 0 1px color-mix(in srgb, var(--accent-primary) 36%, transparent), ${surfaceShadow}`
+                      : surfaceShadow,
+                    transform: createMorphPulse ? 'scale(0.96)' : 'scale(1)',
+                    transition: 'transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.24s ease'
                   }}
-                  className="w-full sm:w-auto h-10 px-4 rounded-full text-[13px] font-semibold flex items-center justify-center gap-1.5 hover:bg-[var(--bg-panel-alt)] active:scale-95 transition-all"
+                  className="relative z-10 w-full sm:w-auto h-10 px-4 rounded-full text-[13px] font-semibold flex items-center justify-center gap-1.5 hover:bg-[var(--bg-panel-alt)] active:scale-95"
                 >
-                  <Plus size={15} style={{ color: 'var(--accent-primary)' }} />
+                  <Plus
+                    size={15}
+                    style={{
+                      color: 'var(--accent-primary)',
+                      transform: createMenuOpen ? 'rotate(45deg)' : 'rotate(0deg)',
+                      transition: 'transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1)'
+                    }}
+                  />
                   <span>{pick('Tạo mới', 'New')}</span>
                   <ChevronDown
                     size={14}
-                    style={{ color: 'var(--text-secondary)' }}
-                    className={`transition-transform duration-200 ${
-                      createMenuOpen ? 'rotate-180' : ''
-                    }`}
+                    style={{
+                      color: createMenuOpen ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                      transform: createMenuOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                      transition: 'transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.2s ease'
+                    }}
                   />
                 </button>
 
-                {/* BORDERLESS FLOATING APPLE CREATION POPOVER */}
-                {createMenuOpen && (
-                  <div
-                    style={{
-                      background:
-                        'radial-gradient(240px circle at 85% 0%, color-mix(in srgb, var(--accent-primary) 13%, transparent), transparent 70%), var(--bg-panel)',
-                      color: 'var(--text-primary)',
-                      boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.6)'
-                    }}
-                    className="absolute right-0 mt-2 w-[276px] rounded-[22px] p-2.5 z-50 backdrop-blur-2xl arena-modal-bloom origin-top-right"
-                  >
+                {/* FLUID 2-WAY ELASTIC SPRING MORPH APPLE CREATION POPOVER */}
+                {createMenuMounted && (() => {
+                  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+                  const expandedW = Math.min(284, Math.max(256, vw - 24));
+                  const expandedH = Math.max(240, createMenuHeight);
+
+                  return (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      style={{
+                        position: 'absolute',
+                        right: '0px',
+                        top: createMenuExpanded ? `${createPillSize.h + 10}px` : '0px',
+                        width: createMenuExpanded ? `${expandedW}px` : `${createPillSize.w}px`,
+                        height: createMenuExpanded ? `${expandedH}px` : `${createPillSize.h}px`,
+                        borderRadius: createMenuExpanded ? '24px' : '20px',
+                        opacity: createMenuExpanded ? 1 : 0,
+                        pointerEvents: createMenuExpanded ? 'auto' : 'none',
+                        background:
+                          'radial-gradient(240px circle at 85% 0%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 72%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
+                        backdropFilter: 'blur(34px) saturate(195%)',
+                        WebkitBackdropFilter: 'blur(34px) saturate(195%)',
+                        border: createMorphPulse
+                          ? '1px solid color-mix(in srgb, var(--accent-primary) 42%, transparent)'
+                          : '1px solid color-mix(in srgb, var(--text-primary) 11%, transparent)',
+                        color: 'var(--text-primary)',
+                        boxShadow: createMorphPulse
+                          ? '0 26px 68px -12px rgba(0, 0, 0, 0.72), 0 0 26px -8px color-mix(in srgb, var(--accent-primary) 40%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+                          : '0 26px 66px -14px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+                        overflow: 'hidden',
+                        transition: createMenuExpanded
+                          ? [
+                              'top 0.38s cubic-bezier(0.22, 1, 0.36, 1)',
+                              'width 0.42s cubic-bezier(0.32, 1.16, 0.38, 1)',
+                              'height 0.42s cubic-bezier(0.32, 1.12, 0.38, 1)',
+                              'border-radius 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+                              'opacity 0.18s ease',
+                              'box-shadow 0.32s ease',
+                              'border-color 0.32s ease'
+                            ].join(', ')
+                          : [
+                              'top 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
+                              'width 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
+                              'height 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
+                              'border-radius 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                              'opacity 0.18s ease 0.1s',
+                              'box-shadow 0.24s ease',
+                              'border-color 0.24s ease'
+                            ].join(', ')
+                      }}
+                      className="liquid-glass-surface absolute z-50"
+                    >
+                      <div
+                        ref={createInnerRef}
+                        style={{
+                          width: `${expandedW}px`,
+                          opacity: createMenuExpanded ? 1 : 0,
+                          transform: createMenuExpanded
+                            ? 'scale(1) translate3d(0, 0, 0)'
+                            : 'scale(0.88) translate3d(0, -10px, 0)',
+                          filter: createMenuExpanded ? 'blur(0px)' : 'blur(6px)',
+                          transformOrigin: 'top right',
+                          transition: createMenuExpanded
+                            ? 'opacity 0.24s ease 0.06s, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.03s, filter 0.24s ease 0.05s'
+                            : 'opacity 0.14s ease, transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), filter 0.14s ease'
+                        }}
+                        className="p-2.5"
+                      >
                     <button
                       type="button"
                       onClick={() => {
@@ -1596,8 +2013,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         {pick('Nhập tệp từ máy...', 'Import files from device...')}
                       </span>
                     </button>
-                  </div>
-                )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           </section>
@@ -1639,7 +2058,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 }}
                 className={`md:col-span-7 relative rounded-[24px] overflow-hidden p-5 transition-all duration-300 flex flex-col justify-between gap-4 ${
                   dsaModeEnabled
-                    ? 'group spotlight-card arena-sheen-card cursor-pointer hover:-translate-y-1 active:scale-[0.99]'
+                    ? 'liquid-glass-surface group spotlight-card arena-sheen-card cursor-pointer hover:-translate-y-1 active:scale-[0.99]'
                     : 'cursor-not-allowed'
                 }`}
               >
@@ -1833,7 +2252,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   filter: dsaModeEnabled ? undefined : 'grayscale(0.68) saturate(0.55)'
                 }}
                 className={`md:col-span-5 relative rounded-[24px] overflow-hidden p-5 flex flex-col justify-between gap-4 transition-all duration-300 ${
-                  dsaModeEnabled ? 'group spotlight-card arena-sheen-card hover:-translate-y-1' : ''
+                  dsaModeEnabled ? 'liquid-glass-surface group spotlight-card arena-sheen-card hover:-translate-y-1' : ''
                 }`}
               >
                 <SeasonalCardTopDecor season={activeSeason} cardIndex={2} />
@@ -2190,21 +2609,34 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   )}
                 </div>
 
-                {/* Subtle Grid / List View Switcher */}
+                {/* Elastic Sliding Grid / List View Switcher */}
                 <div
                   style={{
-                    backgroundColor: 'var(--bg-panel)'
+                    backgroundColor: 'var(--bg-panel)',
+                    boxShadow: surfaceShadow
                   }}
-                  className="p-0.5 rounded-full flex items-center gap-0.5 shrink-0"
+                  className="liquid-glass-surface relative p-0.5 rounded-full grid grid-cols-2 shrink-0"
                 >
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      left: 2,
+                      width: 'calc(50% - 2px)',
+                      backgroundColor: 'var(--bg-panel-alt)',
+                      boxShadow:
+                        '0 4px 10px -4px rgba(0, 0, 0, 0.35), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 7%, transparent)',
+                      transform: `translate3d(${viewMode === 'list' ? '100%' : '0%'}, 0, 0)`,
+                      transition: 'transform 0.32s cubic-bezier(0.32, 1.18, 0.38, 1)'
+                    }}
+                    className="pointer-events-none absolute top-0.5 bottom-0.5 rounded-full z-0"
+                  />
                   <button
                     type="button"
                     onClick={() => setViewMode('grid')}
                     style={{
-                      backgroundColor: viewMode === 'grid' ? 'var(--bg-panel-alt)' : 'transparent',
                       color: viewMode === 'grid' ? 'var(--text-primary)' : 'var(--text-secondary)'
                     }}
-                    className="w-7 h-7 rounded-full flex items-center justify-center transition-colors"
+                    className="relative z-10 w-7 h-7 rounded-full flex items-center justify-center transition-colors"
                     title={pick('Thư viện thẻ (Gallery)', 'Card Gallery')}
                   >
                     <LayoutGrid size={13.5} />
@@ -2213,10 +2645,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     type="button"
                     onClick={() => setViewMode('list')}
                     style={{
-                      backgroundColor: viewMode === 'list' ? 'var(--bg-panel-alt)' : 'transparent',
                       color: viewMode === 'list' ? 'var(--text-primary)' : 'var(--text-secondary)'
                     }}
-                    className="w-7 h-7 rounded-full flex items-center justify-center transition-colors"
+                    className="relative z-10 w-7 h-7 rounded-full flex items-center justify-center transition-colors"
                     title={pick('Danh sách gọn (List)', 'Compact List')}
                   >
                     <List size={13.5} />
@@ -2331,8 +2762,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     splashPhase={splashPhase}
                     allowStagger={allowPopAnimation}
                     activeSeason={activeSeason}
-                    onOpen={() => {
-                      if (item.entryFile) onOpenFile(item.entryFile);
+                    onOpen={(rect) => {
+                      if (item.entryFile) onOpenFile(item.entryFile, rect);
                       else onOpenProjects();
                     }}
                     onOpenActionSheet={() => setActionTarget(item)}
@@ -2340,24 +2771,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 ))}
               </div>
             ) : (
-              <div
-                style={{
-                  backgroundColor: 'var(--bg-panel)',
-                  boxShadow: surfaceShadow
-                }}
-                className="rounded-[22px] p-2 space-y-0.5 overflow-hidden"
-              >
+              <div className="space-y-2.5">
                 {filteredItems.map((item, idx) => (
                   <ProjectListRow
                     key={item.id}
                     item={item}
                     isLatest={latestItem?.id === item.id}
                     index={idx}
+                    surfaceShadow={surfaceShadow}
+                    splashPhase={splashPhase}
+                    allowStagger={allowPopAnimation}
+                    activeSeason={activeSeason}
                     isSwiped={swipedRowId === item.id}
                     onSetSwiped={setSwipedRowId}
-                    onOpen={() => {
+                    onOpen={(rect) => {
                       setSwipedRowId(null);
-                      if (item.entryFile) onOpenFile(item.entryFile);
+                      if (item.entryFile) onOpenFile(item.entryFile, rect);
                       else onOpenProjects();
                     }}
                     onOpenActionSheet={() => {
@@ -2414,7 +2843,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
       </main>
 
-      {/* SLEEK ICON-ONLY FLOATING DOCK BAR */}
+      {/* SLEEK MAGNETIC macOS FLOATING DOCK BAR */}
       <nav
         aria-label={pick('Điều hướng nhanh', 'Quick Navigation')}
         style={{
@@ -2424,112 +2853,179 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         }}
         className="home-reveal-nav fixed inset-x-0 bottom-0 select-none pt-1 z-30 pointer-events-none"
       >
-        <div className="apple-liquid-dock pointer-events-auto relative w-fit mx-auto rounded-full p-1.5 overflow-hidden">
-          {/* Ánh khúc xạ kính lỏng mảnh ở mép trên & quầng màu dịu phía sau icon */}
+        <div
+          onMouseLeave={() => setHoveredDockIdx(null)}
+          className="apple-liquid-dock pointer-events-auto relative w-fit mx-auto rounded-full p-1.5"
+        >
+          {/* Inner clipped layer for liquid glass specular rim & ambient orb */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-4 top-0 h-[1px] opacity-80"
-            style={{
-              background:
-                'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--accent-primary) 45%, #ffffff) 50%, transparent 100%)'
-            }}
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-5 left-2 w-16 h-12 rounded-full blur-xl opacity-55"
-            style={{
-              background: 'color-mix(in srgb, var(--accent-primary) 34%, transparent)'
-            }}
-          />
+            className="pointer-events-none absolute inset-0 rounded-full overflow-hidden"
+          >
+            <div
+              className="absolute inset-x-4 top-0 h-[1px] opacity-80"
+              style={{
+                background:
+                  'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--accent-primary) 45%, #ffffff) 50%, transparent 100%)'
+              }}
+            />
+            <div
+              className="absolute -top-5 left-2 w-16 h-12 rounded-full blur-xl opacity-55"
+              style={{
+                background: 'color-mix(in srgb, var(--accent-primary) 34%, transparent)'
+              }}
+            />
+          </div>
 
           <div className="relative z-10 flex items-center gap-1">
-            <button
-              type="button"
-              aria-label={pick('Trang chủ (cuộn lên đầu)', 'Home (scroll to top)')}
-              title={pick('Trang chủ (cuộn lên đầu)', 'Home (scroll to top)')}
-              onClick={() => mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
-              style={{ color: 'var(--accent-primary)' }}
-              className="apple-liquid-dock-active relative z-10 w-11 h-9 rounded-full flex items-center justify-center active:scale-95 transition-all"
-            >
-              <Home size={18} strokeWidth={2.2} className="ios-nav-icon-active" />
-            </button>
-
-            <button
-              type="button"
-              aria-label={pick('Vào trình soạn thảo (Code)', 'Open Code Editor')}
-              title={pick('Tiếp tục viết code', 'Continue Coding')}
-              onClick={onOpenProjects}
-              style={{ color: 'var(--text-secondary)' }}
-              className="relative z-10 w-11 h-9 rounded-full flex items-center justify-center hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
-            >
-              <Code2 size={18} strokeWidth={1.9} />
-            </button>
-
-            <button
-              type="button"
-              aria-label={pick('GitHub — Pull / Push code', 'GitHub — Pull / Push')}
-              title={
-                githubPendingCount > 0
-                  ? pick(
-                      `GitHub (${githubPendingCount} thay đổi chưa Push)`,
-                      `GitHub (${githubPendingCount} pending changes)`
-                    )
-                  : pick('GitHub — Đồng bộ & Pull/Push', 'GitHub — Sync & Pull/Push')
+            {[
+              {
+                key: 'home',
+                label: pick('Trang chủ', 'Home'),
+                ariaLabel: pick('Trang chủ (cuộn lên đầu)', 'Home (scroll to top)'),
+                active: true,
+                onClick: () => mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' }),
+                icon: <Home size={18} strokeWidth={2.2} className="ios-nav-icon-active" />
+              },
+              {
+                key: 'code',
+                label: pick('Trình soạn thảo', 'Code Editor'),
+                ariaLabel: pick('Vào trình soạn thảo (Code)', 'Open Code Editor'),
+                active: false,
+                onClick: onOpenProjects,
+                icon: <Code2 size={18} strokeWidth={1.9} />
+              },
+              {
+                key: 'github',
+                label:
+                  githubPendingCount > 0
+                    ? `GitHub · ${githubPendingCount}`
+                    : pick('GitHub Sync', 'GitHub Sync'),
+                ariaLabel: pick('GitHub — Pull / Push code', 'GitHub — Pull / Push'),
+                active: false,
+                onClick: onOpenGitHub || onOpenSettings,
+                badge: githubPendingCount,
+                icon: <GitHubLogo size={17.5} />
+              },
+              {
+                key: 'create',
+                label: pick('Tạo dự án mới', 'New Project'),
+                ariaLabel: pick('Tạo dự án mới', 'New Project'),
+                active: false,
+                onClick: () => {
+                  setCreateMenuOpen(false);
+                  setCreateModalOpen(true);
+                },
+                icon: <Plus size={19} strokeWidth={2.1} />
               }
-              onClick={onOpenGitHub || onOpenSettings}
-              style={{ color: 'var(--text-secondary)' }}
-              className="relative z-10 w-11 h-9 rounded-full flex items-center justify-center hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
-            >
-              <GitHubLogo size={17.5} />
-              {githubPendingCount > 0 && (
-                <span
-                  style={{
-                    backgroundColor: 'var(--accent-primary)',
-                    color: '#FFFFFF'
-                  }}
-                  className="pointer-events-none absolute top-0.5 right-1 min-w-[14px] h-[14px] px-1 rounded-full text-[8.5px] font-bold leading-none flex items-center justify-center tabular-nums"
-                >
-                  {githubPendingCount > 99 ? '99+' : githubPendingCount}
-                </span>
-              )}
-            </button>
+            ].map((item, idx) => {
+              const isHovered = !performanceMode && hoveredDockIdx === idx;
+              const isNeighbor =
+                !performanceMode &&
+                hoveredDockIdx !== null &&
+                Math.abs(hoveredDockIdx - idx) === 1;
+              const dockTransform = isHovered
+                ? 'translate3d(0, -6px, 0) scale(1.22)'
+                : isNeighbor
+                  ? 'translate3d(0, -2px, 0) scale(1.09)'
+                  : 'translate3d(0, 0, 0) scale(1)';
 
-            <button
-              type="button"
-              aria-label={pick('Tạo dự án mới', 'New Project')}
-              title={pick('Tạo dự án mới', 'New Project')}
-              onClick={() => {
-                setCreateMenuOpen(false);
-                setCreateModalOpen(true);
-              }}
-              style={{ color: 'var(--text-secondary)' }}
-              className="relative z-10 w-11 h-9 rounded-full flex items-center justify-center hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
-            >
-              <Plus size={19} strokeWidth={2.1} />
-            </button>
+              return (
+                <div key={item.key} className="relative flex items-center justify-center">
+                  {/* Floating glass pill tooltip on hover */}
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      bottom: 'calc(100% + 12px)',
+                      backgroundColor: 'color-mix(in srgb, var(--bg-panel) 94%, transparent)',
+                      color: 'var(--text-primary)',
+                      backdropFilter: 'blur(20px) saturate(180%)',
+                      WebkitBackdropFilter: 'blur(20px) saturate(180%)',
+                      boxShadow:
+                        '0 10px 26px -8px rgba(0, 0, 0, 0.5), 0 0 0 1px color-mix(in srgb, var(--text-primary) 10%, transparent)',
+                      opacity: isHovered ? 1 : 0,
+                      transform: isHovered
+                        ? 'translate3d(-50%, 0, 0) scale(1)'
+                        : 'translate3d(-50%, 5px, 0) scale(0.9)',
+                      transition:
+                        'opacity 0.18s ease, transform 0.28s cubic-bezier(0.32, 1.2, 0.38, 1)'
+                    }}
+                    className="pointer-events-none absolute left-1/2 px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap z-30"
+                  >
+                    {item.label}
+                  </span>
+
+                  <button
+                    type="button"
+                    aria-label={item.ariaLabel}
+                    onMouseEnter={() => setHoveredDockIdx(idx)}
+                    onClick={item.onClick}
+                    style={{
+                      color: item.active ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                      transform: dockTransform,
+                      transition:
+                        'transform 0.3s cubic-bezier(0.32, 1.24, 0.38, 1), background-color 0.2s ease, color 0.2s ease',
+                      willChange: 'transform'
+                    }}
+                    className={`${
+                      item.active
+                        ? 'apple-liquid-dock-active'
+                        : 'hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)] hover:text-[var(--text-primary)]'
+                    } relative z-10 w-11 h-9 rounded-full flex items-center justify-center active:scale-95`}
+                  >
+                    {item.icon}
+                    {item.badge && item.badge > 0 ? (
+                      <span
+                        style={{
+                          backgroundColor: 'var(--accent-primary)',
+                          color: '#FFFFFF'
+                        }}
+                        className="pointer-events-none absolute top-0.5 right-1 min-w-[14px] h-[14px] px-1 rounded-full text-[8.5px] font-bold leading-none flex items-center justify-center tabular-nums"
+                      >
+                        {item.badge > 99 ? '99+' : item.badge}
+                      </span>
+                    ) : null}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       </nav>
 
-      {/* BORDERLESS SCULPTED BENTO FILE ACTION SHEET */}
-      {actionTarget && (
+      {/* BORDERLESS SCULPTED BENTO FILE ACTION SHEET (2-WAY ELASTIC) */}
+      {actionMounted && renderedActionTarget && (
         <div
           onClick={() => setActionTarget(null)}
           style={{
             paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
             paddingLeft: 'max(14px, env(safe-area-inset-left))',
-            paddingRight: 'max(14px, env(safe-area-inset-right))'
+            paddingRight: 'max(14px, env(safe-area-inset-right))',
+            opacity: actionVisible ? 1 : 0,
+            transition: 'opacity 0.24s ease'
           }}
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-end sm:items-center justify-center pt-3 ios-backdrop-enter"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-end sm:items-center justify-center pt-3"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
-              background: `radial-gradient(280px circle at 14% 0%, color-mix(in srgb, ${actionTarget.langTint} 20%, transparent), transparent 72%), radial-gradient(220px circle at 92% 100%, color-mix(in srgb, var(--accent-primary) 10%, transparent), transparent 70%), var(--bg-panel)`,
+              background: `radial-gradient(280px circle at 14% 0%, color-mix(in srgb, ${renderedActionTarget.langTint} 20%, transparent), transparent 72%), radial-gradient(220px circle at 92% 100%, color-mix(in srgb, var(--accent-primary) 10%, transparent), transparent 70%), color-mix(in srgb, var(--bg-panel) 95%, transparent)`,
+              backdropFilter: 'blur(36px) saturate(195%)',
+              WebkitBackdropFilter: 'blur(36px) saturate(195%)',
               color: 'var(--text-primary)',
-              boxShadow: '0 32px 80px -18px rgba(0, 0, 0, 0.62)'
+              boxShadow:
+                '0 32px 80px -18px rgba(0, 0, 0, 0.62), 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent)',
+              opacity: actionVisible ? 1 : 0,
+              filter: actionVisible ? 'blur(0px)' : 'blur(8px)',
+              transform: actionVisible
+                ? 'translate3d(0, 0, 0) scale(1)'
+                : 'translate3d(0, 18px, 0) scale(0.92)',
+              transition: actionVisible
+                ? 'transform 0.4s cubic-bezier(0.32, 1.16, 0.38, 1), opacity 0.24s ease, filter 0.28s ease'
+                : 'transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.18s ease, filter 0.2s ease',
+              willChange: 'transform, opacity, filter'
             }}
-            className="w-full max-w-[360px] rounded-[28px] p-4 space-y-3 overflow-hidden arena-modal-bloom"
+            className="liquid-glass-surface w-full max-w-[360px] rounded-[28px] p-4 space-y-3 overflow-hidden"
           >
             {/* Mobile Sheet Handle */}
             <div className="sm:hidden -mt-1 pb-0.5 flex justify-center">
@@ -2544,23 +3040,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <div className="flex items-center gap-3 min-w-0">
                 <div
                   style={{
-                    background: `radial-gradient(48px circle at 30% 25%, color-mix(in srgb, ${actionTarget.langTint} 26%, transparent), transparent 75%), var(--bg-panel-alt)`,
+                    background: `radial-gradient(48px circle at 30% 25%, color-mix(in srgb, ${renderedActionTarget.langTint} 26%, transparent), transparent 75%), var(--bg-panel-alt)`,
                     boxShadow: '0 10px 24px -12px rgba(0, 0, 0, 0.5)'
                   }}
                   className="w-12 h-12 rounded-[16px] flex items-center justify-center shrink-0"
                 >
-                  {actionTarget.isFolder ? (
+                  {renderedActionTarget.isFolder ? (
                     <BlueFolderIcon size="w-6 h-5" />
                   ) : (
-                    <FileTypeIcon fileName={actionTarget.name} size={24} />
+                    <FileTypeIcon fileName={renderedActionTarget.name} size={24} />
                   )}
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-[15px] font-bold tracking-[-0.015em] truncate">
-                      {actionTarget.name}
+                      {renderedActionTarget.name}
                     </span>
-                    {actionTarget.isPinned && (
+                    {renderedActionTarget.isPinned && (
                       <Pin size={11} className="text-amber-400 fill-amber-400/75 shrink-0" />
                     )}
                   </div>
@@ -2570,17 +3066,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   >
                     <span
                       style={{
-                        backgroundColor: `color-mix(in srgb, ${actionTarget.langTint} 16%, var(--bg-panel-alt))`,
-                        color: actionTarget.langTint
+                        backgroundColor: `color-mix(in srgb, ${renderedActionTarget.langTint} 16%, var(--bg-panel-alt))`,
+                        color: renderedActionTarget.langTint
                       }}
                       className="px-2 py-0.5 rounded-full text-[9.5px] font-bold uppercase tracking-wider shrink-0"
                     >
-                      {actionTarget.isFolder
-                        ? `${actionTarget.fileCount} ${pick('tệp', 'files')}`
-                        : actionTarget.langBadge}
+                      {renderedActionTarget.isFolder
+                        ? `${renderedActionTarget.fileCount} ${pick('tệp', 'files')}`
+                        : renderedActionTarget.langBadge}
                     </span>
                     <span className="opacity-75 truncate">
-                      {actionTarget.timeLabel} · {actionTarget.sizeLabel}
+                      {renderedActionTarget.timeLabel} · {renderedActionTarget.sizeLabel}
                     </span>
                   </div>
                 </div>
@@ -2598,7 +3094,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
 
             {/* Subtle Code Snippet Peek (when file has content) */}
-            {!actionTarget.isFolder && actionTarget.previewSummary && (
+            {!renderedActionTarget.isFolder && renderedActionTarget.previewSummary && (
               <div
                 style={{
                   backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 55%, var(--bg-panel-alt))',
@@ -2606,7 +3102,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 }}
                 className="px-3 py-2 rounded-[14px] font-mono text-[11px] truncate opacity-80"
               >
-                {actionTarget.previewSummary}
+                {renderedActionTarget.previewSummary}
               </div>
             )}
 
@@ -2614,7 +3110,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <button
               type="button"
               onClick={() => {
-                const t = actionTarget;
+                const t = renderedActionTarget;
                 setActionTarget(null);
                 if (t.entryFile) onOpenFile(t.entryFile);
                 else onOpenProjects();
@@ -2643,12 +3139,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const t = actionTarget;
+                  const t = renderedActionTarget;
                   setActionTarget(null);
                   onTogglePin(t.path);
                 }}
                 style={{
-                  background: actionTarget.isPinned
+                  background: renderedActionTarget.isPinned
                     ? 'radial-gradient(90px circle at 50% 0%, rgba(245, 158, 11, 0.22), transparent 75%), var(--bg-panel-alt)'
                     : 'var(--bg-panel-alt)'
                 }}
@@ -2661,17 +3157,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   }}
                   className="w-9 h-9 rounded-xl flex items-center justify-center group-hover:scale-110 transition-transform"
                 >
-                  {actionTarget.isPinned ? <PinOff size={16} /> : <Pin size={16} />}
+                  {renderedActionTarget.isPinned ? <PinOff size={16} /> : <Pin size={16} />}
                 </span>
                 <span className="text-[11.5px] font-semibold truncate max-w-full">
-                  {actionTarget.isPinned ? pick('Bỏ ghim', 'Unpin') : pick('Ghim lên', 'Pin')}
+                  {renderedActionTarget.isPinned ? pick('Bỏ ghim', 'Unpin') : pick('Ghim lên', 'Pin')}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => {
-                  const t = actionTarget;
+                  const t = renderedActionTarget;
                   setActionTarget(null);
                   setRenameTarget(t);
                   setRenameValue(t.name);
@@ -2696,7 +3192,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const t = actionTarget;
+                  const t = renderedActionTarget;
                   setActionTarget(null);
                   onExportProjectZip(t.path, t.isFolder);
                 }}
@@ -2722,7 +3218,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <button
               type="button"
               onClick={() => {
-                const t = actionTarget;
+                const t = renderedActionTarget;
                 setActionTarget(null);
                 onDeleteEntry(t.path);
               }}
@@ -2734,7 +3230,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             >
               <Trash2 size={14.5} />
               <span>
-                {actionTarget.isFolder
+                {renderedActionTarget.isFolder
                   ? pick('Xóa dự án này', 'Delete project')
                   : pick('Xóa tệp này', 'Delete file')}
               </span>
@@ -2743,44 +3239,65 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
       )}
 
-      {/* BORDERLESS CREATE NEW PROJECT MODAL */}
-      {createModalOpen && (
+      {/* BORDERLESS SEQUOIA LIQUID-GLASS CREATE NEW PROJECT MODAL */}
+      {createModalMounted && (
         <div
           onClick={() => setCreateModalOpen(false)}
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-md flex items-end sm:items-center justify-center p-2 sm:p-4 ios-backdrop-enter"
+          style={{
+            opacity: createModalVisible ? 1 : 0,
+            transition: 'opacity 0.24s ease'
+          }}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-end sm:items-center justify-center p-2.5 sm:p-4"
         >
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSubmitCreateProject}
             style={{
-              backgroundColor: 'var(--bg-panel)',
+              background:
+                'radial-gradient(280px circle at 14% 0%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 72%), radial-gradient(220px circle at 92% 96%, color-mix(in srgb, var(--accent-secondary) 11%, transparent), transparent 72%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
+              backdropFilter: 'blur(36px) saturate(195%)',
+              WebkitBackdropFilter: 'blur(36px) saturate(195%)',
               color: 'var(--text-primary)',
-              boxShadow:
-                '0 24px 60px -16px rgba(0,0,0,0.45), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)'
+              boxShadow: '0 34px 86px -18px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+              opacity: createModalVisible ? 1 : 0,
+              transform: createModalVisible
+                ? 'scale(1) translate3d(0, 0, 0)'
+                : 'scale(0.92) translate3d(0, 14px, 0)',
+              filter: createModalVisible ? 'blur(0px)' : 'blur(6px)',
+              transition: createModalVisible
+                ? 'transform 0.38s cubic-bezier(0.32, 1.14, 0.38, 1), opacity 0.22s ease, filter 0.24s ease'
+                : 'transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.18s ease, filter 0.18s ease'
             }}
-            className="w-full max-w-md rounded-[24px] p-5 space-y-4 ios-modal-enter"
+            className="liquid-glass-surface w-full max-w-[420px] max-h-[88vh] overflow-y-auto no-scrollbar rounded-[28px] p-5 space-y-4"
           >
-            <div className="sm:hidden flex justify-center -mt-2 mb-1">
+            <div className="sm:hidden flex justify-center -mt-2 mb-0.5">
               <span
                 className="w-10 h-1 rounded-full opacity-30"
                 style={{ backgroundColor: 'var(--text-secondary)' }}
               />
             </div>
 
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-[16px] font-bold tracking-tight">
-                  {pick('Tạo dự án mới', 'Create New Project')}
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  style={{
+                    background:
+                      'radial-gradient(28px circle at 30% 25%, color-mix(in srgb, var(--accent-primary) 34%, transparent), transparent 72%), var(--bg-panel-alt)',
+                    color: 'var(--accent-primary)'
+                  }}
+                  className="w-9 h-9 rounded-[13px] flex items-center justify-center shrink-0"
+                >
+                  <FolderPlus size={16.5} />
+                </span>
+                <h3 className="text-[16px] font-bold tracking-tight truncate">
+                  {pick('Tạo dự án mới', 'New Project')}
                 </h3>
-                <p className="text-[11.5px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                  {pick('Khởi tạo thư mục và mã nguồn mẫu sẵn sàng chạy', 'Create a folder with runnable starter code')}
-                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setCreateModalOpen(false)}
                 style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-                className="w-8 h-8 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] transition-colors"
+                className="w-8 h-8 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90 transition-all shrink-0"
               >
                 <X size={14} />
               </button>
@@ -2788,7 +3305,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             <div className="space-y-1.5">
               <label
-                className="text-[11.5px] font-semibold block"
+                className="px-1 text-[11px] font-semibold block opacity-75"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 {pick('Tên dự án', 'Project Name')}
@@ -2803,13 +3320,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   backgroundColor: 'var(--bg-panel-alt)',
                   color: 'var(--text-primary)'
                 }}
-                className="w-full h-10 px-3.5 rounded-[14px] text-[13.5px] outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/45 transition-shadow"
+                className="w-full h-11 px-4 rounded-full text-[13.5px] font-medium outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/40 transition-shadow placeholder:opacity-50"
               />
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <label
-                className="text-[11.5px] font-semibold block"
+                className="px-1 text-[11px] font-semibold block opacity-75"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 {pick('Mẫu khởi tạo', 'Starter Template')}
@@ -2820,71 +3337,111 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     {
                       id: 'web',
                       title: 'Web Live',
-                      desc: 'HTML · CSS · JS',
+                      tint: '#F97316',
                       icon: <HtmlBadge size="w-4 h-4" />
+                    },
+                    {
+                      id: 'react-ts',
+                      title: 'React + TS',
+                      tint: '#38BDF8',
+                      icon: <ReactTsBadge size="w-4 h-4" />
                     },
                     {
                       id: 'cpp',
                       title: pick('C++ Thuật toán', 'C++ Algorithms'),
-                      desc: 'GCC 14.2 + STL',
+                      tint: '#3B82F6',
                       icon: <CppBadge size="w-4 h-4" />
+                    },
+                    {
+                      id: 'java',
+                      title: 'Java OOP',
+                      tint: '#EA580C',
+                      icon: <JavaBadge size="w-4 h-4" />
+                    },
+                    {
+                      id: 'csharp',
+                      title: 'C# .NET',
+                      tint: '#8B5CF6',
+                      icon: <CsharpBadge size="w-4 h-4" />
+                    },
+                    {
+                      id: 'sql',
+                      title: 'SQL (SQLite)',
+                      tint: '#06B6D4',
+                      icon: <SqlBadge size="w-4 h-4" />
                     },
                     {
                       id: 'cpp-oop',
                       title: 'C++ OOP',
-                      desc: pick('Nhiều tệp + Header', 'Multi-file + Header'),
+                      tint: '#818CF8',
                       icon: <CppBadge size="w-4 h-4" />
                     },
                     {
                       id: 'python',
                       title: 'Python 3',
-                      desc: 'Pyodide Offline',
+                      tint: '#10B981',
                       icon: <PythonBadge size="w-4 h-4" />
                     },
                     {
                       id: 'javascript',
                       title: 'JavaScript',
-                      desc: 'ES2024 Console',
+                      tint: '#EAB308',
                       icon: <JsBadge size="w-4 h-4" />
                     }
                   ] as Array<{
                     id: NewProjectTemplate;
                     title: string;
-                    desc: string;
+                    tint: string;
                     icon: React.ReactNode;
                   }>
-                ).map((tpl) => {
+                ).map((tpl, idx, arr) => {
                   const selected = newProjectTemplate === tpl.id;
+                  const isLastOdd = idx === arr.length - 1 && arr.length % 2 === 1;
                   return (
                     <button
                       key={tpl.id}
                       type="button"
                       onClick={() => setNewProjectTemplate(tpl.id)}
                       style={{
-                        backgroundColor: selected
-                          ? 'color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))'
-                          : 'var(--bg-panel-alt)',
+                        background: selected
+                          ? `radial-gradient(150px circle at 14% 50%, color-mix(in srgb, ${tpl.tint} 26%, transparent), transparent 72%), color-mix(in srgb, var(--accent-primary) 13%, var(--bg-panel-alt))`
+                          : `radial-gradient(120px circle at 14% 50%, color-mix(in srgb, ${tpl.tint} 10%, transparent), transparent 72%), var(--bg-panel-alt)`,
                         boxShadow: selected
-                          ? 'inset 0 0 0 1.5px var(--accent-primary)'
-                          : 'inset 0 0 0 1.5px transparent'
+                          ? `0 10px 24px -12px color-mix(in srgb, ${tpl.tint} 55%, transparent)`
+                          : undefined
                       }}
-                      className="p-3 rounded-[15px] text-left flex items-center gap-2.5 transition-all active:scale-[0.98]"
+                      className={`${
+                        isLastOdd ? 'col-span-2' : ''
+                      } group px-3 py-2.5 rounded-[16px] text-left flex items-center justify-between gap-2.5 hover:-translate-y-0.5 hover:brightness-110 active:scale-[0.98] transition-all`}
                     >
-                      {tpl.icon}
-                      <div className="min-w-0">
-                        <div
-                          className="text-[12.5px] font-semibold truncate"
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          style={{
+                            backgroundColor: `color-mix(in srgb, ${tpl.tint} 16%, var(--bg-panel))`
+                          }}
+                          className="w-8 h-8 rounded-[11px] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform"
+                        >
+                          {tpl.icon}
+                        </span>
+                        <span
+                          className={`text-[12.5px] truncate ${selected ? 'font-bold' : 'font-semibold'}`}
                           style={{ color: 'var(--text-primary)' }}
                         >
                           {tpl.title}
-                        </div>
-                        <div
-                          className="text-[10.5px] truncate"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          {tpl.desc}
-                        </div>
+                        </span>
                       </div>
+
+                      {selected && (
+                        <span
+                          style={{
+                            backgroundColor: 'var(--accent-primary)',
+                            boxShadow: '0 4px 10px -3px var(--accent-glow)'
+                          }}
+                          className="w-4 h-4 rounded-full text-white flex items-center justify-center shrink-0"
+                        >
+                          <Check size={9.5} strokeWidth={3} />
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -2895,33 +3452,53 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               type="submit"
               disabled={creating}
               style={{
-                backgroundColor: 'var(--accent-primary)',
-                boxShadow: '0 8px 22px -8px var(--accent-glow)'
+                background:
+                  'linear-gradient(135deg, var(--accent-primary) 0%, color-mix(in srgb, var(--accent-secondary) 80%, var(--accent-primary)) 100%)',
+                boxShadow: '0 12px 28px -10px var(--accent-glow)'
               }}
-              className="w-full h-10 rounded-[14px] text-white text-[13.5px] font-semibold hover:brightness-110 active:scale-[0.98] transition-all disabled:opacity-60"
+              className="arena-sheen-card w-full h-11 rounded-full text-white text-[13.5px] font-bold flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-[0.98] transition-all disabled:opacity-60 overflow-hidden"
             >
-              {creating ? pick('Đang khởi tạo...', 'Creating...') : pick('Tạo & Mở ngay', 'Create & Open')}
+              <span>
+                {creating ? pick('Đang khởi tạo...', 'Creating...') : pick('Tạo & Mở ngay', 'Create & Open')}
+              </span>
+              {!creating && <ArrowUpRight size={15} />}
             </button>
           </form>
         </div>
       )}
 
-      {/* BORDERLESS RENAME MODAL */}
-      {renameTarget && (
+      {/* BORDERLESS RENAME MODAL (2-WAY ELASTIC) */}
+      {renameMounted && renderedRenameTarget && (
         <div
           onClick={() => setRenameTarget(null)}
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-end sm:items-center justify-center p-2 sm:p-4 ios-backdrop-enter"
+          style={{
+            opacity: renameVisible ? 1 : 0,
+            transition: 'opacity 0.24s ease'
+          }}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-md flex items-end sm:items-center justify-center p-2 sm:p-4"
         >
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSubmitRename}
             style={{
               background:
-                'radial-gradient(240px circle at 15% 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 72%), var(--bg-panel)',
+                'radial-gradient(240px circle at 15% 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 72%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
+              backdropFilter: 'blur(36px) saturate(195%)',
+              WebkitBackdropFilter: 'blur(36px) saturate(195%)',
               color: 'var(--text-primary)',
-              boxShadow: '0 32px 80px -18px rgba(0, 0, 0, 0.62)'
+              boxShadow:
+                '0 32px 80px -18px rgba(0, 0, 0, 0.62), 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent)',
+              opacity: renameVisible ? 1 : 0,
+              filter: renameVisible ? 'blur(0px)' : 'blur(8px)',
+              transform: renameVisible
+                ? 'translate3d(0, 0, 0) scale(1)'
+                : 'translate3d(0, 16px, 0) scale(0.92)',
+              transition: renameVisible
+                ? 'transform 0.4s cubic-bezier(0.32, 1.16, 0.38, 1), opacity 0.24s ease, filter 0.28s ease'
+                : 'transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.18s ease, filter 0.2s ease',
+              willChange: 'transform, opacity, filter'
             }}
-            className="w-full max-w-sm rounded-[26px] p-5 space-y-4 arena-modal-bloom"
+            className="liquid-glass-surface w-full max-w-sm rounded-[26px] p-5 space-y-4"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -2935,7 +3512,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   <Pencil size={14.5} />
                 </span>
                 <h3 className="text-[15.5px] font-bold tracking-tight truncate">
-                  {renameTarget.isFolder ? pick('Đổi tên dự án', 'Rename project') : pick('Đổi tên tệp', 'Rename file')}
+                  {renderedRenameTarget.isFolder ? pick('Đổi tên dự án', 'Rename project') : pick('Đổi tên tệp', 'Rename file')}
                 </h3>
               </div>
               <button

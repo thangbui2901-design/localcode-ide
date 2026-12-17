@@ -111,11 +111,20 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
   const [running, setRunning] = useState(false);
   const [finished, setFinished] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [popoverMounted, setPopoverMounted] = useState(false);
+  const [popoverExpanded, setPopoverExpanded] = useState(false);
+  const [morphPulse, setMorphPulse] = useState(false);
+  const [pillSize, setPillSize] = useState<{ w: number; h: number }>({ w: 118, h: 36 });
+  const [contentHeight, setContentHeight] = useState<number>(436);
   const [customMinInput, setCustomMinInput] = useState<string>(() => String(targetMinutes));
   const [laps, setLaps] = useState<LapEntry[]>([]);
   const [clockTick, setClockTick] = useState(() => Date.now());
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const pillRef = useRef<HTMLDivElement | null>(null);
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  const unmountTimerRef = useRef<number | null>(null);
+  const pulseTimerRef = useRef<number | null>(null);
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
 
@@ -130,6 +139,81 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
   useEffect(() => {
     localStorage.setItem('codeide_timer_sound', soundEnabled ? '1' : '0');
   }, [soundEnabled]);
+
+  useEffect(() => {
+    const triggerPulse = () => {
+      if (pulseTimerRef.current) window.clearTimeout(pulseTimerRef.current);
+      setMorphPulse(true);
+      pulseTimerRef.current = window.setTimeout(() => setMorphPulse(false), 420);
+    };
+
+    if (popoverOpen) {
+      if (unmountTimerRef.current) {
+        window.clearTimeout(unmountTimerRef.current);
+        unmountTimerRef.current = null;
+      }
+      if (pillRef.current) {
+        setPillSize({
+          w: Math.max(96, Math.round(pillRef.current.offsetWidth)),
+          h: Math.max(32, Math.round(pillRef.current.offsetHeight))
+        });
+      }
+      setPopoverMounted(true);
+      triggerPulse();
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        if (innerRef.current && innerRef.current.scrollHeight > 120) {
+          setContentHeight(innerRef.current.scrollHeight);
+        }
+        raf2 = window.requestAnimationFrame(() => {
+          setPopoverExpanded(true);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+
+    if (popoverMounted) {
+      triggerPulse();
+      setPopoverExpanded(false);
+      unmountTimerRef.current = window.setTimeout(() => {
+        unmountTimerRef.current = null;
+        setPopoverMounted(false);
+      }, 360);
+    }
+
+    return () => {
+      if (unmountTimerRef.current) {
+        window.clearTimeout(unmountTimerRef.current);
+        unmountTimerRef.current = null;
+      }
+    };
+  }, [popoverOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current) window.clearTimeout(pulseTimerRef.current);
+      if (unmountTimerRef.current) window.clearTimeout(unmountTimerRef.current);
+    };
+  }, []);
+
+  // Keep Chronograph height smoothly synced when switching Countdown <-> Stopwatch or adding Laps
+  useEffect(() => {
+    if (!popoverMounted) return;
+    const el = innerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = el.scrollHeight;
+      if (h > 120) setContentHeight(h);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [popoverMounted, mode, laps.length]);
 
   useEffect(() => {
     if (!popoverOpen) return;
@@ -280,6 +364,7 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
     <div className="relative shrink-0" ref={containerRef}>
       {/* SCULPTED HEADER TIMER PILL */}
       <div
+        ref={pillRef}
         onClick={() => {
           hapticLight();
           setPopoverOpen((v) => !v);
@@ -291,11 +376,14 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
               : running
                 ? 'radial-gradient(90px circle at 15% 50%, color-mix(in srgb, var(--accent-primary) 26%, transparent), transparent 72%), var(--bg-panel)'
                 : 'var(--bg-panel)',
-          boxShadow:
-            'var(--shadow-card), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 6%, transparent)',
-          color: 'var(--text-primary)'
+          boxShadow: popoverOpen
+            ? '0 0 0 1px color-mix(in srgb, var(--accent-primary) 34%, transparent), var(--shadow-card)'
+            : 'var(--shadow-card), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 6%, transparent)',
+          color: 'var(--text-primary)',
+          transform: morphPulse ? 'scale(0.96)' : 'scale(1)',
+          transition: 'transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.26s ease'
         }}
-        className={`vscode-chrome-pill h-9 pl-3 pr-1 rounded-full flex items-center gap-2 text-xs cursor-pointer hover:brightness-105 active:scale-[0.98] transition-all overflow-hidden ${
+        className={`vscode-chrome-pill h-9 pl-3 pr-1 rounded-full flex items-center gap-2 text-xs cursor-pointer hover:brightness-105 active:scale-[0.98] overflow-hidden relative z-10 ${
           running ? 'arena-sheen-card' : ''
         }`}
         title={pick('Đồng hồ tập trung (Bấm để mở Chronograph)', 'Focus Timer (Click to configure)')}
@@ -378,25 +466,82 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
         </button>
       </div>
 
-      {/* LUXURY FOCUS CHRONOGRAPH POPOVER (BORDERLESS APPLE WATCH × SEQUOIA) */}
-      {popoverOpen && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          style={{
-            background: finished
-              ? 'radial-gradient(280px circle at 50% 6%, rgba(16, 185, 129, 0.26), transparent 70%), radial-gradient(200px circle at 90% 95%, rgba(56, 189, 248, 0.12), transparent 68%), color-mix(in srgb, var(--bg-panel) 95%, transparent)'
-              : running
-                ? 'radial-gradient(280px circle at 50% 6%, color-mix(in srgb, var(--accent-primary) 24%, transparent), transparent 70%), radial-gradient(200px circle at 10% 95%, color-mix(in srgb, var(--accent-secondary) 12%, transparent), transparent 68%), color-mix(in srgb, var(--bg-panel) 95%, transparent)'
-                : 'radial-gradient(260px circle at 50% 6%, color-mix(in srgb, var(--accent-primary) 15%, transparent), transparent 70%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
-            backdropFilter: 'blur(38px) saturate(195%)',
-            WebkitBackdropFilter: 'blur(38px) saturate(195%)',
-            color: 'var(--text-primary)',
-            boxShadow: '0 34px 86px -18px rgba(0, 0, 0, 0.7)'
-          }}
-          className={`absolute ${
-            align === 'left' ? 'left-0 origin-top-left' : 'right-0 origin-top-right'
-          } mt-2.5 w-[312px] max-w-[calc(100vw-2rem)] rounded-[30px] p-4 z-50 arena-modal-bloom space-y-3.5`}
-        >
+      {/* LUXURY FOCUS CHRONOGRAPH POPOVER — FLUID 2-WAY ELASTIC SPRING MORPH FROM PILL */}
+      {popoverMounted && (() => {
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+        const expandedW = Math.min(312, Math.max(264, vw - 24));
+        const maxH = Math.max(280, vh - 96);
+        const expandedH = Math.min(contentHeight, maxH);
+        const needsScroll = contentHeight > maxH;
+
+        return (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'absolute',
+              top: popoverExpanded ? `${pillSize.h + 10}px` : '0px',
+              left: align === 'left' ? 0 : undefined,
+              right: align === 'left' ? undefined : 0,
+              width: popoverExpanded ? `${expandedW}px` : `${pillSize.w}px`,
+              height: popoverExpanded ? `${expandedH}px` : `${pillSize.h}px`,
+              borderRadius: popoverExpanded ? '30px' : '18px',
+              opacity: popoverExpanded ? 1 : 0,
+              pointerEvents: popoverExpanded ? 'auto' : 'none',
+              background: finished
+                ? 'radial-gradient(280px circle at 50% 6%, rgba(16, 185, 129, 0.26), transparent 70%), radial-gradient(200px circle at 90% 95%, rgba(56, 189, 248, 0.12), transparent 68%), color-mix(in srgb, var(--bg-panel) 95%, transparent)'
+                : running
+                  ? 'radial-gradient(280px circle at 50% 6%, color-mix(in srgb, var(--accent-primary) 24%, transparent), transparent 70%), radial-gradient(200px circle at 10% 95%, color-mix(in srgb, var(--accent-secondary) 12%, transparent), transparent 68%), color-mix(in srgb, var(--bg-panel) 95%, transparent)'
+                  : 'radial-gradient(260px circle at 50% 6%, color-mix(in srgb, var(--accent-primary) 15%, transparent), transparent 70%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
+              backdropFilter: 'blur(38px) saturate(195%)',
+              WebkitBackdropFilter: 'blur(38px) saturate(195%)',
+              border: morphPulse
+                ? '1px solid color-mix(in srgb, var(--accent-primary) 42%, transparent)'
+                : '1px solid color-mix(in srgb, var(--text-primary) 11%, transparent)',
+              color: 'var(--text-primary)',
+              boxShadow: morphPulse
+                ? '0 30px 76px -14px rgba(0, 0, 0, 0.78), 0 0 28px -8px color-mix(in srgb, var(--accent-primary) 42%, transparent), 0 0 0 1px rgba(255, 255, 255, 0.08) inset'
+                : '0 34px 86px -18px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.06) inset',
+              overflowX: 'hidden',
+              overflowY: popoverExpanded && needsScroll ? 'auto' : 'hidden',
+              transition: popoverExpanded
+                ? [
+                    'top 0.4s cubic-bezier(0.22, 1, 0.36, 1)',
+                    'width 0.44s cubic-bezier(0.32, 1.16, 0.38, 1)',
+                    'height 0.44s cubic-bezier(0.32, 1.12, 0.38, 1)',
+                    'border-radius 0.38s cubic-bezier(0.22, 1, 0.36, 1)',
+                    'opacity 0.18s ease',
+                    'box-shadow 0.34s ease',
+                    'border-color 0.34s ease'
+                  ].join(', ')
+                : [
+                    'top 0.32s cubic-bezier(0.32, 0.72, 0, 1)',
+                    'width 0.32s cubic-bezier(0.32, 0.72, 0, 1)',
+                    'height 0.32s cubic-bezier(0.32, 0.72, 0, 1)',
+                    'border-radius 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
+                    'opacity 0.2s ease 0.12s',
+                    'box-shadow 0.26s ease',
+                    'border-color 0.26s ease'
+                  ].join(', ')
+            }}
+            className="liquid-glass-surface absolute z-50 no-scrollbar"
+          >
+            <div
+              ref={innerRef}
+              style={{
+                width: `${expandedW}px`,
+                opacity: popoverExpanded ? 1 : 0,
+                transform: popoverExpanded
+                  ? 'scale(1) translate3d(0, 0, 0)'
+                  : 'scale(0.88) translate3d(0, -12px, 0)',
+                filter: popoverExpanded ? 'blur(0px)' : 'blur(6px)',
+                transformOrigin: align === 'left' ? 'top left' : 'top right',
+                transition: popoverExpanded
+                  ? 'opacity 0.26s ease 0.08s, transform 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.04s, filter 0.26s ease 0.06s'
+                  : 'opacity 0.14s ease, transform 0.26s cubic-bezier(0.32, 0.72, 0, 1), filter 0.16s ease'
+              }}
+              className="p-4 space-y-3.5"
+            >
           {/* Top Row: Mode Switcher + Sound Chime Pill */}
           <div className="flex items-center gap-2">
             <div
@@ -867,8 +1012,10 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
               ))}
             </div>
           )}
-        </div>
-      )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 });

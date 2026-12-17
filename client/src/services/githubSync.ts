@@ -144,9 +144,13 @@ export function loadGitHubSettings(): GitHubSettings {
   }
 }
 
-export function saveGitHubSettings(next: GitHubSettings): void {
+export function saveGitHubSettings(
+  next: GitHubSettings,
+  options?: { omitToken?: boolean }
+): void {
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+    const payload: GitHubSettings = options?.omitToken ? { ...next, token: '' } : next;
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
   } catch {
     // Ignore quota errors
   }

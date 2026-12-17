@@ -374,6 +374,297 @@
 }
 
 /* =====================================================================
+   v3.0 WOW VISUAL SUITE — LIQUID GLASS · LIVING SKY · LIVING EDGE · ISLAND
+   (Automatically bypassed under [data-perf-mode='true'])
+   ===================================================================== */
+
+/* #1 Dynamic Island Live Activity wave equalizer */
+@keyframes islandWaveBar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.island-wave-bar {
+  transform-origin: center bottom;
+  animation: islandWaveBar 0.85s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* #2 Apple Liquid Glass Specular Refraction Rim (pointer-reactive crystal edge) */
+[data-liquid-glass='true']:not([data-ui-density='vscode']) .liquid-glass-surface:not(.fixed):not(.absolute):not(.sticky) {
+  position: relative;
+}
+
+[data-liquid-glass='true']:not([data-ui-density='vscode']) .liquid-glass-surface::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(
+    260px circle at var(--lg-x, 50%) var(--lg-y, 0%),
+    rgba(255, 255, 255, 0.34) 0%,
+    color-mix(in srgb, var(--accent-primary) 26%, transparent) 38%,
+    rgba(255, 255, 255, 0.04) 70%,
+    transparent 100%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 25;
+  opacity: 0.78;
+  transition: opacity 0.25s ease;
+}
+
+/* Slow breathing Language-Reactive Ambient Canvas Aura */
+@keyframes ambientLangBreathe {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translate3d(14px, -10px, 0) scale(1.06);
+    opacity: 1;
+  }
+}
+
+.ambient-lang-aura {
+  animation: ambientLangBreathe 14s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* #3 Living Sky Circadian Animations (Twinkling Stars · Shooting Star · Drifting Clouds) */
+@keyframes skyStarTwinkle {
+  0%,
+  100% {
+    opacity: 0.24;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.96;
+    transform: scale(1.2);
+  }
+}
+
+@keyframes skyShootingStar {
+  0%,
+  82% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) rotate(-26deg) scaleX(0.3);
+  }
+  86% {
+    opacity: 1;
+    transform: translate3d(-110px, 52px, 0) rotate(-26deg) scaleX(1.1);
+  }
+  94% {
+    opacity: 0;
+    transform: translate3d(-290px, 138px, 0) rotate(-26deg) scaleX(0.6);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-290px, 138px, 0) rotate(-26deg) scaleX(0.3);
+  }
+}
+
+@keyframes skyCloudDrift {
+  0%,
+  100% {
+    transform: translate3d(-16px, 0, 0);
+  }
+  50% {
+    transform: translate3d(22px, -6px, 0);
+  }
+}
+
+.sky-star-twinkle {
+  animation: skyStarTwinkle var(--twinkle-dur, 4s) ease-in-out var(--twinkle-delay, 0s) infinite;
+}
+
+.sky-shooting-star {
+  animation: skyShootingStar 11s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.sky-cloud-drift {
+  animation: skyCloudDrift 22s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* #6 Living Edge Editor Feedback (AC Emerald Energy Sweep & CE Crimson Pulse + Liquid Caret) */
+@keyframes editorEdgeAcSweep {
+  0% {
+    opacity: 0;
+    box-shadow: inset 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+  22% {
+    opacity: 1;
+    box-shadow:
+      inset 0 0 0 2px rgba(16, 185, 129, 0.78),
+      inset 0 0 38px -8px rgba(16, 185, 129, 0.42),
+      0 0 34px -6px rgba(16, 185, 129, 0.55);
+  }
+  70% {
+    opacity: 0.72;
+    box-shadow:
+      inset 0 0 0 1.5px rgba(56, 189, 248, 0.48),
+      inset 0 0 24px -10px rgba(16, 185, 129, 0.22);
+  }
+  100% {
+    opacity: 0;
+    box-shadow: inset 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes editorEdgeAcBeam {
+  0% {
+    transform: translateX(-110%);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(220%);
+    opacity: 0;
+  }
+}
+
+@keyframes editorEdgeCePulse {
+  0% {
+    opacity: 0;
+    box-shadow: inset 0 0 0 0 rgba(244, 63, 94, 0);
+  }
+  24% {
+    opacity: 1;
+    box-shadow:
+      inset 0 0 0 2px rgba(244, 63, 94, 0.8),
+      inset 0 0 36px -8px rgba(244, 63, 94, 0.36),
+      0 0 28px -8px rgba(244, 63, 94, 0.48);
+  }
+  100% {
+    opacity: 0;
+    box-shadow: inset 0 0 0 0 rgba(244, 63, 94, 0);
+  }
+}
+
+.editor-edge-ac-overlay {
+  animation: editorEdgeAcSweep 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.editor-edge-ac-beam {
+  animation: editorEdgeAcBeam 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.editor-edge-ce-overlay {
+  animation: editorEdgeCePulse 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* #5 AC 100% Spark Burst particles around Dynamic Island */
+@keyframes acSparkBurst {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(0.35);
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(calc(-50% + var(--sx, 0px)), calc(-50% + var(--sy, 0px)), 0)
+      scale(0.14) rotate(var(--sr, 45deg));
+  }
+}
+
+.ac-spark-particle {
+  animation: acSparkBurst 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+[data-perf-mode='true'] .ac-spark-particle {
+  display: none !important;
+}
+
+/* #9 Editorial Line Flash on Format & AI Apply */
+@keyframes editorEditorialFlash {
+  0% {
+    opacity: 0;
+    box-shadow: inset 0 0 0 0 color-mix(in srgb, var(--accent-primary) 0%, transparent);
+  }
+  24% {
+    opacity: 1;
+    box-shadow:
+      inset 0 0 0 1.5px color-mix(in srgb, var(--accent-primary) 68%, transparent),
+      inset 0 0 34px -12px color-mix(in srgb, var(--accent-primary) 28%, transparent);
+  }
+  100% {
+    opacity: 0;
+    box-shadow: inset 0 0 0 0 color-mix(in srgb, var(--accent-primary) 0%, transparent);
+  }
+}
+
+@keyframes editorEditorialSweep {
+  0% {
+    transform: translate3d(0, -110%, 0);
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(0, 270%, 0);
+    opacity: 0;
+  }
+}
+
+.editor-code-flash-overlay {
+  animation: editorEditorialFlash 0.64s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.editor-code-flash-sweep {
+  animation: editorEditorialSweep 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+/* #10 Breathing Auto-Save status dot */
+@keyframes statusDotBreathe {
+  0%,
+  100% {
+    opacity: 0.58;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+}
+
+.status-dot-breathe {
+  animation: statusDotBreathe 2.8s ease-in-out infinite;
+}
+
+/* Luminous Liquid Caret inside Monaco Editor when Living Edge / Glow Caret is enabled */
+[data-living-edge='true'] .monaco-editor .cursors-layer .cursor {
+  border-radius: 2px;
+  box-shadow:
+    0 0 10px var(--accent-primary),
+    0 0 3px color-mix(in srgb, var(--accent-primary) 75%, #ffffff) !important;
+}
+
+/* =====================================================================
    PERFORMANCE MODE (iPad 4GB RAM / Low-Power GPU Saver)
    Disables heavy backdrop blur & drastically reduces animations/transitions
    ===================================================================== */

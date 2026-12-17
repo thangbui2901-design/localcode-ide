@@ -372,9 +372,15 @@ export function loadAiSettings(): AiSettings {
   }
 }
 
-export function saveAiSettings(next: AiSettings): void {
+export function saveAiSettings(
+  next: AiSettings,
+  options?: { omitSecrets?: boolean }
+): void {
   try {
-    localStorage.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    const payload: AiSettings = options?.omitSecrets
+      ? { ...next, apiKey: '', extraApiKeys: '', providerApiKey: '' }
+      : next;
+    localStorage.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore storage quota issues
   }

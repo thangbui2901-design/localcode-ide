@@ -99,25 +99,136 @@ export function extractOutlineSymbols(content: string, lang?: SupportedLanguage)
         });
       }
     });
-  } else if (lang === 'javascript') {
+  } else if (lang === 'javascript' || lang === 'typescript') {
     lines.forEach((raw, idx) => {
       const line = raw.trim();
       const lineNum = idx + 1;
-      const cls = line.match(/^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/);
+      if (!line || line.startsWith('//') || line.startsWith('/*') || line.startsWith('*')) return;
+      const iface = line.match(/^(?:export\s+)?interface\s+([A-Za-z_$][\w$]*)/);
+      if (iface) {
+        symbols.push({ name: iface[1], kind: 'struct', line: lineNum, detail: 'interface' });
+        return;
+      }
+      const typeAlias = line.match(/^(?:export\s+)?type\s+([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*=/);
+      if (typeAlias) {
+        symbols.push({ name: typeAlias[1], kind: 'macro', line: lineNum, detail: 'type' });
+        return;
+      }
+      const enumDecl = line.match(/^(?:export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][\w$]*)/);
+      if (enumDecl) {
+        symbols.push({ name: enumDecl[1], kind: 'struct', line: lineNum, detail: 'enum' });
+        return;
+      }
+      const cls = line.match(/^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)/);
       if (cls) {
         symbols.push({ name: cls[1], kind: 'class', line: lineNum, detail: 'class' });
         return;
       }
-      const fn = line.match(/^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/);
+      const fn = line.match(
+        /^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\(/
+      );
       if (fn) {
         symbols.push({ name: `${fn[1]}()`, kind: 'function', line: lineNum, detail: 'function' });
         return;
       }
       const arrow = line.match(
-        /^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/
+        /^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=]+)?\s*=\s*(?:async\s*)?(?:<[^>]*>\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=>/
       );
       if (arrow) {
         symbols.push({ name: `${arrow[1]}()`, kind: 'function', line: lineNum, detail: '=>' });
+      }
+    });
+  } else if (lang === 'java' || lang === 'csharp') {
+    const skipControl = new Set([
+      'if',
+      'else',
+      'for',
+      'foreach',
+      'while',
+      'switch',
+      'catch',
+      'lock',
+      'using',
+      'synchronized',
+      'return',
+      'new',
+      'throw',
+      'super',
+      'this'
+    ]);
+    lines.forEach((raw, idx) => {
+      const line = raw.trim();
+      const lineNum = idx + 1;
+      if (!line || line.startsWith('//') || line.startsWith('/*') || line.startsWith('*') || line.startsWith('@') || line.startsWith('[')) {
+        return;
+      }
+      const nsOrPkg = line.match(/^(package|namespace)\s+([\w.]+)/);
+      if (nsOrPkg) {
+        symbols.push({ name: nsOrPkg[2], kind: 'section', line: lineNum, detail: nsOrPkg[1] });
+        return;
+      }
+      const typeMatch = line.match(
+        /^(?:(?:public|private|protected|internal|static|abstract|final|sealed|non-sealed|partial|readonly|file|strictfp)\s+)*(class|interface|enum|record|struct)\s+([A-Za-z_]\w*)/
+      );
+      if (typeMatch) {
+        const kw = typeMatch[1];
+        symbols.push({
+          name: typeMatch[2],
+          kind: kw === 'class' ? 'class' : 'struct',
+          line: lineNum,
+          detail: kw
+        });
+        return;
+      }
+      // Method or constructor heuristic
+      const methodMatch = line.match(
+        /^(?:(?:public|private|protected|internal|static|final|abstract|virtual|override|async|synchronized|extern|new)\s+)+(?:[\w<>[\].,?\s]+\s+)?([A-Za-z_]\w*)\s*(?:<[^>]+>)?\s*\(([^)]*)\)\s*(?:throws\s+[\w.,\s]+)?(?:\{|=>|$)/
+      );
+      if (methodMatch && !line.endsWith(';')) {
+        const name = methodMatch[1];
+        if (!skipControl.has(name)) {
+          symbols.push({
+            name: `${name}()`,
+            kind: 'function',
+            line: lineNum,
+            detail: methodMatch[2].trim().slice(0, 24) || 'method'
+          });
+        }
+      }
+    });
+  } else if (lang === 'sql') {
+    lines.forEach((raw, idx) => {
+      const line = raw.trim();
+      const lineNum = idx + 1;
+      if (!line) return;
+      const tbl = line.match(/^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"[]?([\w.-]+)[`"\]]?/i);
+      if (tbl) {
+        symbols.push({ name: tbl[1], kind: 'class', line: lineNum, detail: 'TABLE' });
+        return;
+      }
+      const view = line.match(/^CREATE\s+(?:TEMP(?:ORARY)?\s+)?VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"[]?([\w.-]+)[`"\]]?/i);
+      if (view) {
+        symbols.push({ name: view[1], kind: 'struct', line: lineNum, detail: 'VIEW' });
+        return;
+      }
+      const idxDecl = line.match(/^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"[]?([\w.-]+)[`"\]]?/i);
+      if (idxDecl) {
+        symbols.push({ name: idxDecl[1], kind: 'macro', line: lineNum, detail: 'INDEX' });
+        return;
+      }
+      const trg = line.match(/^CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"[]?([\w.-]+)[`"\]]?/i);
+      if (trg) {
+        symbols.push({ name: trg[1], kind: 'function', line: lineNum, detail: 'TRIGGER' });
+        return;
+      }
+      const cte = line.match(/^WITH\s+(?:RECURSIVE\s+)?([\w_]+)\s+AS\s*\(/i);
+      if (cte) {
+        symbols.push({ name: cte[1], kind: 'function', line: lineNum, detail: 'CTE' });
+        return;
+      }
+      const sec = line.match(/^--\s*(?:[=#*-]+\s*)?(.{3,44}?)(?:\s*[=#*-]+)?$/);
+      if (sec && (/^[0-9]+\.|^Bài|^Câu|^Query|^Schema|^Seed|^Tạo|^Truy/i.test(sec[1].trim()) || /^--\s*===/.test(line))) {
+        symbols.push({ name: sec[1].trim(), kind: 'section', line: lineNum, detail: 'SQL' });
       }
     });
   } else if (lang === 'html') {
