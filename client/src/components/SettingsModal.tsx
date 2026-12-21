@@ -46,6 +46,8 @@ import {
 } from '../services/geminiAi';
 import { GitHubSettings } from '../services/githubSync';
 import { GitHubLogo } from './GitHubLogo';
+import { GoogleDriveLogo } from './GoogleDriveLogo';
+import { IDB_HD_WALLPAPER_REF } from '../utils/wallpaperVault';
 import {
   CloudSyncMeta,
   loadCloudSyncMeta,
@@ -132,6 +134,8 @@ interface SettingsModalProps {
   onUpdateAiSettings?: (patch: Partial<AiSettings>) => void;
   githubSettings?: GitHubSettings;
   onOpenGitHubPanel?: () => void;
+  onOpenGoogleDrive?: (tab?: 'backup' | 'files' | 'pdfs' | 'wallpapers') => void;
+  hdWallpaperUrl?: string | null;
   onInsertSnippet?: (code: string) => void;
 }
 
@@ -302,6 +306,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateAiSettings,
   githubSettings,
   onOpenGitHubPanel,
+  onOpenGoogleDrive,
+  hdWallpaperUrl,
   onInsertSnippet
 }) => {
   const { lang, setLang, pick } = useI18n();
@@ -1077,22 +1083,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                       {/* Row 2: Wallpaper & Glass */}
                       <div className="px-4 py-3 space-y-3">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
                             {pick('Hình nền', 'Wallpaper')}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => wallpaperInputRef.current?.click()}
-                            style={{
-                              backgroundColor: 'var(--bg-panel-alt)',
-                              color: 'var(--text-primary)'
-                            }}
-                            className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:brightness-95 active:scale-95 transition-all"
-                          >
-                            <ImagePlus size={11.5} style={{ color: 'var(--accent-primary)' }} />
-                            <span>{pick('Ảnh từ máy', 'Custom Image')}</span>
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            {onOpenGoogleDrive && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  requestAnimatedClose();
+                                  window.setTimeout(() => onOpenGoogleDrive('wallpapers'), 160);
+                                }}
+                                style={{
+                                  backgroundColor: 'var(--bg-panel-alt)',
+                                  color: 'var(--text-primary)'
+                                }}
+                                className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 hover:brightness-95 active:scale-95 transition-all"
+                                title={pick('Chọn ảnh nền 4K không giới hạn từ Google Drive', 'Pick unlimited 4K wallpapers from Google Drive')}
+                              >
+                                <GoogleDriveLogo size={11.5} />
+                                <span>{pick('Kho 4K Drive', 'Drive 4K')}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => wallpaperInputRef.current?.click()}
+                              style={{
+                                backgroundColor: 'var(--bg-panel-alt)',
+                                color: 'var(--text-primary)'
+                              }}
+                              className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:brightness-95 active:scale-95 transition-all"
+                            >
+                              <ImagePlus size={11.5} style={{ color: 'var(--accent-primary)' }} />
+                              <span>{pick('Ảnh từ máy', 'Custom Image')}</span>
+                            </button>
+                          </div>
                           <input
                             ref={wallpaperInputRef}
                             type="file"
@@ -1169,30 +1195,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           })}
                         </div>
 
-                        {visualPrefs.wallpaperPreset === 'custom' && visualPrefs.customWallpaper && (
-                          <div
-                            style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <img
-                                src={visualPrefs.customWallpaper}
-                                alt="Custom wallpaper"
-                                className="w-7 h-7 rounded-lg object-cover shrink-0"
-                              />
-                              <span className="truncate text-[12px] font-medium">
-                                {pick('Ảnh nền cá nhân', 'Custom wallpaper')}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => onUpdateVisualPrefs({ wallpaperPreset: 'none' })}
-                              className="text-[11px] font-semibold text-rose-500 shrink-0 px-2 hover:opacity-80"
+                        {visualPrefs.wallpaperPreset === 'custom' && visualPrefs.customWallpaper && (() => {
+                          const isHdVault = visualPrefs.customWallpaper === IDB_HD_WALLPAPER_REF;
+                          const previewSrc = isHdVault
+                            ? hdWallpaperUrl || ''
+                            : visualPrefs.customWallpaper;
+                          return (
+                            <div
+                              style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs"
                             >
-                              {pick('Gỡ', 'Remove')}
-                            </button>
-                          </div>
-                        )}
+                              <div className="flex items-center gap-2 min-w-0">
+                                {previewSrc ? (
+                                  <img
+                                    src={previewSrc}
+                                    alt="Custom wallpaper"
+                                    className="w-7 h-7 rounded-lg object-cover shrink-0"
+                                  />
+                                ) : (
+                                  <span
+                                    style={{ backgroundColor: 'var(--bg-panel)' }}
+                                    className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                                  >
+                                    <GoogleDriveLogo size={14} />
+                                  </span>
+                                )}
+                                <span className="truncate text-[12px] font-medium">
+                                  {isHdVault
+                                    ? pick('Ảnh nền 4K từ Google Drive', '4K Wallpaper from Google Drive')
+                                    : pick('Ảnh nền cá nhân', 'Custom wallpaper')}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => onUpdateVisualPrefs({ wallpaperPreset: 'none' })}
+                                className="text-[11px] font-semibold text-rose-500 shrink-0 px-2 hover:opacity-80"
+                              >
+                                {pick('Gỡ', 'Remove')}
+                              </button>
+                            </div>
+                          );
+                        })()}
 
                         {visualPrefs.wallpaperPreset !== 'none' && !visualPrefs.performanceMode && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
@@ -1327,8 +1370,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <IOSSwitchRow
                         label={pick('Cửa sổ nổi PiP (Stage Manager)', 'Floating PiP Windows')}
                         description={pick(
-                          'Cho phép tách nổi Console kéo thả tự do & hút nam châm 4 góc',
-                          'Pop out Console into a draggable magnetic corner-snapping window'
+                          'Cho phép tách nổi Console, Drive, PDF & Web/Markdown Preview',
+                          'Pop out Console, Drive, PDF & Web/Markdown Preview'
                         )}
                         checked={visualPrefs.floatingPipEnabled !== false}
                         onChange={(next) => onUpdateVisualPrefs({ floatingPipEnabled: next })}
@@ -1342,6 +1385,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         )}
                         checked={visualPrefs.livingEdgeFeedback !== false}
                         onChange={(next) => onUpdateVisualPrefs({ livingEdgeFeedback: next })}
+                      />
+                      <RowDivider />
+                      <IOSSwitchRow
+                        label={pick('Nghiêng kính 3D (Home Bento)', '3D Glass Micro-Tilt')}
+                        description={pick(
+                          'Nghiêng nhẹ & sáng viền khúc xạ theo con trỏ trên thẻ ngoài Home',
+                          'Subtle perspective tilt & specular rim shimmer on Home cards'
+                        )}
+                        checked={visualPrefs.cardTilt3d !== false}
+                        onChange={(next) => onUpdateVisualPrefs({ cardTilt3d: next })}
+                      />
+                      <RowDivider />
+                      <IOSSwitchRow
+                        label={pick('Vân kính mờ (Film Grain)', 'Frosted Film Grain')}
+                        description={pick(
+                          'Phủ hạt mịn 2% khử dải màu & tăng chiều sâu trên nền tối',
+                          'Ultra-fine monochrome noise to remove dark banding & add depth'
+                        )}
+                        checked={visualPrefs.frostedGrain !== false}
+                        onChange={(next) => onUpdateVisualPrefs({ frostedGrain: next })}
                       />
                     </SettingsGroup>
                   )}
@@ -2277,6 +2340,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             {githubSettings?.token?.trim()
                               ? pick('Mở', 'Open')
                               : pick('Kết nối', 'Connect')}
+                          </button>
+                        </div>
+                        <RowDivider />
+                      </>
+                    )}
+
+                    {onOpenGoogleDrive && (
+                      <>
+                        <div className="px-4 py-3 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              style={{
+                                backgroundColor: 'var(--bg-panel-alt)'
+                              }}
+                              className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                            >
+                              <GoogleDriveLogo size={16} />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className="text-[13px] font-semibold truncate"
+                                  style={{ color: 'var(--text-primary)' }}
+                                >
+                                  Google Drive
+                                </span>
+                              </div>
+                              <div
+                                className="text-[11px] truncate"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {pick(
+                                  'Backup Time Machine · Dataset .sqlite · Slide PDF · Nền 4K',
+                                  'Time Machine Backup · .sqlite Datasets · Slide PDF · 4K Wallpapers'
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              requestAnimatedClose();
+                              window.setTimeout(() => onOpenGoogleDrive('backup'), 160);
+                            }}
+                            style={{
+                              backgroundColor: 'var(--bg-panel-alt)',
+                              color: 'var(--text-primary)'
+                            }}
+                            className="h-7 px-3 rounded-full text-[11.5px] font-semibold hover:brightness-95 active:scale-95 transition-all shrink-0"
+                          >
+                            {pick('Mở', 'Open')}
                           </button>
                         </div>
                         <RowDivider />

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, Check, Copy, X } from 'lucide-react';
+import { BookOpen, Check, Copy, PictureInPicture2, X } from 'lucide-react';
 import { WorkspaceFile } from '../types/ide';
 import { useI18n } from '../utils/i18n';
 
@@ -7,6 +7,8 @@ interface MarkdownPreviewPaneProps {
   file: WorkspaceFile;
   files: WorkspaceFile[];
   onClose: () => void;
+  onPopOutPip?: () => void;
+  isPip?: boolean;
 }
 
 function sanitizeUrl(raw: string): string {
@@ -162,7 +164,9 @@ const CodeBlockView: React.FC<{ language: string; code: string }> = ({ language,
 export const MarkdownPreviewPane: React.FC<MarkdownPreviewPaneProps> = ({
   file,
   files,
-  onClose
+  onClose,
+  onPopOutPip,
+  isPip = false
 }) => {
   const { pick } = useI18n();
 
@@ -403,29 +407,44 @@ export const MarkdownPreviewPane: React.FC<MarkdownPreviewPaneProps> = ({
 
   return (
     <div
-      style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-primary)' }}
+      style={{ backgroundColor: isPip ? 'transparent' : 'var(--bg-panel)', color: 'var(--text-primary)' }}
       className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
     >
-      <div
-        style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-        className="h-9 px-3 flex items-center justify-between gap-2 shrink-0"
-      >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <BookOpen size={13} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
-          <span className="text-[11.5px] font-bold truncate">
-            {pick('Xem trước Markdown', 'Markdown Preview')} · {file.name}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          style={{ color: 'var(--text-secondary)' }}
-          className="w-6 h-6 rounded-full hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-          title={pick('Đóng xem trước Markdown', 'Close Markdown Preview')}
+      {!isPip && (
+        <div
+          style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+          className="h-9 px-3 flex items-center justify-between gap-2 shrink-0"
         >
-          <X size={13} />
-        </button>
-      </div>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <BookOpen size={13} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
+            <span className="text-[11.5px] font-bold truncate">
+              {pick('Xem trước Markdown', 'Markdown Preview')} · {file.name}
+            </span>
+          </div>
+          <div className="flex items-center gap-0.5 shrink-0">
+            {onPopOutPip && (
+              <button
+                type="button"
+                onClick={onPopOutPip}
+                style={{ color: 'var(--text-secondary)' }}
+                className="w-6 h-6 rounded-full hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+                title={pick('Tách thành cửa sổ nổi (PiP)', 'Pop out as floating window (PiP)')}
+              >
+                <PictureInPicture2 size={12} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              style={{ color: 'var(--text-secondary)' }}
+              className="w-6 h-6 rounded-full hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+              title={pick('Đóng xem trước Markdown', 'Close Markdown Preview')}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 py-4 select-text">
         <article className="max-w-[740px] mx-auto">

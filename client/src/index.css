@@ -426,6 +426,63 @@
   transition: opacity 0.25s ease;
 }
 
+/* VisionOS 3D Micro-Tilt & Enhanced Specular Refraction Rim on Home Bento Cards */
+[data-card-tilt='true']:not([data-ui-density='vscode']):not([data-perf-mode='true']) .vision-tilt-card {
+  transform-style: preserve-3d;
+}
+
+[data-card-tilt='true']:not([data-ui-density='vscode']):not([data-perf-mode='true']) .vision-tilt-card:hover {
+  transform: perspective(920px) translate3d(0, -5px, 0) rotateX(var(--tilt-rx, 0deg)) rotateY(var(--tilt-ry, 0deg));
+  transition:
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.28s ease;
+  will-change: transform;
+}
+
+[data-card-tilt='true']:not([data-ui-density='vscode']):not([data-perf-mode='true']) .vision-tilt-card:active {
+  transform: perspective(920px) translate3d(0, -1px, 0) rotateX(calc(var(--tilt-rx, 0deg) * 0.35))
+    rotateY(calc(var(--tilt-ry, 0deg) * 0.35)) scale(0.985);
+}
+
+[data-card-tilt='true']:not([data-ui-density='vscode']):not([data-perf-mode='true']) .vision-tilt-card:hover::before {
+  opacity: 1;
+  background: radial-gradient(
+    280px circle at var(--lg-x, 50%) var(--lg-y, 0%),
+    rgba(255, 255, 255, 0.52) 0%,
+    color-mix(in srgb, var(--accent-primary) 34%, transparent) 34%,
+    color-mix(in srgb, var(--accent-secondary) 16%, transparent) 58%,
+    rgba(255, 255, 255, 0.04) 76%,
+    transparent 100%
+  );
+}
+
+/* Subtle Monochrome Frosted Film Grain (anti-banding texture like macOS Sequoia / Linear) */
+html[data-film-grain='true']:not([data-perf-mode='true'])::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9990;
+  opacity: 0.028;
+  background-repeat: repeat;
+  background-size: 160px 160px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' viewBox='0 0 128 128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+html[data-film-grain='true'][data-ui-theme='lavender-light']::after,
+html[data-film-grain='true'][data-ui-theme='github-light']::after,
+html[data-film-grain='true'][data-ui-theme='rose-pine-dawn']::after,
+html[data-film-grain='true'][data-ui-theme='solarized-light']::after {
+  opacity: 0.015;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vision-tilt-card:hover,
+  .vision-tilt-card:active {
+    transform: none !important;
+  }
+}
+
 /* Slow breathing Language-Reactive Ambient Canvas Aura */
 @keyframes ambientLangBreathe {
   0%,

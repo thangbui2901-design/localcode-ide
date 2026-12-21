@@ -40,6 +40,7 @@ import { isNativeMotionAvailable } from '../utils/nativeMotion';
 import { useI18n } from '../utils/i18n';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { GitHubLogo } from './GitHubLogo';
+import { GoogleDriveLogo } from './GoogleDriveLogo';
 import {
   SeasonalAmbient,
   SeasonalCardPreviewWatermark,
@@ -93,6 +94,7 @@ interface HomeScreenProps {
   ) => void;
   onRunActive?: () => void;
   onOpenGitHub?: () => void;
+  onOpenGoogleDrive?: () => void;
   onOpenDsaArena?: () => void;
   dsaModeEnabled?: boolean;
   githubPendingCount?: number;
@@ -526,14 +528,30 @@ function collectFolderFiles(node: FileNode): WorkspaceFile[] {
 }
 
 function handleSpotlightMove(e: React.PointerEvent<HTMLElement>) {
-  const rect = e.currentTarget.getBoundingClientRect();
-  e.currentTarget.style.setProperty('--spot-x', `${e.clientX - rect.left}px`);
-  e.currentTarget.style.setProperty('--spot-y', `${e.clientY - rect.top}px`);
-  e.currentTarget.style.setProperty('--spot-opacity', '1');
+  const el = e.currentTarget;
+  const rect = el.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  el.style.setProperty('--spot-x', `${x}px`);
+  el.style.setProperty('--spot-y', `${y}px`);
+  el.style.setProperty('--spot-opacity', '1');
+  if (e.pointerType !== 'touch' && rect.width > 0 && rect.height > 0 && el.classList.contains('vision-tilt-card')) {
+    const nx = x / rect.width - 0.5;
+    const ny = y / rect.height - 0.5;
+    el.style.setProperty('--tilt-rx', `${(-ny * 5.2).toFixed(2)}deg`);
+    el.style.setProperty('--tilt-ry', `${(nx * 6.4).toFixed(2)}deg`);
+    el.style.setProperty('--lg-x', `${Math.round(x)}px`);
+    el.style.setProperty('--lg-y', `${Math.round(y)}px`);
+  }
 }
 
 function handleSpotlightLeave(e: React.PointerEvent<HTMLElement>) {
-  e.currentTarget.style.setProperty('--spot-opacity', '0');
+  const el = e.currentTarget;
+  el.style.setProperty('--spot-opacity', '0');
+  if (el.classList.contains('vision-tilt-card')) {
+    el.style.setProperty('--tilt-rx', '0deg');
+    el.style.setProperty('--tilt-ry', '0deg');
+  }
 }
 
 /* ==================== PLAYGROUNDS / CRAFT VISUAL CODE CARD ==================== */
@@ -604,7 +622,7 @@ const GalleryCard: React.FC<GalleryCardProps> = ({
           : allowStagger
             ? 'home-stagger transition-all duration-300'
             : 'transition-all duration-300'
-      } liquid-glass-surface group spotlight-card arena-sheen-card relative rounded-[24px] overflow-hidden flex flex-col cursor-pointer hover:-translate-y-1.5 active:scale-[0.985]`}
+      } liquid-glass-surface vision-tilt-card group spotlight-card arena-sheen-card relative rounded-[24px] overflow-hidden flex flex-col cursor-pointer hover:-translate-y-1.5 active:scale-[0.985]`}
     >
       {/* SEASONAL TOP RIM & CORNER STICKER PACK */}
       <SeasonalCardTopDecor season={activeSeason} cardIndex={index} />
@@ -1094,6 +1112,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenFile,
   onRunActive: _onRunActive,
   onOpenGitHub,
+  onOpenGoogleDrive,
   onOpenDsaArena,
   dsaModeEnabled = true,
   githubPendingCount = 0,
@@ -2058,7 +2077,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 }}
                 className={`md:col-span-7 relative rounded-[24px] overflow-hidden p-5 transition-all duration-300 flex flex-col justify-between gap-4 ${
                   dsaModeEnabled
-                    ? 'liquid-glass-surface group spotlight-card arena-sheen-card cursor-pointer hover:-translate-y-1 active:scale-[0.99]'
+                    ? 'liquid-glass-surface vision-tilt-card group spotlight-card arena-sheen-card cursor-pointer hover:-translate-y-1 active:scale-[0.99]'
                     : 'cursor-not-allowed'
                 }`}
               >
@@ -2252,7 +2271,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   filter: dsaModeEnabled ? undefined : 'grayscale(0.68) saturate(0.55)'
                 }}
                 className={`md:col-span-5 relative rounded-[24px] overflow-hidden p-5 flex flex-col justify-between gap-4 transition-all duration-300 ${
-                  dsaModeEnabled ? 'liquid-glass-surface group spotlight-card arena-sheen-card hover:-translate-y-1' : ''
+                  dsaModeEnabled ? 'liquid-glass-surface vision-tilt-card group spotlight-card arena-sheen-card hover:-translate-y-1' : ''
                 }`}
               >
                 <SeasonalCardTopDecor season={activeSeason} cardIndex={2} />
@@ -2906,6 +2925,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 onClick: onOpenGitHub || onOpenSettings,
                 badge: githubPendingCount,
                 icon: <GitHubLogo size={17.5} />
+              },
+              {
+                key: 'gdrive',
+                label: 'Google Drive',
+                ariaLabel: pick(
+                  'Google Drive — Sao lưu, Dataset, Slide PDF & Nền 4K',
+                  'Google Drive — Backup, Datasets, PDFs & 4K Wallpapers'
+                ),
+                active: false,
+                onClick: onOpenGoogleDrive || onOpenSettings,
+                icon: <GoogleDriveLogo size={17.5} />
               },
               {
                 key: 'create',

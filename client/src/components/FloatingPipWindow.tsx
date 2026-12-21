@@ -5,6 +5,7 @@ import {
   Minimize2,
   Maximize2,
   PanelBottom,
+  PanelRight,
   GripHorizontal
 } from 'lucide-react';
 import { hapticLight, hapticSelection } from '../utils/iosNative';
@@ -16,6 +17,11 @@ interface FloatingPipWindowProps {
   accentColor?: string;
   initialWidth?: number;
   initialHeight?: number;
+  initialPosition?: 'bottom-right' | 'center';
+  dockIcon?: 'bottom' | 'right';
+  zIndex?: number;
+  storageKey?: string;
+  opacity?: number;
   onDockBack: () => void;
   onClose: () => void;
   children: React.ReactNode;
@@ -23,6 +29,82 @@ interface FloatingPipWindowProps {
 
 const PILL_WIDTH = 224;
 const PILL_HEIGHT = 44;
+const PIP_RECT_PREFIX = 'codeide_pip_rect_v1_';
+
+// Bounded Stage Manager z-index stack so clicking any PiP window brings it to front
+// while keeping all PiP windows strictly below app modals (105..105+N).
+let nextPipInstanceId = 1;
+const activePipStack: number[] = [];
+const pipStackListeners = new Set<() => void>();
+
+function notifyPipStack() {
+  pipStackListeners.forEach((fn) => fn());
+}
+
+function registerPipInstance(id: number) {
+  const idx = activePipStack.indexOf(id);
+  if (idx >= 0) activePipStack.splice(idx, 1);
+  activePipStack.push(id);
+  notifyPipStack();
+}
+
+function unregisterPipInstance(id: number) {
+  const idx = activePipStack.indexOf(id);
+  if (idx >= 0) {
+    activePipStack.splice(idx, 1);
+    notifyPipStack();
+  }
+}
+
+function bringPipToFront(id: number) {
+  if (activePipStack[activePipStack.length - 1] === id) return;
+  const idx = activePipStack.indexOf(id);
+  if (idx >= 0) activePipStack.splice(idx, 1);
+  activePipStack.push(id);
+  notifyPipStack();
+}
+
+interface SavedPipRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function readSavedPipRect(storageKey?: string): SavedPipRect | null {
+  if (!storageKey || typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(`${PIP_RECT_PREFIX}${storageKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedPipRect>;
+    if (
+      typeof parsed.x === 'number' &&
+      typeof parsed.y === 'number' &&
+      typeof parsed.w === 'number' &&
+      typeof parsed.h === 'number' &&
+      Number.isFinite(parsed.x) &&
+      Number.isFinite(parsed.y) &&
+      Number.isFinite(parsed.w) &&
+      Number.isFinite(parsed.h) &&
+      parsed.w >= 260 &&
+      parsed.h >= 200
+    ) {
+      return { x: parsed.x, y: parsed.y, w: parsed.w, h: parsed.h };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedPipRect(storageKey: string | undefined, rect: SavedPipRect) {
+  if (!storageKey || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`${PIP_RECT_PREFIX}${storageKey}`, JSON.stringify(rect));
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
 
 /**
  * #5 Stage Manager Floating PiP Glass Window with Magnetic 4-Corner Snap.
@@ -36,29 +118,56 @@ export const FloatingPipWindow: React.FC<FloatingPipWindowProps> = ({
   accentColor = 'var(--accent-primary)',
   initialWidth = 480,
   initialHeight = 350,
+  initialPosition = 'bottom-right',
+  dockIcon = 'bottom',
+  zIndex = 105,
+  storageKey,
+  opacity = 1,
   onDockBack,
   onClose,
   children
 }) => {
   const { pick } = useI18n();
-  const [size, setSize] = useState<{ w: number; h: number }>(() => {
+  const pipIdRef = useRef<number>(0);
+  if (pipIdRef.current === 0) {
+    pipIdRef.current = nextPipInstanceId++;
+  }
+  const [stackRank, setStackRank] = useState<number>(0);
+
+  const [initialRect] = useState<SavedPipRect>(() => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const saved = readSavedPipRect(storageKey);
+    const rawW = saved ? saved.w : initialWidth;
+    const rawH = saved ? saved.h : initialHeight;
+    const w = Math.min(Math.max(300, rawW), Math.max(300, vw - 24));
+    const h = Math.min(Math.max(230, rawH), Math.max(230, vh - 80));
+    if (saved) {
+      return {
+        w,
+        h,
+        x: Math.max(12, Math.min(vw - w - 12, Math.round(saved.x))),
+        y: Math.max(54, Math.min(vh - h - 16, Math.round(saved.y)))
+      };
+    }
+    if (initialPosition === 'center') {
+      return {
+        w,
+        h,
+        x: Math.max(16, Math.round((vw - w) / 2)),
+        y: Math.max(60, Math.round((vh - h) / 2))
+      };
+    }
     return {
-      w: Math.min(initialWidth, Math.max(300, vw - 32)),
-      h: Math.min(initialHeight, Math.max(240, vh - 120))
-    };
-  });
-  const [pos, setPos] = useState<{ x: number; y: number }>(() => {
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
-    const w = Math.min(initialWidth, Math.max(300, vw - 32));
-    const h = Math.min(initialHeight, Math.max(240, vh - 120));
-    return {
+      w,
+      h,
       x: Math.max(16, vw - w - 24),
       y: Math.max(64, vh - h - 44)
     };
   });
+
+  const [size, setSize] = useState<{ w: number; h: number }>({ w: initialRect.w, h: initialRect.h });
+  const [pos, setPos] = useState<{ x: number; y: number }>({ x: initialRect.x, y: initialRect.y });
   const [minimized, setMinimized] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
@@ -70,9 +179,19 @@ export const FloatingPipWindow: React.FC<FloatingPipWindowProps> = ({
   const pulseTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    const id = pipIdRef.current;
+    const syncRank = () => {
+      const idx = activePipStack.indexOf(id);
+      const nextRank = idx >= 0 ? idx : 0;
+      setStackRank((prev) => (prev === nextRank ? prev : nextRank));
+    };
+    pipStackListeners.add(syncRank);
+    registerPipInstance(id);
     const raf = window.requestAnimationFrame(() => setEntered(true));
     return () => {
       window.cancelAnimationFrame(raf);
+      pipStackListeners.delete(syncRank);
+      unregisterPipInstance(id);
       if (pulseTimerRef.current) window.clearTimeout(pulseTimerRef.current);
     };
   }, []);
@@ -105,12 +224,19 @@ export const FloatingPipWindow: React.FC<FloatingPipWindowProps> = ({
 
   useEffect(() => {
     const onResize = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const clampedW = Math.min(size.w, Math.max(300, vw - 24));
+      const clampedH = Math.min(size.h, Math.max(230, vh - 80));
+      if (clampedW !== size.w || clampedH !== size.h) {
+        setSize({ w: clampedW, h: clampedH });
+      }
       setPos((prev) =>
         clampToViewport(
           prev.x,
           prev.y,
-          minimized ? PILL_WIDTH : size.w,
-          minimized ? PILL_HEIGHT : size.h
+          minimized ? PILL_WIDTH : clampedW,
+          minimized ? PILL_HEIGHT : clampedH
         )
       );
     };
@@ -147,7 +273,7 @@ export const FloatingPipWindow: React.FC<FloatingPipWindowProps> = ({
   };
 
   const handleDragPointerDown = (e: React.PointerEvent<HTMLElement>) => {
-    if ((e.target as HTMLElement).closest('button')) return;
+    if ((e.target as HTMLElement).closest('button, a')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStartRef.current = { ptrX: e.clientX, ptrY: e.clientY, startX: pos.x, startY: pos.y };
     setIsDragging(true);
@@ -182,6 +308,9 @@ export const FloatingPipWindow: React.FC<FloatingPipWindowProps> = ({
       curH
     );
     setPos(snapped);
+    if (!minimized) {
+      writeSavedPipRect(storageKey, { x: snapped.x, y: snapped.y, w: size.w, h: size.h });
+    }
     dragStartRef.current = null;
     setIsDragging(false);
     hapticLight();
@@ -207,16 +336,27 @@ export const FloatingPipWindow: React.FC<FloatingPipWindowProps> = ({
     });
   };
 
-  const handleResizeUp = () => {
+  const handleResizeUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (resizeStartRef.current) {
+      const dx = e.clientX - resizeStartRef.current.ptrX;
+      const dy = e.clientY - resizeStartRef.current.ptrY;
+      const maxW = Math.max(320, window.innerWidth - pos.x - 16);
+      const maxH = Math.max(240, window.innerHeight - pos.y - 18);
+      const finalW = Math.max(310, Math.min(maxW, resizeStartRef.current.startW + dx));
+      const finalH = Math.max(230, Math.min(maxH, resizeStartRef.current.startH + dy));
+      writeSavedPipRect(storageKey, { x: pos.x, y: pos.y, w: finalW, h: finalH });
+    }
     resizeStartRef.current = null;
     setIsResizing(false);
   };
 
   const curW = minimized ? PILL_WIDTH : size.w;
   const curH = minimized ? PILL_HEIGHT : size.h;
+  const clampedOpacity = Math.max(0.45, Math.min(1, opacity));
 
   const content = (
     <div
+      onPointerDownCapture={() => bringPipToFront(pipIdRef.current)}
       style={{
         position: 'fixed',
         left: `${pos.x}px`,
@@ -224,7 +364,7 @@ export const FloatingPipWindow: React.FC<FloatingPipWindowProps> = ({
         width: `${curW}px`,
         height: `${curH}px`,
         borderRadius: minimized ? '22px' : '24px',
-        zIndex: 105,
+        zIndex: zIndex + stackRank,
         background: minimized
           ? 'radial-gradient(140px circle at 18% 50%, color-mix(in srgb, var(--accent-primary) 24%, transparent), transparent 72%), color-mix(in srgb, var(--bg-panel) 95%, transparent)'
           : 'color-mix(in srgb, var(--bg-panel) 95%, transparent)',
@@ -239,7 +379,7 @@ export const FloatingPipWindow: React.FC<FloatingPipWindowProps> = ({
             ? '0 20px 48px -10px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.08) inset'
             : '0 32px 84px -16px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.06) inset',
         color: 'var(--text-primary)',
-        opacity: entered ? 1 : 0,
+        opacity: entered ? (minimized ? 1 : clampedOpacity) : 0,
         transform: entered ? 'none' : 'scale(0.92) translate3d(0, 14px, 0)',
         transition:
           isDragging || isResizing
@@ -265,7 +405,7 @@ export const FloatingPipWindow: React.FC<FloatingPipWindowProps> = ({
         onPointerUp={handleDragPointerUp}
         onPointerCancel={handleDragPointerUp}
         onDoubleClick={(e) => {
-          if ((e.target as HTMLElement).closest('button')) return;
+          if ((e.target as HTMLElement).closest('button, a')) return;
           handleToggleMinimize();
         }}
         style={{
@@ -283,7 +423,7 @@ export const FloatingPipWindow: React.FC<FloatingPipWindowProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <span
             style={{
-              backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+              backgroundColor: `color-mix(in srgb, ${accentColor} 16%, var(--bg-panel-alt))`,
               color: accentColor,
               transform: morphPulse ? 'scale(1.12)' : 'scale(1)',
               transition: 'transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1)'
@@ -336,7 +476,7 @@ export const FloatingPipWindow: React.FC<FloatingPipWindowProps> = ({
             }`}
             title={pick('Gắn lại về vị trí cố định', 'Dock back into IDE')}
           >
-            <PanelBottom size={10.5} />
+            {dockIcon === 'right' ? <PanelRight size={10.5} /> : <PanelBottom size={10.5} />}
             {!minimized && <span className="hidden sm:inline">{pick('Gắn lại', 'Dock')}</span>}
           </button>
 
@@ -367,7 +507,7 @@ export const FloatingPipWindow: React.FC<FloatingPipWindowProps> = ({
             : 'scale(1) translate3d(0, 0, 0)',
           filter: minimized ? 'blur(5px)' : 'blur(0px)',
           transformOrigin: 'top center',
-          pointerEvents: minimized ? 'none' : 'auto',
+          pointerEvents: minimized || isDragging || isResizing ? 'none' : 'auto',
           transition: minimized
             ? 'opacity 0.16s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.18s ease'
             : 'opacity 0.26s ease 0.08s, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.04s, filter 0.26s ease 0.06s'

@@ -48,9 +48,11 @@ import {
   Trophy,
   Activity,
   Terminal,
-  Database
+  Database,
+  Globe
 } from 'lucide-react';
 import { GitHubLogo } from './components/GitHubLogo';
+import { GoogleDriveLogo } from './components/GoogleDriveLogo';
 import { SeasonalHeaderGarland, SeasonalLogoCharm } from './components/SeasonalAmbient';
 import {
   CompilerSettings,
@@ -145,6 +147,19 @@ const AiAssistantPane = lazy(() => import('./components/ipad/AiAssistantPane'));
 const GitHubPanel = lazy(() =>
   import('./components/ipad/GitHubPanel').then((m) => ({ default: m.GitHubPanel }))
 );
+const GoogleDrivePanel = lazy(() =>
+  import('./components/ipad/GoogleDrivePanel').then((m) => ({ default: m.GoogleDrivePanel }))
+);
+const PdfSlideViewerPane = lazy(() =>
+  import('./components/ipad/PdfSlideViewerPane').then((m) => ({ default: m.PdfSlideViewerPane }))
+);
+import type { DrivePanelTab } from './components/ipad/GoogleDrivePanel';
+import type { ActivePdfDocument } from './components/ipad/PdfSlideViewerPane';
+import {
+  IDB_HD_WALLPAPER_REF,
+  loadHdWallpaperBlob,
+  saveHdWallpaperBlob
+} from './utils/wallpaperVault';
 const StressTesterModal = lazy(() => import('./components/ipad/StressTesterModal'));
 const CppStlCheatSheet = lazy(() => import('./components/ipad/CppStlCheatSheet'));
 const DsaArenaModal = lazy(() => import('./components/ipad/DsaArenaModal'));
@@ -555,7 +570,37 @@ export default function App() {
     return ACCENT_PRESETS.find((a) => a.id === visualPrefs.accentColor);
   }, [visualPrefs.accentColor]);
 
-  const wallpaperStyle = useMemo(() => resolveWallpaperStyle(visualPrefs), [visualPrefs]);
+  const [hdWallpaperUrl, setHdWallpaperUrl] = useState<string | null>(null);
+  const hdWallpaperUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (visualPrefs.customWallpaper !== IDB_HD_WALLPAPER_REF) return;
+    if (hdWallpaperUrlRef.current) return;
+    let cancelled = false;
+    void loadHdWallpaperBlob().then((res) => {
+      if (cancelled || !res?.blob) return;
+      const url = URL.createObjectURL(res.blob);
+      hdWallpaperUrlRef.current = url;
+      setHdWallpaperUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visualPrefs.customWallpaper]);
+
+  useEffect(() => {
+    return () => {
+      if (hdWallpaperUrlRef.current) {
+        URL.revokeObjectURL(hdWallpaperUrlRef.current);
+        hdWallpaperUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  const wallpaperStyle = useMemo(
+    () => resolveWallpaperStyle(visualPrefs, hdWallpaperUrl),
+    [visualPrefs, hdWallpaperUrl]
+  );
 
   const lastAppliedMonacoKeyRef = useRef<string>('');
   const isThemeRipplingRef = useRef<boolean>(false);
@@ -788,10 +833,14 @@ export default function App() {
     const perfOn = Boolean(visualPrefs.performanceMode);
     const liquidOn = !perfOn && visualPrefs.liquidGlass !== false;
     const livingEdgeOn = !perfOn && visualPrefs.livingEdgeFeedback !== false;
+    const cardTiltOn = !perfOn && visualPrefs.cardTilt3d !== false;
+    const filmGrainOn = !perfOn && visualPrefs.frostedGrain !== false;
     root.setAttribute('data-perf-mode', perfOn ? 'true' : 'false');
     root.setAttribute('data-glow-caret', !perfOn && visualPrefs.glowCaret ? 'on' : 'off');
     root.setAttribute('data-liquid-glass', liquidOn ? 'true' : 'false');
     root.setAttribute('data-living-edge', livingEdgeOn ? 'true' : 'false');
+    root.setAttribute('data-card-tilt', cardTiltOn ? 'true' : 'false');
+    root.setAttribute('data-film-grain', filmGrainOn ? 'true' : 'false');
     root.setAttribute('data-wallpaper-active', !perfOn && wallpaperStyle ? 'true' : 'false');
     root.style.setProperty('--glass-blur', perfOn ? '0px' : `${visualPrefs.glassBlur}px`);
     root.style.setProperty('--glass-opacity', perfOn ? '98%' : `${visualPrefs.glassOpacity}%`);
@@ -839,6 +888,10 @@ export default function App() {
   useEffect(() => {
     if (visualPrefs.floatingPipEnabled === false) {
       setConsolePipOpen(false);
+      setGdrivePipOpen(false);
+      setPdfPipOpen(false);
+      setWebPreviewPipOpen(false);
+      setMdPreviewPipOpen(false);
     }
   }, [visualPrefs.floatingPipEnabled]);
 
@@ -864,7 +917,10 @@ export default function App() {
   });
 
   const [livePreviewOpen, setLivePreviewOpen] = useState(false);
+  const [webPreviewPipOpen, setWebPreviewPipOpen] = useState(false);
   const [markdownPreviewOpen, setMarkdownPreviewOpen] = useState(false);
+  const [mdPreviewPipOpen, setMdPreviewPipOpen] = useState(false);
+  const [mdPreviewPipPath, setMdPreviewPipPath] = useState<string | null>(null);
   const [eslintFixableCount, setEslintFixableCount] = useState(0);
   const [previewHtmlPath, setPreviewHtmlPath] = useState<string | null>(null);
   const [liveRevision, setLiveRevision] = useState(0);
@@ -890,7 +946,7 @@ export default function App() {
     'explorer'
   );
   const [renderedRightKind, setRenderedRightKind] = useState<
-    'scratchpad' | 'notes' | 'ai' | 'github' | 'console'
+    'scratchpad' | 'notes' | 'ai' | 'github' | 'gdrive' | 'pdf' | 'console'
   >('scratchpad');
   const [tabletDrawerMounted, setTabletDrawerMounted] = useState(false);
   const [tabletDrawerVisible, setTabletDrawerVisible] = useState(false);
@@ -969,6 +1025,33 @@ export default function App() {
   const [githubSettings, setGithubSettings] = useState<GitHubSettings>(() => loadGitHubSettings());
   const [mobileGitHubOpen, setMobileGitHubOpen] = useState(false);
   const githubMounted = useMountOnce(ipadRightTool === 'github' || mobileGitHubOpen);
+  const [gdrivePipOpen, setGdrivePipOpen] = useState(false);
+  const [pdfPipOpen, setPdfPipOpen] = useState(false);
+  const [pdfPipOpacity, setPdfPipOpacity] = useState<number>(() => {
+    try {
+      const raw = Number(window.localStorage.getItem('codeide_pdf_pip_opacity_v1'));
+      if (Number.isFinite(raw) && raw >= 55 && raw <= 100) return Math.round(raw);
+    } catch {
+      // ignore
+    }
+    return 100;
+  });
+  const [mobileGdriveOpen, setMobileGdriveOpen] = useState(false);
+  const [mobilePdfOpen, setMobilePdfOpen] = useState(false);
+  const [gdriveInitialTab, setGdriveInitialTab] = useState<DrivePanelTab>('backup');
+  const [activePdfDoc, setActivePdfDoc] = useState<ActivePdfDocument | null>(null);
+  const activePdfUrlRef = useRef<string | null>(null);
+  const gdriveMounted = useMountOnce(ipadRightTool === 'gdrive' || mobileGdriveOpen || gdrivePipOpen);
+  const pdfMounted = useMountOnce(ipadRightTool === 'pdf' || mobilePdfOpen || pdfPipOpen);
+
+  useEffect(() => {
+    return () => {
+      if (activePdfUrlRef.current) {
+        URL.revokeObjectURL(activePdfUrlRef.current);
+        activePdfUrlRef.current = null;
+      }
+    };
+  }, []);
   const [linkedIosFolder, setLinkedIosFolder] = useState<NativeLinkedFolderInfo>({ linked: false });
 
   const handleUpdateGitHubSettings = useCallback((patch: Partial<GitHubSettings>) => {
@@ -2099,6 +2182,11 @@ export default function App() {
   );
 
   const handleToggleLiveServer = () => {
+    if (webPreviewPipOpen) {
+      setWebPreviewPipOpen(false);
+      showToast('Đã tắt Live Server', 'info');
+      return;
+    }
     setLivePreviewOpen((prev) => {
       const next = !prev;
       if (next) {
@@ -4311,6 +4399,11 @@ export default function App() {
 
   const handleToggleRightTool = useCallback(
     (tool: Exclude<IpadRightTool, null>) => {
+      if (tool === 'gdrive' && gdrivePipOpen) {
+        hapticSelection();
+        setGdrivePipOpen(false);
+        return;
+      }
       if (tool === 'ai' && contestExamLocked) {
         hapticWarning();
         showToast(
@@ -4323,7 +4416,7 @@ export default function App() {
       setShowHomeScreen(false);
       setIpadRightTool((prev) => (prev === tool ? null : tool));
     },
-    [contestExamLocked, pick, showToast]
+    [contestExamLocked, gdrivePipOpen, pick, showToast]
   );
 
   const handleOpenGitHubPanel = useCallback(() => {
@@ -4332,11 +4425,395 @@ export default function App() {
     if (breakpoint === 'mobile') {
       setMobileTab('editor');
       setMobileAiOpen(false);
+      setMobileGdriveOpen(false);
+      setMobilePdfOpen(false);
       setMobileGitHubOpen(true);
     } else {
       setIpadRightTool('github');
     }
   }, [breakpoint]);
+
+  const handleOpenGoogleDrive = useCallback(
+    (tab: DrivePanelTab = 'backup') => {
+      hapticSelection();
+      setGdriveInitialTab(tab);
+      if (breakpoint === 'mobile') {
+        setMobileMoreOpen(false);
+        setMobileAiOpen(false);
+        setMobileGitHubOpen(false);
+        setMobilePdfOpen(false);
+        setMobileGdriveOpen(true);
+        return;
+      }
+      if (gdrivePipOpen) return;
+      if (showHomeScreenRef.current && visualPrefs.floatingPipEnabled !== false) {
+        setGdrivePipOpen(true);
+        return;
+      }
+      setShowHomeScreen(false);
+      setIpadRightTool('gdrive');
+    },
+    [breakpoint, gdrivePipOpen, visualPrefs.floatingPipEnabled, setShowHomeScreen]
+  );
+
+  const handleImportFromDrive = useCallback(
+    async (fileName: string, content: string, isBinaryDataUrl?: boolean) => {
+      flushLiveContent();
+      const cleanPath = fileName.replace(/^[/\\]+/, '').replace(/[\\]+/g, '/').trim() || 'drive_file.txt';
+      if (mode === 'local') {
+        await fetch('/api/files', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: cleanPath, content })
+        });
+      } else {
+        await saveIdbFile(cleanPath, content);
+      }
+      const updated = await loadWorkspaceForMode(mode);
+      const created = updated.find((f) => f.path === cleanPath);
+      if (created && !isBinaryDataUrl) {
+        openFileInActivePane(created);
+        setShowHomeScreen(false);
+      }
+      setMobileGdriveOpen(false);
+      hapticSuccess();
+      showToast(pick(`Đã nạp ${cleanPath} vào Workspace`, `Imported ${cleanPath} into Workspace`), 'success');
+    },
+    [flushLiveContent, mode, loadWorkspaceForMode, openFileInActivePane, showToast, pick]
+  );
+
+  const handleOpenSqliteFromDrive = useCallback(
+    async (bytes: Uint8Array, fileName: string) => {
+      try {
+        hapticLight();
+        setImportedSqliteDb({ name: fileName, bytes });
+        const payload = await inspectImportedSqliteFile(bytes, fileName);
+        setSqlResult(payload);
+
+        // Đảm bảo đang mở một tệp .sql để SQL Studio hiển thị ngay lập tức
+        if (activeFile?.language !== 'sql') {
+          const existingSql = files.find((f) => f.language === 'sql');
+          if (existingSql) {
+            openFileInActivePane(existingSql);
+          } else {
+            const sqlPath = 'drive_query.sql';
+            const starterSql = `-- Cơ sở dữ liệu từ Google Drive: ${fileName}\n-- Mở tab "Dữ liệu bảng" hoặc "Diagram" bên dưới để xem toàn bộ bảng & khóa ngoại!\n\nSELECT name, type FROM sqlite_master WHERE type IN ('table', 'view');\n`;
+            if (mode === 'local') {
+              await fetch('/api/files', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path: sqlPath, content: starterSql })
+              });
+            } else {
+              await saveIdbFile(sqlPath, starterSql);
+            }
+            const updated = await loadWorkspaceForMode(mode);
+            const created = updated.find((f) => f.path === sqlPath);
+            if (created) openFileInActivePane(created);
+          }
+        }
+
+        setMobileGdriveOpen(false);
+        setShowHomeScreen(false);
+        if (breakpoint === 'mobile') {
+          setMobileTab('terminal');
+        } else {
+          setBottomOpen(true);
+        }
+        hapticSuccess();
+        showToast(
+          pick(
+            `Đã nạp ${fileName} (${payload.schema.length} bảng)`,
+            `Loaded ${fileName} (${payload.schema.length} tables)`
+          ),
+          'success'
+        );
+      } catch (err: any) {
+        hapticError();
+        showToast(
+          `Không thể mở tệp SQLite từ Drive: ${err?.message || 'Định dạng không hợp lệ'}`,
+          'error'
+        );
+      }
+    },
+    [activeFile?.language, files, openFileInActivePane, mode, loadWorkspaceForMode, breakpoint, showToast, pick]
+  );
+
+  const handleSaveSqliteToDrive = useCallback(
+    async (bytes: Uint8Array, suggestedName: string) => {
+      try {
+        const gd = await import('./services/googleDriveSync');
+        const session = gd.loadGoogleDriveSession();
+        if (!session) {
+          showToast(
+            pick('Hãy đăng nhập Google Drive trước để lưu tệp .sqlite', 'Sign in to Google Drive first to save .sqlite'),
+            'info'
+          );
+          handleOpenGoogleDrive('files');
+          return;
+        }
+        const base = (suggestedName || 'database')
+          .replace(/\.(?:sql|sqlite3?|db|s3db)$/i, '')
+          .replace(/[^\w.-]+/g, '_');
+        const targetName = `${base}.sqlite`;
+        const tree = await gd.ensureAppDriveFolders(session.accessToken);
+        const existing = await gd.findDriveFileByNameInFolder(
+          session.accessToken,
+          targetName,
+          tree.datasetsId
+        );
+        await gd.uploadToGoogleDrive(session.accessToken, {
+          name: targetName,
+          mimeType: 'application/x-sqlite3',
+          body: bytes,
+          parentId: tree.datasetsId,
+          existingFileId: existing?.id
+        });
+        hapticSuccess();
+        showToast(
+          existing
+            ? pick(`Đã cập nhật ${targetName} trên Drive/Datasets/`, `Updated ${targetName} on Drive/Datasets/`)
+            : pick(`Đã lưu ${targetName} lên Drive/Datasets/`, `Saved ${targetName} to Drive/Datasets/`),
+          'success'
+        );
+      } catch (err: any) {
+        hapticError();
+        const msg = err?.message || 'Lưu .sqlite lên Google Drive thất bại';
+        showToast(msg, 'error');
+        if (/\b401\b/.test(String(msg))) {
+          handleOpenGoogleDrive('files');
+        }
+      }
+    },
+    [handleOpenGoogleDrive, showToast, pick]
+  );
+
+  const handleOpenPdfFromDrive = useCallback(
+    (blob: Blob, fileName: string, size?: number, meta?: { id?: string; fromCache?: boolean }) => {
+      if (activePdfUrlRef.current) {
+        URL.revokeObjectURL(activePdfUrlRef.current);
+      }
+      const pdfBlob =
+        blob.type === 'application/pdf' ? blob : blob.slice(0, blob.size, 'application/pdf');
+      const blobUrl = URL.createObjectURL(pdfBlob);
+      activePdfUrlRef.current = blobUrl;
+      setActivePdfDoc({
+        id: meta?.id,
+        name: fileName,
+        blobUrl,
+        size: size ?? blob.size,
+        fromCache: Boolean(meta?.fromCache)
+      });
+      const shouldOpenInPip =
+        breakpoint !== 'mobile' &&
+        visualPrefs.floatingPipEnabled !== false &&
+        (gdrivePipOpen || pdfPipOpen || showHomeScreenRef.current);
+      setGdrivePipOpen(false);
+      setMobileGdriveOpen(false);
+      if (breakpoint === 'mobile') {
+        setShowHomeScreen(false);
+        setMobileGitHubOpen(false);
+        setMobileAiOpen(false);
+        setMobilePdfOpen(true);
+      } else if (shouldOpenInPip) {
+        setIpadRightTool((prev) => (prev === 'pdf' ? null : prev));
+        setPdfPipOpen(true);
+      } else {
+        setPdfPipOpen(false);
+        setShowHomeScreen(false);
+        setIpadRightTool('pdf');
+      }
+      hapticSuccess();
+    },
+    [breakpoint, gdrivePipOpen, pdfPipOpen, visualPrefs.floatingPipEnabled, setShowHomeScreen]
+  );
+
+  const handleReturnToDriveFromPdf = useCallback(
+    (fromPip: boolean) => {
+      hapticSelection();
+      setGdriveInitialTab('pdfs');
+      if (breakpoint === 'mobile') {
+        setMobilePdfOpen(false);
+        setMobileGdriveOpen(true);
+        return;
+      }
+      if (fromPip && visualPrefs.floatingPipEnabled !== false) {
+        setPdfPipOpen(false);
+        setGdrivePipOpen(true);
+        return;
+      }
+      setPdfPipOpen(false);
+      setShowHomeScreen(false);
+      setIpadRightTool('gdrive');
+    },
+    [breakpoint, visualPrefs.floatingPipEnabled, setShowHomeScreen]
+  );
+
+  const handleResumeActivePdf = useCallback(() => {
+    if (!activePdfDoc) return;
+    hapticSelection();
+    if (breakpoint === 'mobile') {
+      setMobileGdriveOpen(false);
+      setMobilePdfOpen(true);
+      return;
+    }
+    if (gdrivePipOpen && visualPrefs.floatingPipEnabled !== false) {
+      setGdrivePipOpen(false);
+      setPdfPipOpen(true);
+      return;
+    }
+    setGdrivePipOpen(false);
+    setShowHomeScreen(false);
+    setIpadRightTool('pdf');
+  }, [activePdfDoc, breakpoint, gdrivePipOpen, visualPrefs.floatingPipEnabled, setShowHomeScreen]);
+
+  const handlePdfPipOpacityChange = useCallback((nextPercent: number) => {
+    const clamped = Math.max(55, Math.min(100, Math.round(nextPercent)));
+    setPdfPipOpacity(clamped);
+    try {
+      window.localStorage.setItem('codeide_pdf_pip_opacity_v1', String(clamped));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleOpenLocalPdf = useCallback(
+    (file: File) => {
+      handleOpenPdfFromDrive(file, file.name, file.size, {
+        id: `local:${file.name}:${file.size}:${file.lastModified}`
+      });
+    },
+    [handleOpenPdfFromDrive]
+  );
+
+  const handleApplyHdWallpaper = useCallback(
+    async (blob: Blob, fileName: string) => {
+      await saveHdWallpaperBlob(blob, fileName);
+      if (hdWallpaperUrlRef.current) {
+        URL.revokeObjectURL(hdWallpaperUrlRef.current);
+      }
+      const nextUrl = URL.createObjectURL(blob);
+      hdWallpaperUrlRef.current = nextUrl;
+      setHdWallpaperUrl(nextUrl);
+      handleUpdateVisualPrefs({
+        wallpaperPreset: 'custom',
+        customWallpaper: IDB_HD_WALLPAPER_REF
+      });
+      hapticSuccess();
+      showToast(pick(`Đã áp dụng hình nền 4K: ${fileName}`, `Applied 4K wallpaper: ${fileName}`), 'success');
+    },
+    [handleUpdateVisualPrefs, showToast, pick]
+  );
+
+  const handleFlushBeforeDriveBackup = useCallback(async () => {
+    flushLiveContent();
+    await flushAllDirtyFilesToStorage();
+    if (modeRef.current === 'local') {
+      const liveMap = liveContentMapRef.current;
+      const dirty = filesRef.current.filter(
+        (f) => liveMap[f.path] !== undefined && (liveMap[f.path] !== f.content || f.dirty)
+      );
+      await Promise.allSettled(
+        dirty.map((f) =>
+          fetch('/api/files', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: f.path, content: liveMap[f.path] })
+          })
+        )
+      );
+    }
+  }, [flushLiveContent, flushAllDirtyFilesToStorage]);
+
+  const getActiveFileLiveContent = useCallback(() => {
+    if (!activeFile) return null;
+    return liveContentMapRef.current[activeFile.path] ?? activeFile.content;
+  }, [activeFile]);
+
+  const handleDriveBackupRestored = useCallback(async () => {
+    // Xóa cache nội dung chưa lưu cũ để không đè lên tệp vừa khôi phục
+    liveContentMapRef.current = {};
+    const wsList = listWorkspaces();
+    const activeWs = getActiveWorkspace();
+    setWorkspaces(wsList);
+    setActiveWorkspace(activeWs);
+    reloadSnapshots();
+    const loaded = await loadWorkspaceForMode('standalone');
+    applyLoadedWorkspaceTabs(loaded, activeWs.id, false);
+
+    // Đồng bộ lại ngay toàn bộ cài đặt giao diện, editor, compiler, test case, AI & DSA streak
+    const nextPrefs = loadVisualPreferences();
+    setVisualPrefs(nextPrefs);
+    if (nextPrefs.customWallpaper === IDB_HD_WALLPAPER_REF) {
+      const res = await loadHdWallpaperBlob();
+      if (res?.blob) {
+        if (hdWallpaperUrlRef.current) URL.revokeObjectURL(hdWallpaperUrlRef.current);
+        const url = URL.createObjectURL(res.blob);
+        hdWallpaperUrlRef.current = url;
+        setHdWallpaperUrl(url);
+      }
+    } else if (hdWallpaperUrlRef.current) {
+      URL.revokeObjectURL(hdWallpaperUrlRef.current);
+      hdWallpaperUrlRef.current = null;
+      setHdWallpaperUrl(null);
+    }
+
+    const savedTheme = localStorage.getItem('codeide_ui_theme') as UiThemeId | null;
+    if (savedTheme && UI_THEMES.some((t) => t.id === savedTheme)) {
+      setUiTheme(savedTheme);
+    }
+    const savedDensity = localStorage.getItem('codeide_ui_density');
+    if (savedDensity === 'compact' || savedDensity === 'vscode' || savedDensity === 'bento') {
+      setUiDensity(savedDensity);
+    }
+    const savedSound = localStorage.getItem('codeide_typing_sound');
+    if (savedSound !== null) {
+      setTypingSound(savedSound === 'true');
+    }
+    setEditorSettings((prev) => ({
+      ...prev,
+      hardwareKeyboardMode: localStorage.getItem('codeide_hw_keyboard_mode') === 'true'
+    }));
+    setCompilerSettings((prev) => {
+      const eng = localStorage.getItem('codeide_cpp_engine');
+      const dbg = localStorage.getItem('codeide_cpp_debug_local');
+      const tle = Number(localStorage.getItem('codeide_cpp_time_limit_ms') || String(prev.timeLimitMs || 2000));
+      return {
+        ...prev,
+        cStandard: localStorage.getItem('codeide_c_standard') || prev.cStandard,
+        cppStandard: localStorage.getItem('codeide_cpp_standard') || prev.cppStandard,
+        cppEngine: eng === 'offline-wasm' || eng === 'cloud' || eng === 'auto' ? eng : prev.cppEngine,
+        debugLocal: dbg === null ? prev.debugLocal : dbg === 'true',
+        timeLimitMs: [1000, 2000, 3000, 5000].includes(tle) ? tle : prev.timeLimitMs
+      };
+    });
+    try {
+      const rawPinned = localStorage.getItem('codeide_pinned_paths');
+      if (rawPinned) {
+        const parsedPinned = JSON.parse(rawPinned);
+        if (Array.isArray(parsedPinned)) setPinnedPaths(parsedPinned);
+      }
+      const rawTests = localStorage.getItem('codeide_test_cases_v1');
+      if (rawTests) {
+        const parsedTests = JSON.parse(rawTests);
+        if (parsedTests && typeof parsedTests === 'object') setTestCasesByFile(parsedTests);
+      }
+    } catch {
+      // ignore malformed
+    }
+    setAiSettings((prev) => {
+      const next = loadAiSettings();
+      return {
+        ...next,
+        apiKey: next.apiKey || prev.apiKey,
+        extraApiKeys: next.extraApiKeys || prev.extraApiKeys,
+        providerApiKey: next.providerApiKey || prev.providerApiKey
+      };
+    });
+    setLiveRevision((r) => r + 1);
+    window.dispatchEvent(new Event('lci:activity-updated'));
+    hapticSuccess();
+  }, [reloadSnapshots, loadWorkspaceForMode, applyLoadedWorkspaceTabs]);
 
   const handlePreviewGitDiff = useCallback(
     (change: GitHubFileChange) => {
@@ -5525,6 +6002,8 @@ export default function App() {
       : null,
     importedDbName: importedSqliteDb?.name || null,
     onImportSqliteFile: handleImportSqliteFile,
+    onOpenDriveSqlite: () => handleOpenGoogleDrive('files'),
+    onSaveSqliteToDrive: handleSaveSqliteToDrive,
     onClearImportedDb: handleClearImportedDb,
     onRunAll: handleRun,
     onRunSelection: handleRunSqlSelection,
@@ -5696,6 +6175,31 @@ export default function App() {
       }
     },
     {
+      id: 'open-google-drive',
+      title: pick('Google Drive (Backup · Dataset · PDF · Nền 4K)', 'Google Drive (Backup · Datasets · PDFs · 4K)'),
+      subtitle: pick('Sao lưu Time Machine toàn IDE, mở .sqlite/CSV, đọc Slide PDF & ảnh nền 4K', 'Full IDE Time Machine backup, open .sqlite/CSV, Slide PDF & 4K wallpapers'),
+      icon: <GoogleDriveLogo size={15} />,
+      action: () => {
+        handleOpenGoogleDrive('backup');
+      }
+    },
+    {
+      id: 'open-slide-pdf',
+      title: pick('Đọc Slide PDF song song cạnh Code', 'Side-by-Side PDF Slide Reader'),
+      subtitle: pick('Mở slide bài giảng hoặc đề bài PDF từ Google Drive / máy ngay cạnh Editor', 'Read lecture slides or problem PDFs from Drive or device next to code'),
+      icon: <BookOpen size={15} className="text-rose-400" />,
+      action: () => {
+        if (activePdfDoc) {
+          if (pdfPipOpen && breakpoint !== 'mobile') return;
+          setShowHomeScreen(false);
+          if (breakpoint === 'mobile') setMobilePdfOpen(true);
+          else setIpadRightTool('pdf');
+        } else {
+          handleOpenGoogleDrive('pdfs');
+        }
+      }
+    },
+    {
       id: 'open-snapshots',
       title: pick('Lịch sử mốc & So sánh (Local Snapshots)', 'Local Snapshots & Diff Studio'),
       subtitle: pick('Xem mốc lịch sử từng tệp, so sánh Diff & khôi phục 1 chạm', 'Browse per-file history, compare diffs & restore'),
@@ -5841,6 +6345,81 @@ export default function App() {
       }
     }
   ];
+
+  const googleDriveBaseProps = {
+    activeFile,
+    getActiveFileLiveContent,
+    onFlushBeforeBackup: handleFlushBeforeDriveBackup,
+    workspaceFiles: liveFiles,
+    workspaceName: activeWorkspace.name,
+    initialTab: gdriveInitialTab,
+    onImportWorkspaceFile: handleImportFromDrive,
+    onOpenSqliteFromDrive: handleOpenSqliteFromDrive,
+    onOpenPdfFromDrive: handleOpenPdfFromDrive,
+    onApplyHdWallpaper: handleApplyHdWallpaper,
+    onBackupRestored: handleDriveBackupRestored,
+    activePdfName: activePdfDoc?.name ?? null,
+    onResumeActivePdf: activePdfDoc ? handleResumeActivePdf : undefined,
+    onNotify: showToast
+  };
+
+  const renderGoogleDrivePip =
+    floatingPipEnabled && gdrivePipOpen && gdriveMounted && breakpoint !== 'mobile' ? (
+      <FloatingPipWindow
+        title="Google Drive (PiP)"
+        icon={<GoogleDriveLogo size={13.5} />}
+        initialWidth={500}
+        initialHeight={520}
+        initialPosition="center"
+        dockIcon="right"
+        zIndex={105}
+        storageKey="gdrive"
+        onDockBack={() => {
+          setGdrivePipOpen(false);
+          setShowHomeScreen(false);
+          setIpadRightTool('gdrive');
+        }}
+        onClose={() => setGdrivePipOpen(false)}
+      >
+        <Suspense fallback={null}>
+          <GoogleDrivePanel {...googleDriveBaseProps} isPip onClose={() => setGdrivePipOpen(false)} />
+        </Suspense>
+      </FloatingPipWindow>
+    ) : null;
+
+  const renderPdfPip =
+    floatingPipEnabled && pdfPipOpen && pdfMounted && breakpoint !== 'mobile' ? (
+      <FloatingPipWindow
+        title={activePdfDoc ? activePdfDoc.name : pick('Slide PDF (PiP)', 'PDF Slides (PiP)')}
+        icon={<BookOpen size={13} />}
+        accentColor="#F43F5E"
+        initialWidth={560}
+        initialHeight={640}
+        initialPosition="center"
+        dockIcon="right"
+        zIndex={105}
+        storageKey="pdf"
+        opacity={pdfPipOpacity / 100}
+        onDockBack={() => {
+          setPdfPipOpen(false);
+          setShowHomeScreen(false);
+          setIpadRightTool('pdf');
+        }}
+        onClose={() => setPdfPipOpen(false)}
+      >
+        <Suspense fallback={null}>
+          <PdfSlideViewerPane
+            pdfDoc={activePdfDoc}
+            isPip
+            pipOpacity={pdfPipOpacity}
+            onPipOpacityChange={handlePdfPipOpacityChange}
+            onOpenDrivePicker={() => handleReturnToDriveFromPdf(true)}
+            onOpenLocalPdf={handleOpenLocalPdf}
+            onClose={() => setPdfPipOpen(false)}
+          />
+        </Suspense>
+      </FloatingPipWindow>
+    ) : null;
 
   const renderDiffModal = diffMounted ? (
     <Suspense fallback={null}>
@@ -6093,6 +6672,7 @@ export default function App() {
             }
           }}
           onOpenGitHub={handleOpenGitHubPanel}
+          onOpenGoogleDrive={() => handleOpenGoogleDrive('backup')}
           onOpenDsaArena={() => setDsaArenaOpen(true)}
           dsaModeEnabled={dsaModeEnabled}
           githubPendingCount={githubPendingCount}
@@ -6180,6 +6760,36 @@ export default function App() {
 
         {renderCommandPalette}
 
+        {renderGoogleDrivePip}
+        {renderPdfPip}
+
+        {mobileGdriveOpen && (
+          <div
+            onClick={() => setMobileGdriveOpen(false)}
+            style={{
+              paddingTop: 'max(28px, env(safe-area-inset-top))'
+            }}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end ios-backdrop-enter"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                boxShadow: '0 -18px 48px -10px rgba(0, 0, 0, 0.55)'
+              }}
+              className="w-full h-[84dvh] max-h-[calc(100dvh-42px)] rounded-t-3xl overflow-hidden flex flex-col ios-sheet-enter"
+            >
+              <Suspense fallback={null}>
+                <GoogleDrivePanel
+                  {...googleDriveBaseProps}
+                  isSheet
+                  onClose={() => setMobileGdriveOpen(false)}
+                />
+              </Suspense>
+            </div>
+          </div>
+        )}
+
         {settingsOpen && (
           <Suspense fallback={null}>
             <SettingsModal
@@ -6219,6 +6829,8 @@ export default function App() {
               onUpdateAiSettings={handleUpdateAiSettings}
               githubSettings={githubSettings}
               onOpenGitHubPanel={handleOpenGitHubPanel}
+              onOpenGoogleDrive={handleOpenGoogleDrive}
+              hdWallpaperUrl={hdWallpaperUrl}
             />
           </Suspense>
         )}
@@ -6443,6 +7055,30 @@ export default function App() {
                 className="py-2 px-2 rounded-xl btn-lift font-medium"
               >
                 Dòng: {editorSettings.lineNumbers === 'on' ? 'Bật' : 'Tắt'}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleOpenGoogleDrive('backup')}
+                style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+                className="py-2 px-2.5 rounded-xl btn-lift font-semibold flex items-center justify-center gap-1.5"
+              >
+                <GoogleDriveLogo size={13} />
+                <span>Google Drive</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  if (activePdfDoc) setMobilePdfOpen(true);
+                  else handleOpenGoogleDrive('pdfs');
+                }}
+                style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+                className="py-2 px-2.5 rounded-xl btn-lift font-semibold flex items-center justify-center gap-1.5"
+              >
+                <BookOpen size={13} className="text-rose-400" />
+                <span>Slide PDF</span>
               </button>
             </div>
           </div>
@@ -6733,6 +7369,62 @@ export default function App() {
           </div>
         )}
 
+        {mobileGdriveOpen && (
+          <div
+            onClick={() => setMobileGdriveOpen(false)}
+            style={{
+              paddingTop: 'max(28px, env(safe-area-inset-top))'
+            }}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end ios-backdrop-enter"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                boxShadow: '0 -18px 48px -10px rgba(0, 0, 0, 0.55)'
+              }}
+              className="w-full h-[84dvh] max-h-[calc(100dvh-42px)] rounded-t-3xl overflow-hidden flex flex-col ios-sheet-enter"
+            >
+              <Suspense fallback={null}>
+                <GoogleDrivePanel
+                  {...googleDriveBaseProps}
+                  isSheet
+                  onClose={() => setMobileGdriveOpen(false)}
+                />
+              </Suspense>
+            </div>
+          </div>
+        )}
+
+        {mobilePdfOpen && (
+          <div
+            onClick={() => setMobilePdfOpen(false)}
+            style={{
+              paddingTop: 'max(28px, env(safe-area-inset-top))'
+            }}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end ios-backdrop-enter"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                boxShadow: '0 -18px 48px -10px rgba(0, 0, 0, 0.55)'
+              }}
+              className="w-full h-[86dvh] max-h-[calc(100dvh-38px)] rounded-t-3xl overflow-hidden flex flex-col ios-sheet-enter"
+            >
+              <Suspense fallback={null}>
+                <PdfSlideViewerPane
+                  pdfDoc={activePdfDoc}
+                  onOpenDrivePicker={() => handleReturnToDriveFromPdf(false)}
+                  onOpenLocalPdf={handleOpenLocalPdf}
+                  onClose={() => setMobilePdfOpen(false)}
+                  isSheet
+                />
+              </Suspense>
+            </div>
+          </div>
+        )}
+
         {mobileTab === 'settings' && (
           <Suspense fallback={null}>
             <SettingsModal
@@ -6772,6 +7464,8 @@ export default function App() {
               onUpdateAiSettings={handleUpdateAiSettings}
               githubSettings={githubSettings}
               onOpenGitHubPanel={handleOpenGitHubPanel}
+              onOpenGoogleDrive={handleOpenGoogleDrive}
+              hdWallpaperUrl={hdWallpaperUrl}
               onInsertSnippet={activeFile && activeFile.language !== 'asset' ? handleInsertAiCode : undefined}
             />
           </Suspense>
@@ -7221,6 +7915,8 @@ export default function App() {
             consoleDock={consoleDock}
             bottomOpen={bottomOpen}
             rightTool={ipadRightTool}
+            gdriveOpen={gdrivePipOpen}
+            pdfOpen={pdfPipOpen}
             showAiTool={aiSettings.showDockButton}
             githubChangeCount={githubPendingCount}
             trackpadOpen={trackpadOpen}
@@ -7502,6 +8198,10 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       hapticSelection();
+                      if (mdPreviewPipOpen) {
+                        setMdPreviewPipOpen(false);
+                        return;
+                      }
                       setMarkdownPreviewOpen((prev) => {
                         const next = !prev;
                         if (next) {
@@ -7512,7 +8212,7 @@ export default function App() {
                       });
                     }}
                     style={
-                      markdownPreviewOpen
+                      markdownPreviewOpen || mdPreviewPipOpen
                         ? {
                             backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
                             color: 'var(--accent-primary)'
@@ -7531,8 +8231,8 @@ export default function App() {
                   <button
                     onClick={handleToggleLiveServer}
                     style={{
-                      backgroundColor: livePreviewOpen ? 'var(--bg-active)' : 'transparent',
-                      color: livePreviewOpen ? 'var(--accent-primary)' : 'var(--text-secondary)'
+                      backgroundColor: livePreviewOpen || webPreviewPipOpen ? 'var(--bg-active)' : 'transparent',
+                      color: livePreviewOpen || webPreviewPipOpen ? 'var(--accent-primary)' : 'var(--text-secondary)'
                     }}
                     className="h-7 px-2.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] transition-colors"
                     title="Bật / Tắt Live Server xem trước web theo thời gian thực"
@@ -7681,7 +8381,7 @@ export default function App() {
                 />
               </div>
 
-              {markdownPreviewOpen && primaryFile?.language === 'markdown' && !splitOpen && !livePreviewOpen && (
+              {markdownPreviewOpen && !mdPreviewPipOpen && primaryFile?.language === 'markdown' && !splitOpen && !livePreviewOpen && (
                 <div
                   style={{ borderColor: 'color-mix(in srgb, var(--text-primary) 7%, transparent)' }}
                   className="flex-1 min-w-0 min-h-0 flex flex-col border-t md:border-t-0 md:border-l"
@@ -7690,13 +8390,23 @@ export default function App() {
                     <MarkdownPreviewPane
                       file={liveFiles.find((f) => f.path === primaryFile.path) || primaryFile}
                       files={liveFiles}
+                      onPopOutPip={
+                        floatingPipEnabled
+                          ? () => {
+                              hapticSelection();
+                              setMdPreviewPipPath(primaryFile.path);
+                              setMarkdownPreviewOpen(false);
+                              setMdPreviewPipOpen(true);
+                            }
+                          : undefined
+                      }
                       onClose={() => setMarkdownPreviewOpen(false)}
                     />
                   </Suspense>
                 </div>
               )}
 
-              {livePreviewOpen && !splitOpen && (
+              {livePreviewOpen && !webPreviewPipOpen && !splitOpen && (
                 <div
                   style={{ borderColor: 'var(--bg-elevated)' }}
                   className="flex-1 min-w-0 min-h-0 flex flex-col border-t md:border-t-0 md:border-l"
@@ -7711,6 +8421,15 @@ export default function App() {
                       onImportAssets={handleImportAssets}
                       onConsoleMessage={handlePreviewConsole}
                       onExportSuccess={(name) => showToast(`Đã xuất tệp ${name} độc lập`, 'success')}
+                      onPopOutPip={
+                        floatingPipEnabled
+                          ? () => {
+                              hapticSelection();
+                              setLivePreviewOpen(false);
+                              setWebPreviewPipOpen(true);
+                            }
+                          : undefined
+                      }
                       onClose={() => setLivePreviewOpen(false)}
                     />
                   </Suspense>
@@ -8160,6 +8879,44 @@ export default function App() {
                       />
                     </Suspense>
                   ) : null
+                ) : renderedRightKind === 'gdrive' ? (
+                  gdriveMounted && !gdrivePipOpen ? (
+                    <Suspense fallback={null}>
+                      <GoogleDrivePanel
+                        {...googleDriveBaseProps}
+                        onPopOutPip={
+                          floatingPipEnabled
+                            ? () => {
+                                hapticSelection();
+                                setIpadRightTool(null);
+                                setGdrivePipOpen(true);
+                              }
+                            : undefined
+                        }
+                        onClose={() => setIpadRightTool(null)}
+                      />
+                    </Suspense>
+                  ) : null
+                ) : renderedRightKind === 'pdf' ? (
+                  pdfMounted && !pdfPipOpen ? (
+                    <Suspense fallback={null}>
+                      <PdfSlideViewerPane
+                        pdfDoc={activePdfDoc}
+                        onOpenDrivePicker={() => handleReturnToDriveFromPdf(false)}
+                        onOpenLocalPdf={handleOpenLocalPdf}
+                        onPopOutPip={
+                          floatingPipEnabled
+                            ? () => {
+                                hapticSelection();
+                                setIpadRightTool(null);
+                                setPdfPipOpen(true);
+                              }
+                            : undefined
+                        }
+                        onClose={() => setIpadRightTool(null)}
+                      />
+                    </Suspense>
+                  ) : null
                 ) : isActiveFileSql ? (
                   <SqlStudioPane
                     {...sqlStudioBaseProps}
@@ -8494,6 +9251,86 @@ export default function App() {
       {/* SIDE-BY-SIDE DIFF & LOCAL SNAPSHOTS MODAL */}
       {renderDiffModal}
 
+      {/* GOOGLE DRIVE & PDF STAGE MANAGER FLOATING PIP WINDOWS */}
+      {renderGoogleDrivePip}
+      {renderPdfPip}
+
+      {/* WEB PREVIEW & MARKDOWN PREVIEW FLOATING PIP WINDOWS */}
+      {floatingPipEnabled && webPreviewPipOpen && !showHomeScreen && (
+        <FloatingPipWindow
+          title={pick('Web Preview (PiP)', 'Web Preview (PiP)')}
+          icon={<Globe size={13} />}
+          accentColor="#10B981"
+          initialWidth={620}
+          initialHeight={520}
+          initialPosition="center"
+          dockIcon="right"
+          zIndex={105}
+          storageKey="web-preview"
+          onDockBack={() => {
+            setWebPreviewPipOpen(false);
+            setSplitOpen(false);
+            setLivePreviewOpen(true);
+          }}
+          onClose={() => setWebPreviewPipOpen(false)}
+        >
+          <Suspense fallback={null}>
+            <WebPreviewPane
+              files={liveFiles}
+              activeFile={primaryFile}
+              selectedHtmlPath={previewHtmlPath}
+              revision={liveRevision}
+              onSelectHtmlPath={setPreviewHtmlPath}
+              onImportAssets={handleImportAssets}
+              onConsoleMessage={handlePreviewConsole}
+              onExportSuccess={(name) => showToast(`Đã xuất tệp ${name} độc lập`, 'success')}
+              onClose={() => setWebPreviewPipOpen(false)}
+              isPip
+            />
+          </Suspense>
+        </FloatingPipWindow>
+      )}
+
+      {floatingPipEnabled && mdPreviewPipOpen && !showHomeScreen && (() => {
+        const mdFile =
+          (mdPreviewPipPath ? liveFiles.find((f) => f.path === mdPreviewPipPath) : undefined) ||
+          (primaryFile?.language === 'markdown'
+            ? liveFiles.find((f) => f.path === primaryFile.path) || primaryFile
+            : undefined);
+        if (!mdFile) return null;
+        return (
+          <FloatingPipWindow
+            title={`${mdFile.name} (PiP)`}
+            icon={<BookOpen size={13} />}
+            initialWidth={560}
+            initialHeight={560}
+            initialPosition="center"
+            dockIcon="right"
+            zIndex={105}
+            storageKey="md-preview"
+            onDockBack={() => {
+              setMdPreviewPipOpen(false);
+              setSplitOpen(false);
+              setLivePreviewOpen(false);
+              if (primaryFile?.path !== mdFile.path) {
+                openFileInActivePane(mdFile);
+              }
+              setMarkdownPreviewOpen(true);
+            }}
+            onClose={() => setMdPreviewPipOpen(false)}
+          >
+            <Suspense fallback={null}>
+              <MarkdownPreviewPane
+                file={mdFile}
+                files={liveFiles}
+                onClose={() => setMdPreviewPipOpen(false)}
+                isPip
+              />
+            </Suspense>
+          </FloatingPipWindow>
+        );
+      })()}
+
       {/* MAGIC KEYBOARD HOLD-⌘ SHORTCUTS HUD */}
       {shortcutsHudMounted && (
         <Suspense fallback={null}>
@@ -8550,6 +9387,8 @@ export default function App() {
             onUpdateAiSettings={handleUpdateAiSettings}
             githubSettings={githubSettings}
             onOpenGitHubPanel={handleOpenGitHubPanel}
+            onOpenGoogleDrive={handleOpenGoogleDrive}
+            hdWallpaperUrl={hdWallpaperUrl}
             onInsertSnippet={activeFile && activeFile.language !== 'asset' ? handleInsertAiCode : undefined}
           />
         </Suspense>
@@ -8562,6 +9401,8 @@ export default function App() {
         <FloatingPipWindow
           title={isActiveFileSql ? 'SQL Studio (PiP)' : pick('Console & Tests (PiP)', 'Console & Tests (PiP)')}
           icon={isActiveFileSql ? <Database size={13} /> : <Terminal size={13} />}
+          zIndex={105}
+          storageKey="console"
           onDockBack={() => {
             setConsolePipOpen(false);
             setBottomOpen(true);

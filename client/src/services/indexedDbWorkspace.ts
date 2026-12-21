@@ -736,3 +736,303 @@ export async function importIdbWorkspaceJson(jsonText: string): Promise<Workspac
 
   return { fileCount, snippetCount, snapshotCount };
 }
+
+export interface FullWorkspacesBackupBundle {
+  version: 3;
+  exportedAt: string;
+  activeWorkspaceId: string;
+  profiles: WorkspaceProfile[];
+  workspaces: Record<
+    string,
+    {
+      files: StoredFileRecord[];
+      folders: StoredFolderRecord[];
+    }
+  >;
+  customSnippets: ReturnType<typeof loadCustomSnippets>;
+  localSnapshots: ReturnType<typeof loadSnapshotsStore>;
+  /** Safe UI/editor/DSA/notes/scratchpad preferences (API keys & PAT tokens strictly stripped!) */
+  safeLocalPrefs: Record<string, string>;
+}
+
+const SECRET_KEY_RE =
+  /(?:github_settings|github_pat|github_token|api[._]?key|apikey|token|secret|password|credential|gdrive_session)/i;
+const AI_SETTINGS_KEY_RE = /ai[._]settings/i;
+const AI_SECRET_FIELD_RE = /(?:api[._]?keys?|providerapikey|token|secret|password)$/i;
+
+function scrubAiSettingsObject(obj: Record<string, unknown>): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = { ...obj };
+  for (const field of Object.keys(cleaned)) {
+    if (AI_SECRET_FIELD_RE.test(field)) {
+      delete cleaned[field];
+    }
+  }
+  return cleaned;
+}
+
+function collectSafeLocalPrefsForBackup(): Record<string, string> {
+  const safe: Record<string, string> = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (SECRET_KEY_RE.test(k)) continue;
+      if (k === 'localcode_workspaces_v1' || k === 'localcode_active_workspace_v1') continue;
+      if (k === 'codeide_gdrive_config_v1') continue;
+      const isAppKey =
+        k.startsWith('codeide_') ||
+        k.startsWith('codeide.') ||
+        k.startsWith('localcode_') ||
+        k.startsWith('localcode.') ||
+        k.startsWith('dsa_') ||
+        k.startsWith('cwy_');
+      if (!isAppKey) continue;
+      const val = localStorage.getItem(k);
+      if (val === null || val.length > 2_500_000) continue;
+
+      // Extra safety: scrub any AI API keys if an AI settings blob is included
+      if (AI_SETTINGS_KEY_RE.test(k)) {
+        try {
+          const obj = JSON.parse(val);
+          if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+            safe[k] = JSON.stringify(scrubAiSettingsObject(obj as Record<string, unknown>));
+          }
+        } catch {
+          // skip unparseable
+        }
+        continue;
+      }
+
+      safe[k] = val;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return safe;
+}
+
+/** Export ALL workspaces, files, folders, snippets, snapshots, DSA streak, notes & scratchpads (zero secrets) */
+export async function exportAllWorkspacesBundle(): Promise<FullWorkspacesBackupBundle> {
+  const profiles = listWorkspaces();
+  const activeId = getActiveWorkspaceId();
+  const workspaces: FullWorkspacesBackupBundle['workspaces'] = {};
+
+  for (const prof of profiles) {
+    try {
+      const db = await openDatabase(prof.id);
+      const files = await getAllRecords<StoredFileRecord>(db, STORE_FILES);
+      const folders = await getAllRecords<StoredFolderRecord>(db, STORE_FOLDERS);
+      db.close();
+      workspaces[prof.id] = { files, folders };
+    } catch {
+      workspaces[prof.id] = { files: [], folders: [] };
+    }
+  }
+
+  return {
+    version: 3,
+    exportedAt: new Date().toISOString(),
+    activeWorkspaceId: activeId,
+    profiles,
+    workspaces,
+    customSnippets: loadCustomSnippets(),
+    localSnapshots: loadSnapshotsStore(),
+    safeLocalPrefs: collectSafeLocalPrefsForBackup()
+  };
+}
+
+export interface FullBackupRestoreSummary {
+  workspaceCount: number;
+  fileCount: number;
+  snippetCount: number;
+  snapshotCount: number;
+}
+
+/** Restore a FullWorkspacesBackupBundle (v3) or legacy single-workspace JSON (v2) cleanly */
+export async function importAllWorkspacesBundle(
+  jsonText: string
+): Promise<FullBackupRestoreSummary> {
+  const parsed = JSON.parse(jsonText);
+
+  // Support legacy v2 single-workspace backup transparently
+  if (parsed && !parsed.workspaces && Array.isArray(parsed.files)) {
+    const res = await importIdbWorkspaceJson(jsonText);
+    return {
+      workspaceCount: 1,
+      fileCount: res.fileCount,
+      snippetCount: res.snippetCount,
+      snapshotCount: res.snapshotCount
+    };
+  }
+
+  if (!parsed || !Array.isArray(parsed.profiles) || typeof parsed.workspaces !== 'object') {
+    throw new Error('Tệp sao lưu Google Drive không đúng định dạng Code With You.');
+  }
+
+  const profiles = (parsed.profiles as WorkspaceProfile[]).filter(
+    (p) => p && typeof p.id === 'string' && typeof p.name === 'string'
+  );
+  if (profiles.length === 0) {
+    throw new Error('Bản sao lưu không có Workspace nào.');
+  }
+
+  saveWorkspacesList(profiles);
+
+  let totalFiles = 0;
+  for (const prof of profiles) {
+    const entry = parsed.workspaces[prof.id];
+    if (!entry) continue;
+    const db = await openDatabase(prof.id);
+    const tx = db.transaction([STORE_FILES, STORE_FOLDERS], 'readwrite');
+    const fileStore = tx.objectStore(STORE_FILES);
+    const folderStore = tx.objectStore(STORE_FOLDERS);
+    fileStore.clear();
+    folderStore.clear();
+
+    for (const d of entry.folders || []) {
+      if (d?.path) folderStore.put({ path: d.path });
+    }
+    for (const f of entry.files || []) {
+      if (f?.path) {
+        fileStore.put({
+          path: f.path,
+          name: f.name || f.path.split('/').pop() || f.path,
+          content: f.content ?? '',
+          updatedAt: f.updatedAt || Date.now()
+        });
+        totalFiles += 1;
+      }
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  }
+
+  if (
+    typeof parsed.activeWorkspaceId === 'string' &&
+    profiles.some((p) => p.id === parsed.activeWorkspaceId)
+  ) {
+    setActiveWorkspaceId(parsed.activeWorkspaceId);
+  } else {
+    setActiveWorkspaceId(profiles[0].id);
+  }
+
+  let snippetCount = 0;
+  if (Array.isArray(parsed.customSnippets)) {
+    snippetCount = replaceCustomSnippets(parsed.customSnippets).length;
+  }
+
+  let snapshotCount = 0;
+  if (parsed.localSnapshots && typeof parsed.localSnapshots === 'object') {
+    const restoredMap = replaceSnapshotsStore(parsed.localSnapshots);
+    snapshotCount = Object.values(restoredMap).reduce((sum, list) => sum + list.length, 0);
+  }
+
+  // Restore safe UI/DSA/notes/scratchpad prefs without overwriting existing API keys or GitHub tokens
+  if (parsed.safeLocalPrefs && typeof parsed.safeLocalPrefs === 'object') {
+    for (const [k, v] of Object.entries(parsed.safeLocalPrefs as Record<string, unknown>)) {
+      if (typeof v !== 'string' || SECRET_KEY_RE.test(k)) continue;
+      if (k === 'codeide_gdrive_config_v1') continue;
+      try {
+        if (AI_SETTINGS_KEY_RE.test(k)) {
+          const existingRaw = localStorage.getItem(k);
+          const existing = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : {};
+          const incomingRaw = JSON.parse(v) as Record<string, unknown>;
+          const incoming = scrubAiSettingsObject(incomingRaw);
+          const merged: Record<string, unknown> = { ...incoming };
+          for (const field of Object.keys(existing)) {
+            if (AI_SECRET_FIELD_RE.test(field)) {
+              merged[field] = existing[field];
+            }
+          }
+          localStorage.setItem(
+            k,
+            JSON.stringify({
+              ...merged,
+              apiKey: existing.apiKey ?? '',
+              extraApiKeys: existing.extraApiKeys ?? '',
+              providerApiKey: existing.providerApiKey ?? ''
+            })
+          );
+        } else {
+          localStorage.setItem(k, v);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  return {
+    workspaceCount: profiles.length,
+    fileCount: totalFiles,
+    snippetCount,
+    snapshotCount
+  };
+}
+
+/** Compress a JSON backup string using native browser CompressionStream('gzip') with transparent .json fallback */
+export async function compressBackupJson(jsonText: string): Promise<{
+  blob: Blob;
+  compressed: boolean;
+  ext: '.json.gz' | '.json';
+  mimeType: string;
+  rawBytes: number;
+}> {
+  const rawBlob = new Blob([jsonText], { type: 'application/json' });
+  const rawBytes = rawBlob.size;
+  const CsCtor = (globalThis as unknown as {
+    CompressionStream?: new (format: string) => TransformStream<Uint8Array, Uint8Array>;
+  }).CompressionStream;
+  if (typeof CsCtor === 'function') {
+    try {
+      const stream = rawBlob.stream().pipeThrough(new CsCtor('gzip'));
+      const gzBuf = await new Response(stream).arrayBuffer();
+      const gzBlob = new Blob([gzBuf], { type: 'application/gzip' });
+      return {
+        blob: gzBlob,
+        compressed: true,
+        ext: '.json.gz',
+        mimeType: 'application/gzip',
+        rawBytes
+      };
+    } catch {
+      // Fallback to plain JSON
+    }
+  }
+  return {
+    blob: rawBlob,
+    compressed: false,
+    ext: '.json',
+    mimeType: 'application/json',
+    rawBytes
+  };
+}
+
+/** Read a backup blob transparently whether it is gzip-compressed (.json.gz / 0x1f 0x8b magic) or plain .json */
+export async function decompressBackupBlob(blob: Blob, fileName?: string): Promise<string> {
+  const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+  const isGzipMagic = head.length === 2 && head[0] === 0x1f && head[1] === 0x8b;
+  const isGzExt = Boolean(fileName && fileName.toLowerCase().endsWith('.gz'));
+  if (isGzipMagic || isGzExt) {
+    const DsCtor = (globalThis as unknown as {
+      DecompressionStream?: new (format: string) => TransformStream<Uint8Array, Uint8Array>;
+    }).DecompressionStream;
+    if (typeof DsCtor !== 'function') {
+      if (!isGzipMagic) return await blob.text();
+      throw new Error('Trình duyệt không hỗ trợ giải nén Gzip (.json.gz).');
+    }
+    try {
+      const stream = blob.stream().pipeThrough(new DsCtor('gzip'));
+      return await new Response(stream).text();
+    } catch {
+      // Drive or proxy may have already decompressed transparent gzip; try plain text if not gzip magic
+      if (!isGzipMagic) return await blob.text();
+      throw new Error('Không thể giải nén tệp sao lưu .json.gz (tệp có thể bị hỏng).');
+    }
+  }
+  return await blob.text();
+}

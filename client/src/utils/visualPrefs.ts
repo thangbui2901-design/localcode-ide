@@ -35,6 +35,8 @@ export interface VisualPreferences {
   heroCardMorph?: boolean;
   floatingPipEnabled?: boolean;
   livingEdgeFeedback?: boolean;
+  cardTilt3d?: boolean;
+  frostedGrain?: boolean;
 }
 
 export function resolveLivingSkyPhase(
@@ -245,7 +247,9 @@ export const DEFAULT_VISUAL_PREFS: VisualPreferences = {
   livingSky: 'auto',
   heroCardMorph: true,
   floatingPipEnabled: true,
-  livingEdgeFeedback: true
+  livingEdgeFeedback: true,
+  cardTilt3d: true,
+  frostedGrain: true
 };
 
 export function loadVisualPreferences(): VisualPreferences {
@@ -293,7 +297,9 @@ export function loadVisualPreferences(): VisualPreferences {
       floatingPipEnabled:
         typeof parsed.floatingPipEnabled === 'boolean' ? parsed.floatingPipEnabled : true,
       livingEdgeFeedback:
-        typeof parsed.livingEdgeFeedback === 'boolean' ? parsed.livingEdgeFeedback : true
+        typeof parsed.livingEdgeFeedback === 'boolean' ? parsed.livingEdgeFeedback : true,
+      cardTilt3d: typeof parsed.cardTilt3d === 'boolean' ? parsed.cardTilt3d : true,
+      frostedGrain: typeof parsed.frostedGrain === 'boolean' ? parsed.frostedGrain : true
     };
   } catch {
     return DEFAULT_VISUAL_PREFS;
@@ -348,14 +354,24 @@ export function compressWallpaperFile(file: File): Promise<string> {
   });
 }
 
-export function resolveWallpaperStyle(prefs: VisualPreferences): React.CSSProperties | null {
+export function resolveWallpaperStyle(
+  prefs: VisualPreferences,
+  hdWallpaperUrl?: string | null
+): React.CSSProperties | null {
   if (prefs.wallpaperPreset === 'none') return null;
-  if (prefs.wallpaperPreset === 'custom' && prefs.customWallpaper) {
-    return {
-      backgroundImage: `url("${prefs.customWallpaper}")`,
-      backgroundSize: 'cover',
-      backgroundPosition: 'center'
-    };
+  if (prefs.wallpaperPreset === 'custom') {
+    const resolvedSrc =
+      prefs.customWallpaper === 'idb://active_hd'
+        ? hdWallpaperUrl || null
+        : prefs.customWallpaper;
+    if (resolvedSrc) {
+      return {
+        backgroundImage: `url("${resolvedSrc}")`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center'
+      };
+    }
+    return null;
   }
   const found = WALLPAPER_PRESETS.find((w) => w.id === prefs.wallpaperPreset);
   if (!found || found.background === 'none') return null;

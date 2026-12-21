@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Database,
   Table2,
@@ -29,10 +30,14 @@ import {
   Zap,
   Rows3,
   Upload,
-  HardDriveDownload
+  HardDriveDownload,
+  CloudUpload,
+  MoreHorizontal
 } from 'lucide-react';
 import type { SqlExecutionPayload, SqlSchemaTable, SqlTableResult } from '../services/sqlRunner';
 import { SqlErDiagram } from './SqlErDiagram';
+import { GoogleDriveLogo } from './GoogleDriveLogo';
+import { hapticLight } from '../utils/iosNative';
 import { useI18n } from '../utils/i18n';
 
 const EMPTY_SQL_TABLES: SqlTableResult[] = [];
@@ -47,6 +52,8 @@ interface SqlStudioPaneProps {
   selectionRange?: { startLine: number; endLine: number } | null;
   importedDbName?: string | null;
   onImportSqliteFile?: (file: File) => void;
+  onOpenDriveSqlite?: () => void;
+  onSaveSqliteToDrive?: (bytes: Uint8Array, suggestedName: string) => Promise<void> | void;
   onClearImportedDb?: () => void;
   onRunAll: () => void;
   onRunSelection?: () => void;
@@ -111,6 +118,8 @@ export const SqlStudioPane: React.FC<SqlStudioPaneProps> = ({
   selectionRange = null,
   importedDbName = null,
   onImportSqliteFile,
+  onOpenDriveSqlite,
+  onSaveSqliteToDrive,
   onClearImportedDb,
   onRunAll,
   onRunSelection,
@@ -134,14 +143,136 @@ export const SqlStudioPane: React.FC<SqlStudioPaneProps> = ({
   const [copiedMd, setCopiedMd] = useState(false);
   const [copiedCellKey, setCopiedCellKey] = useState<string | null>(null);
   const [insertedHint, setInsertedHint] = useState<string | null>(null);
+  const [savingDriveDb, setSavingDriveDb] = useState(false);
   const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const sqliteFileInputRef = useRef<HTMLInputElement | null>(null);
+  const toolsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const toolsInnerRef = useRef<HTMLDivElement | null>(null);
+  const toolsUnmountTimerRef = useRef<number | null>(null);
+  const toolsPulseTimerRef = useRef<number | null>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [toolsMounted, setToolsMounted] = useState(false);
+  const [toolsExpanded, setToolsExpanded] = useState(false);
+  const [toolsMorphPulse, setToolsMorphPulse] = useState(false);
+  const [toolsHeight, setToolsHeight] = useState(280);
+  const [toolsAnchor, setToolsAnchor] = useState<{
+    left: number;
+    top: number;
+    bottom: number;
+    openUp: boolean;
+  } | null>(null);
   const [tabPill, setTabPill] = useState<{ left: number; width: number; ready: boolean }>({
     left: 0,
     width: 0,
     ready: false
   });
+
+  useEffect(() => {
+    const triggerPulse = () => {
+      if (toolsPulseTimerRef.current) window.clearTimeout(toolsPulseTimerRef.current);
+      setToolsMorphPulse(true);
+      toolsPulseTimerRef.current = window.setTimeout(() => setToolsMorphPulse(false), 380);
+    };
+    if (toolsOpen) {
+      if (toolsUnmountTimerRef.current) {
+        window.clearTimeout(toolsUnmountTimerRef.current);
+        toolsUnmountTimerRef.current = null;
+      }
+      setToolsMounted(true);
+      triggerPulse();
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        if (toolsInnerRef.current && toolsInnerRef.current.scrollHeight > 40) {
+          setToolsHeight(toolsInnerRef.current.scrollHeight);
+        }
+        raf2 = window.requestAnimationFrame(() => setToolsExpanded(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+    if (toolsMounted) {
+      triggerPulse();
+      setToolsExpanded(false);
+      toolsUnmountTimerRef.current = window.setTimeout(() => {
+        toolsUnmountTimerRef.current = null;
+        setToolsMounted(false);
+      }, 320);
+    }
+    return () => {
+      if (toolsUnmountTimerRef.current) {
+        window.clearTimeout(toolsUnmountTimerRef.current);
+        toolsUnmountTimerRef.current = null;
+      }
+    };
+  }, [toolsOpen, toolsMounted]);
+
+  useEffect(() => {
+    if (!toolsMounted) return;
+    const el = toolsInnerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      if (el.scrollHeight > 40) setToolsHeight(el.scrollHeight);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [toolsMounted]);
+
+  useEffect(() => {
+    return () => {
+      if (toolsPulseTimerRef.current) window.clearTimeout(toolsPulseTimerRef.current);
+      if (toolsUnmountTimerRef.current) window.clearTimeout(toolsUnmountTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (toolsMenuRef.current?.contains(target) || toolsBtnRef.current?.contains(target)) return;
+      setToolsOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setToolsOpen(false);
+    };
+    const onResize = () => setToolsOpen(false);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [toolsOpen]);
+
+  const handleToggleToolsMenu = () => {
+    hapticLight();
+    if (toolsOpen) {
+      setToolsOpen(false);
+      return;
+    }
+    const rect = toolsBtnRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const menuW = 244;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const estH = 310;
+    const openUp = rect.bottom + estH > vh - 12 && rect.top > vh - rect.bottom;
+    const left = Math.max(10, Math.min(vw - menuW - 10, rect.right - menuW));
+    setToolsAnchor({
+      left,
+      top: rect.bottom + 8,
+      bottom: vh - rect.top + 8,
+      openUp
+    });
+    setToolsOpen(true);
+  };
 
   const tables = sqlResult?.tables ?? EMPTY_SQL_TABLES;
   const schema = sqlResult?.schema ?? EMPTY_SQL_SCHEMA;
@@ -535,90 +666,338 @@ export const SqlStudioPane: React.FC<SqlStudioPaneProps> = ({
             </button>
           )}
 
-          {/* Utility Pill Cluster */}
+          {/* Hidden local SQLite picker (kept mounted outside morph popup) */}
+          {onImportSqliteFile && (
+            <input
+              ref={sqliteFileInputRef}
+              type="file"
+              accept=".sqlite,.sqlite3,.db,.s3db"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onImportSqliteFile(f);
+                e.target.value = '';
+              }}
+            />
+          )}
+
+          {/* Compact Utility Pill Cluster (Actions grouped inside Liquid Glass morph popup) */}
           <div
             style={{ backgroundColor: 'var(--bg-panel-alt)' }}
             className="flex items-center gap-0.5 p-[3px] rounded-full"
           >
-            {onImportSqliteFile && (
-              <>
-                <input
-                  ref={sqliteFileInputRef}
-                  type="file"
-                  accept=".sqlite,.sqlite3,.db,.s3db"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) onImportSqliteFile(f);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => sqliteFileInputRef.current?.click()}
-                  title={pick('Mở tệp cơ sở dữ liệu .sqlite / .db từ máy', 'Import .sqlite / .db database file')}
-                  style={{ color: importedDbName ? '#22D3EE' : 'var(--text-secondary)' }}
-                  className="h-6 px-2 flex items-center gap-1 rounded-full text-[10.5px] font-semibold hover:bg-[var(--bg-panel)] hover:text-cyan-400 active:scale-95 transition-all"
-                >
-                  <Upload size={11} />
-                  <span className="hidden md:inline">.db</span>
-                </button>
-              </>
-            )}
-
-            {sqlResult?.dbBytes && sqlResult.dbBytes.byteLength > 0 && (
-              <button
-                type="button"
-                onClick={() => downloadSqliteBinary(sqlResult.dbBytes!, importedDbName || fileName)}
-                title={pick('Tải xuống tệp .sqlite thật (mở trên DB Browser / DataGrip)', 'Export binary .sqlite database')}
-                style={{ color: 'var(--text-secondary)' }}
-                className="h-6 px-2 flex items-center gap-1 rounded-full text-[10.5px] font-semibold hover:bg-[var(--bg-panel)] hover:text-emerald-400 active:scale-95 transition-all"
-              >
-                <HardDriveDownload size={11} />
-                <span className="hidden lg:inline">.sqlite</span>
-              </button>
-            )}
-
-            {activeTable && (
-              <>
-                <button
-                  type="button"
-                  onClick={handleCopyMarkdown}
-                  title={pick('Chép bảng dạng Markdown', 'Copy Markdown table')}
-                  style={{ color: 'var(--text-secondary)' }}
-                  className="h-6 px-2 flex items-center gap-1 rounded-full text-[10.5px] font-semibold hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
-                >
-                  {copiedMd ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
-                  <span className="hidden sm:inline">MD</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadSqlTableCsv(
-                      activeTable,
-                      activeTab === 'browse' ? 0 : Math.max(0, activeTableIndex),
-                      activeTab === 'browse' ? activeTable.title : fileName
-                    )
-                  }
-                  title={pick('Xuất tệp .csv (mở được bằng Excel)', 'Export .csv')}
-                  style={{ color: 'var(--text-secondary)' }}
-                  className="h-6 px-2 flex items-center gap-1 rounded-full text-[10.5px] font-semibold hover:bg-[var(--bg-panel)] hover:text-cyan-400 active:scale-95 transition-all"
-                >
-                  <Download size={11} />
-                  <span className="hidden sm:inline">CSV</span>
-                </button>
-              </>
-            )}
-
             <button
+              ref={toolsBtnRef}
               type="button"
-              onClick={onClear}
-              title={pick('Xóa kết quả', 'Clear results')}
-              style={{ color: 'var(--text-secondary)' }}
-              className="w-6 h-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] active:scale-90 transition-all"
+              onClick={handleToggleToolsMenu}
+              title={pick('Công cụ CSDL & Xuất kết quả', 'Database & Export Tools')}
+              style={{
+                backgroundColor: toolsOpen
+                  ? 'color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel))'
+                  : 'transparent',
+                color: toolsOpen ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                transform: toolsMorphPulse ? 'scale(0.88)' : 'scale(1)',
+                transition:
+                  'transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s ease, color 0.2s ease'
+              }}
+              className="relative w-6 h-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] active:scale-90"
             >
-              <Trash2 size={11.5} />
+              <MoreHorizontal size={12.5} className={savingDriveDb ? 'animate-pulse' : ''} />
+              {(importedDbName || savingDriveDb) && (
+                <span
+                  style={{
+                    backgroundColor: savingDriveDb ? '#38BDF8' : '#22D3EE',
+                    boxShadow: '0 0 0 1.5px var(--bg-panel-alt)'
+                  }}
+                  className={`pointer-events-none absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full ${
+                    savingDriveDb ? 'animate-pulse' : ''
+                  }`}
+                />
+              )}
             </button>
+
+            {toolsMounted &&
+              toolsAnchor &&
+              typeof document !== 'undefined' &&
+              createPortal(
+                (() => {
+                  const menuW = 244;
+                  const menuH = Math.max(96, toolsHeight);
+                  const hasDbBytes = Boolean(sqlResult?.dbBytes && sqlResult.dbBytes.byteLength > 0);
+                  const hasDbActions = Boolean(onImportSqliteFile || onOpenDriveSqlite || hasDbBytes);
+                  const hairline = 'color-mix(in srgb, var(--text-primary) 6%, transparent)';
+                  return (
+                    <div
+                      ref={toolsMenuRef}
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      style={{
+                        position: 'fixed',
+                        left: `${toolsExpanded ? toolsAnchor.left : toolsAnchor.left + menuW - 24}px`,
+                        top: toolsAnchor.openUp
+                          ? undefined
+                          : `${toolsExpanded ? toolsAnchor.top : toolsAnchor.top - 10}px`,
+                        bottom: toolsAnchor.openUp
+                          ? `${toolsExpanded ? toolsAnchor.bottom : toolsAnchor.bottom - 10}px`
+                          : undefined,
+                        width: `${toolsExpanded ? menuW : 24}px`,
+                        height: `${toolsExpanded ? menuH : 24}px`,
+                        borderRadius: toolsExpanded ? '24px' : '12px',
+                        opacity: toolsExpanded ? 1 : 0,
+                        pointerEvents: toolsExpanded ? 'auto' : 'none',
+                        zIndex: 9998,
+                        background:
+                          'radial-gradient(240px circle at 85% 0%, color-mix(in srgb, var(--accent-primary) 19%, transparent), transparent 72%), radial-gradient(180px circle at 10% 100%, color-mix(in srgb, var(--accent-secondary) 11%, transparent), transparent 70%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
+                        backdropFilter: 'blur(36px) saturate(195%)',
+                        WebkitBackdropFilter: 'blur(36px) saturate(195%)',
+                        border: toolsMorphPulse
+                          ? '1px solid color-mix(in srgb, var(--accent-primary) 42%, transparent)'
+                          : '1px solid color-mix(in srgb, var(--text-primary) 11%, transparent)',
+                        boxShadow: toolsMorphPulse
+                          ? '0 26px 68px -12px rgba(0, 0, 0, 0.74), 0 0 26px -8px color-mix(in srgb, var(--accent-primary) 40%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+                          : '0 26px 66px -14px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+                        color: 'var(--text-primary)',
+                        overflow: 'hidden',
+                        transition: toolsExpanded
+                          ? [
+                              'left 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+                              'top 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+                              'bottom 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+                              'width 0.4s cubic-bezier(0.32, 1.16, 0.38, 1)',
+                              'height 0.4s cubic-bezier(0.32, 1.12, 0.38, 1)',
+                              'border-radius 0.34s cubic-bezier(0.22, 1, 0.36, 1)',
+                              'opacity 0.16s ease',
+                              'box-shadow 0.3s ease',
+                              'border-color 0.3s ease'
+                            ].join(', ')
+                          : [
+                              'left 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                              'top 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                              'bottom 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                              'width 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                              'height 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                              'border-radius 0.26s cubic-bezier(0.32, 0.72, 0, 1)',
+                              'opacity 0.16s ease 0.09s',
+                              'box-shadow 0.22s ease',
+                              'border-color 0.22s ease'
+                            ].join(', ')
+                      }}
+                      className="liquid-glass-surface fixed select-none"
+                    >
+                      <div
+                        ref={toolsInnerRef}
+                        style={{
+                          width: `${menuW}px`,
+                          opacity: toolsExpanded ? 1 : 0,
+                          transform: toolsExpanded
+                            ? 'scale(1) translate3d(0, 0, 0)'
+                            : `scale(0.88) translate3d(0, ${toolsAnchor.openUp ? '10px' : '-10px'}, 0)`,
+                          filter: toolsExpanded ? 'blur(0px)' : 'blur(6px)',
+                          transformOrigin: toolsAnchor.openUp ? 'bottom right' : 'top right',
+                          transition: toolsExpanded
+                            ? 'opacity 0.22s ease 0.05s, transform 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.02s, filter 0.22s ease 0.04s'
+                            : 'opacity 0.12s ease, transform 0.22s cubic-bezier(0.32, 0.72, 0, 1), filter 0.12s ease'
+                        }}
+                        className="p-2 space-y-0.5"
+                      >
+                        {hasDbActions && (
+                          <>
+                            <div className="px-2.5 pt-1 pb-1 text-[9.5px] font-bold uppercase tracking-[0.06em] opacity-50">
+                              {pick('Cơ sở dữ liệu', 'Database')}
+                            </div>
+                            {onImportSqliteFile && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  hapticLight();
+                                  setToolsOpen(false);
+                                  sqliteFileInputRef.current?.click();
+                                }}
+                                className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
+                              >
+                                <span
+                                  style={{ backgroundColor: 'rgba(6, 182, 212, 0.16)', color: '#22D3EE' }}
+                                  className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                                >
+                                  <Upload size={13} />
+                                </span>
+                                <span className="truncate">{pick('Mở .sqlite / .db từ máy', 'Import .sqlite / .db')}</span>
+                              </button>
+                            )}
+                            {onOpenDriveSqlite && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  hapticLight();
+                                  setToolsOpen(false);
+                                  onOpenDriveSqlite();
+                                }}
+                                className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
+                              >
+                                <span
+                                  style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                                  className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                                >
+                                  <GoogleDriveLogo size={13.5} />
+                                </span>
+                                <span className="truncate">{pick('Mở từ Google Drive', 'Open from Google Drive')}</span>
+                              </button>
+                            )}
+                            {hasDbBytes && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    hapticLight();
+                                    setToolsOpen(false);
+                                    downloadSqliteBinary(sqlResult!.dbBytes!, importedDbName || fileName);
+                                  }}
+                                  className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
+                                >
+                                  <span
+                                    style={{ backgroundColor: 'rgba(16, 185, 129, 0.16)', color: '#34D399' }}
+                                    className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                                  >
+                                    <HardDriveDownload size={13} />
+                                  </span>
+                                  <span className="truncate">{pick('Tải tệp .sqlite về máy', 'Export .sqlite file')}</span>
+                                </button>
+                                {onSaveSqliteToDrive && (
+                                  <button
+                                    type="button"
+                                    disabled={savingDriveDb}
+                                    onClick={async () => {
+                                      if (!sqlResult?.dbBytes || savingDriveDb) return;
+                                      hapticLight();
+                                      setToolsOpen(false);
+                                      setSavingDriveDb(true);
+                                      try {
+                                        await onSaveSqliteToDrive(
+                                          sqlResult.dbBytes,
+                                          importedDbName || fileName || 'database'
+                                        );
+                                      } finally {
+                                        setSavingDriveDb(false);
+                                      }
+                                    }}
+                                    className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left disabled:opacity-55"
+                                  >
+                                    <span
+                                      style={{ backgroundColor: 'rgba(56, 189, 248, 0.16)', color: '#38BDF8' }}
+                                      className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                                    >
+                                      <CloudUpload size={13} className={savingDriveDb ? 'animate-pulse' : ''} />
+                                    </span>
+                                    <span className="truncate">
+                                      {savingDriveDb
+                                        ? pick('Đang lưu lên Drive...', 'Saving to Drive...')
+                                        : pick('Lưu lên Google Drive', 'Save to Google Drive')}
+                                    </span>
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </>
+                        )}
+
+                        {activeTable && (
+                          <>
+                            {hasDbActions && <div className="my-1.5 mx-2 h-px" style={{ backgroundColor: hairline }} />}
+                            <div className="px-2.5 pt-0.5 pb-1 text-[9.5px] font-bold uppercase tracking-[0.06em] opacity-50">
+                              {pick('Kết quả', 'Export')}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                hapticLight();
+                                handleCopyMarkdown();
+                                setToolsOpen(false);
+                              }}
+                              className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
+                            >
+                              <span
+                                style={{
+                                  backgroundColor: copiedMd
+                                    ? 'rgba(16, 185, 129, 0.16)'
+                                    : 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+                                  color: copiedMd ? '#34D399' : 'var(--accent-primary)'
+                                }}
+                                className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                              >
+                                {copiedMd ? <Check size={13} /> : <Copy size={13} />}
+                              </span>
+                              <span className="truncate">
+                                {copiedMd ? pick('Đã chép Markdown', 'Copied Markdown') : pick('Chép bảng Markdown', 'Copy Markdown')}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                hapticLight();
+                                downloadSqlTableCsv(
+                                  activeTable,
+                                  activeTab === 'browse' ? 0 : Math.max(0, activeTableIndex),
+                                  activeTab === 'browse' ? activeTable.title : fileName
+                                );
+                                setToolsOpen(false);
+                              }}
+                              className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
+                            >
+                              <span
+                                style={{ backgroundColor: 'rgba(6, 182, 212, 0.16)', color: '#22D3EE' }}
+                                className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                              >
+                                <Download size={13} />
+                              </span>
+                              <span className="truncate">{pick('Xuất tệp .csv', 'Export .csv')}</span>
+                            </button>
+                          </>
+                        )}
+
+                        <div className="my-1.5 mx-2 h-px" style={{ backgroundColor: hairline }} />
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            hapticLight();
+                            setToolsOpen(false);
+                            onClear();
+                          }}
+                          className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center gap-2.5 text-rose-400 hover:bg-rose-500/10 active:scale-[0.98] transition-all text-left"
+                        >
+                          <span
+                            style={{ backgroundColor: 'rgba(244, 63, 94, 0.16)' }}
+                            className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                          >
+                            <Trash2 size={13} />
+                          </span>
+                          <span className="truncate">{pick('Xóa kết quả', 'Clear results')}</span>
+                        </button>
+
+                        {importedDbName && (
+                          <div
+                            style={{
+                              backgroundColor: 'var(--bg-panel-alt)',
+                              boxShadow: 'inset 0 1px 0 color-mix(in srgb, var(--text-primary) 5%, transparent)'
+                            }}
+                            className="mt-1.5 px-2.5 py-2 rounded-[14px] flex items-center gap-2 min-w-0"
+                          >
+                            <Database size={12.5} className="text-cyan-400 shrink-0" />
+                            <span
+                              className="text-[11px] font-mono font-semibold truncate"
+                              style={{ color: 'var(--text-primary)' }}
+                              title={importedDbName}
+                            >
+                              {importedDbName}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })(),
+                document.body
+              )}
 
             {onPopOutPip && !isSheet && (
               <button

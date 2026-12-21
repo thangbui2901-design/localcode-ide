@@ -10,7 +10,8 @@ import {
   Radio,
   ImagePlus,
   Zap,
-  Download
+  Download,
+  PictureInPicture2
 } from 'lucide-react';
 import { WorkspaceFile } from '../types/ide';
 import { CustomSelect } from './CustomSelect';
@@ -53,6 +54,8 @@ interface WebPreviewPaneProps {
   onConsoleMessage: (type: 'stdout' | 'stderr', text: string) => void;
   onExportSuccess?: (fileName: string) => void;
   onClose: () => void;
+  onPopOutPip?: () => void;
+  isPip?: boolean;
 }
 
 /** Chuẩn hóa đường dẫn tương đối hỗ trợ cả ./ và ../ */
@@ -712,7 +715,9 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
   onImportAssets,
   onConsoleMessage,
   onExportSuccess,
-  onClose
+  onClose,
+  onPopOutPip,
+  isPip = false
 }) => {
   const { pick } = useI18n();
   const [viewport, setViewport] = useState<PreviewViewport>('desktop');
@@ -993,11 +998,11 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
 
   return (
     <div
-      style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+      style={{ backgroundColor: isPip ? 'transparent' : 'var(--bg-panel-alt)' }}
       className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
     >
       <div
-        style={{ backgroundColor: 'var(--bg-panel)' }}
+        style={{ backgroundColor: isPip ? 'transparent' : 'var(--bg-panel)' }}
         className="h-10 px-2.5 flex items-center justify-between gap-2 shrink-0"
       >
         <div
@@ -1158,15 +1163,29 @@ export const WebPreviewPane: React.FC<WebPreviewPaneProps> = ({
             <ExternalLink size={12} />
           </button>
 
-          <button
-            type="button"
-            onClick={onClose}
-            style={{ color: 'var(--text-secondary)' }}
-            className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-rose-500/15 hover:text-rose-400 active:scale-95 transition-all"
-            title="Close Live Preview"
-          >
-            <X size={13} />
-          </button>
+          {!isPip && onPopOutPip && (
+            <button
+              type="button"
+              onClick={onPopOutPip}
+              style={{ color: 'var(--text-secondary)' }}
+              className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-panel-alt)] hover:text-[var(--text-primary)] active:scale-95 transition-all"
+              title={pick('Tách thành cửa sổ nổi (PiP)', 'Pop out as floating window (PiP)')}
+            >
+              <PictureInPicture2 size={12} />
+            </button>
+          )}
+
+          {!isPip && (
+            <button
+              type="button"
+              onClick={onClose}
+              style={{ color: 'var(--text-secondary)' }}
+              className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-rose-500/15 hover:text-rose-400 active:scale-95 transition-all"
+              title="Close Live Preview"
+            >
+              <X size={13} />
+            </button>
+          )}
         </div>
       </div>
 

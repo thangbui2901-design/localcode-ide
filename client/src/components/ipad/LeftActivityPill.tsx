@@ -17,6 +17,7 @@ import {
 import { IpadRightTool } from './IpadFloatingDock';
 import { useI18n } from '../../utils/i18n';
 import { GitHubLogo } from '../GitHubLogo';
+import { GoogleDriveLogo } from '../GoogleDriveLogo';
 
 interface LeftActivityPillProps {
   sidebarView: 'explorer' | 'search' | 'outline' | null;
@@ -24,6 +25,8 @@ interface LeftActivityPillProps {
   consoleDock: 'bottom' | 'right';
   bottomOpen: boolean;
   rightTool: IpadRightTool;
+  gdriveOpen?: boolean;
+  pdfOpen?: boolean;
   showAiTool?: boolean;
   githubChangeCount?: number;
   trackpadOpen: boolean;
@@ -48,6 +51,8 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
   consoleDock,
   bottomOpen,
   rightTool,
+  gdriveOpen = false,
+  pdfOpen = false,
   showAiTool = true,
   githubChangeCount = 0,
   trackpadOpen,
@@ -98,11 +103,13 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
           ? 2
           : rightTool === 'github'
             ? 2 + aiSlotOffset
-            : rightConsoleActive
+            : rightTool === 'gdrive' || rightTool === 'pdf' || ((gdriveOpen || pdfOpen) && rightTool === null)
               ? 3 + aiSlotOffset
-              : trackpadOpen
+              : rightConsoleActive
                 ? 4 + aiSlotOffset
-                : -1;
+                : trackpadOpen
+                  ? 5 + aiSlotOffset
+                  : -1;
 
   const bottomActiveIndex = shortcutsHudOpen ? 1 : hardwareKeyboardMode ? 0 : -1;
 
@@ -257,6 +264,37 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
 
             <button
               type="button"
+              onClick={() => onToggleRightTool('gdrive')}
+              title={pick(
+                'Google Drive — Backup · Dataset .sqlite · Slide PDF · Nền 4K',
+                'Google Drive — Backup · .sqlite Datasets · Slide PDF · 4K Wallpapers'
+              )}
+              style={{
+                color:
+                  rightTool === 'gdrive' || gdriveOpen || rightTool === 'pdf' || pdfOpen
+                    ? 'var(--accent-primary)'
+                    : 'var(--text-secondary)',
+                backgroundColor:
+                  (gdriveOpen || pdfOpen) && middleActiveIndex !== 3 + aiSlotOffset
+                    ? 'color-mix(in srgb, var(--text-primary) 10%, transparent)'
+                    : undefined
+              }}
+              className="relative z-10 w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] active:scale-90 transition-all duration-200 shrink-0"
+            >
+              <GoogleDriveLogo size={15.5} />
+              {(rightTool === 'pdf' || pdfOpen) && (
+                <span
+                  style={{
+                    backgroundColor: '#F43F5E',
+                    boxShadow: '0 0 0 2px var(--bg-panel)'
+                  }}
+                  className="pointer-events-none absolute top-1 right-1 w-2 h-2 rounded-full"
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={onToggleConsoleDock}
               title={
                 consoleDock === 'right'
@@ -278,7 +316,7 @@ export const LeftActivityPill: React.FC<LeftActivityPillProps> = React.memo(({
               style={{
                 color: trackpadOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
                 backgroundColor:
-                  trackpadOpen && middleActiveIndex !== 4 + aiSlotOffset
+                  trackpadOpen && middleActiveIndex !== 5 + aiSlotOffset
                     ? 'color-mix(in srgb, var(--text-primary) 10%, transparent)'
                     : undefined
               }}

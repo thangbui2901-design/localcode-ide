@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Copy,
   Check,
@@ -25,10 +26,12 @@ import {
   Activity,
   ShieldAlert,
   PictureInPicture2,
+  MoreHorizontal,
   Terminal as TerminalIcon
 } from 'lucide-react';
 import { ExecutionMode, IdeDiagnostic, TestCaseItem, TestCaseResult } from '../types/ide';
 import { useI18n } from '../utils/i18n';
+import { hapticLight } from '../utils/iosNative';
 import { computeLineDiff, parseSamplesFromText } from '../utils/ojSampleParser';
 
 export interface TerminalChunk {
@@ -134,6 +137,22 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
   const [expanded, setExpanded] = useState(false);
   const [pasteParserOpen, setPasteParserOpen] = useState(false);
   const [rawPasteSample, setRawPasteSample] = useState('');
+  const testToolsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const testToolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const testToolsInnerRef = useRef<HTMLDivElement | null>(null);
+  const testToolsUnmountRef = useRef<number | null>(null);
+  const testToolsPulseRef = useRef<number | null>(null);
+  const [testToolsOpen, setTestToolsOpen] = useState(false);
+  const [testToolsMounted, setTestToolsMounted] = useState(false);
+  const [testToolsExpanded, setTestToolsExpanded] = useState(false);
+  const [testToolsPulse, setTestToolsPulse] = useState(false);
+  const [testToolsHeight, setTestToolsHeight] = useState(290);
+  const [testToolsAnchor, setTestToolsAnchor] = useState<{
+    left: number;
+    top: number;
+    bottom: number;
+    openUp: boolean;
+  } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stdinInputRef = useRef<HTMLInputElement>(null);
   const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -164,6 +183,115 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
       setActiveTab(requestedTab.tab);
     }
   }, [requestedTab?.seq]);
+
+  useEffect(() => {
+    setTestToolsOpen(false);
+  }, [activeTab]);
+
+  useEffect(() => {
+    const triggerPulse = () => {
+      if (testToolsPulseRef.current) window.clearTimeout(testToolsPulseRef.current);
+      setTestToolsPulse(true);
+      testToolsPulseRef.current = window.setTimeout(() => setTestToolsPulse(false), 380);
+    };
+    if (testToolsOpen) {
+      if (testToolsUnmountRef.current) {
+        window.clearTimeout(testToolsUnmountRef.current);
+        testToolsUnmountRef.current = null;
+      }
+      setTestToolsMounted(true);
+      triggerPulse();
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        if (testToolsInnerRef.current && testToolsInnerRef.current.scrollHeight > 40) {
+          setTestToolsHeight(testToolsInnerRef.current.scrollHeight);
+        }
+        raf2 = window.requestAnimationFrame(() => setTestToolsExpanded(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+    if (testToolsMounted) {
+      triggerPulse();
+      setTestToolsExpanded(false);
+      testToolsUnmountRef.current = window.setTimeout(() => {
+        testToolsUnmountRef.current = null;
+        setTestToolsMounted(false);
+      }, 320);
+    }
+    return () => {
+      if (testToolsUnmountRef.current) {
+        window.clearTimeout(testToolsUnmountRef.current);
+        testToolsUnmountRef.current = null;
+      }
+    };
+  }, [testToolsOpen, testToolsMounted]);
+
+  useEffect(() => {
+    if (!testToolsMounted) return;
+    const el = testToolsInnerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      if (el.scrollHeight > 40) setTestToolsHeight(el.scrollHeight);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [testToolsMounted]);
+
+  useEffect(() => {
+    return () => {
+      if (testToolsPulseRef.current) window.clearTimeout(testToolsPulseRef.current);
+      if (testToolsUnmountRef.current) window.clearTimeout(testToolsUnmountRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!testToolsOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (testToolsMenuRef.current?.contains(target) || testToolsBtnRef.current?.contains(target)) return;
+      setTestToolsOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTestToolsOpen(false);
+    };
+    const onResize = () => setTestToolsOpen(false);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [testToolsOpen]);
+
+  const handleToggleTestTools = () => {
+    hapticLight();
+    if (testToolsOpen) {
+      setTestToolsOpen(false);
+      return;
+    }
+    const rect = testToolsBtnRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const menuW = 256;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const estH = 310;
+    const openUp = rect.bottom + estH > vh - 12 && rect.top > vh - rect.bottom;
+    const left = Math.max(10, Math.min(vw - menuW - 10, rect.right - menuW));
+    setTestToolsAnchor({
+      left,
+      top: rect.bottom + 8,
+      bottom: vh - rect.top + 8,
+      openUp
+    });
+    setTestToolsOpen(true);
+  };
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -608,9 +736,8 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
       {/* TAB: MULTI TEST CASES AUTO-JUDGE */}
       {activeTab === 'tests' && onChangeTestCases && (
         <div className="flex-1 min-h-0 flex flex-col">
-          {/* Spacious 2-Row Borderless Tests Toolbar (Works Cleanly in Both Narrow Right Dock & Wide Bottom Dock!) */}
-          <div className="px-3.5 pb-2.5 space-y-2 shrink-0">
-            {/* Row A: Title + Primary Actions */}
+          {/* Compact Single-Row Borderless Tests Toolbar (Utilities inside Liquid Glass morph popup) */}
+          <div className="px-3.5 pb-2.5 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <FlaskConical size={13.5} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
@@ -631,6 +758,303 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  ref={testToolsBtnRef}
+                  type="button"
+                  onClick={handleToggleTestTools}
+                  style={{
+                    backgroundColor: testToolsOpen
+                      ? 'color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel-alt))'
+                      : 'var(--bg-panel-alt)',
+                    color: testToolsOpen ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                    transform: testToolsPulse ? 'scale(0.88)' : 'scale(1)',
+                    transition:
+                      'transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s ease, color 0.2s ease'
+                  }}
+                  className="relative w-7 h-7 rounded-full inline-flex items-center justify-center hover:text-[var(--text-primary)] hover:brightness-110 active:scale-90"
+                  title={pick('Công cụ Test Cases & C++', 'Test Cases & C++ Tools')}
+                >
+                  <MoreHorizontal size={13.5} />
+                  {(pasteParserOpen || vizFrameCount > 0) && (
+                    <span
+                      style={{
+                        backgroundColor: 'var(--accent-primary)',
+                        boxShadow: '0 0 0 1.5px var(--bg-panel)'
+                      }}
+                      className="pointer-events-none absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full"
+                    />
+                  )}
+                </button>
+
+                {testToolsMounted &&
+                  testToolsAnchor &&
+                  typeof document !== 'undefined' &&
+                  createPortal(
+                    (() => {
+                      const menuW = 256;
+                      const menuH = Math.max(96, testToolsHeight);
+                      const hasCppTools = Boolean(
+                        isCppOrC && (onOpenStressTester || onOpenStlCheatSheet || onOpenVisualizer)
+                      );
+                      const hairline = 'color-mix(in srgb, var(--text-primary) 6%, transparent)';
+                      return (
+                        <div
+                          ref={testToolsMenuRef}
+                          onClick={(e) => e.stopPropagation()}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          style={{
+                            position: 'fixed',
+                            left: `${testToolsExpanded ? testToolsAnchor.left : testToolsAnchor.left + menuW - 28}px`,
+                            top: testToolsAnchor.openUp
+                              ? undefined
+                              : `${testToolsExpanded ? testToolsAnchor.top : testToolsAnchor.top - 10}px`,
+                            bottom: testToolsAnchor.openUp
+                              ? `${testToolsExpanded ? testToolsAnchor.bottom : testToolsAnchor.bottom - 10}px`
+                              : undefined,
+                            width: `${testToolsExpanded ? menuW : 28}px`,
+                            height: `${testToolsExpanded ? menuH : 28}px`,
+                            borderRadius: testToolsExpanded ? '24px' : '14px',
+                            opacity: testToolsExpanded ? 1 : 0,
+                            pointerEvents: testToolsExpanded ? 'auto' : 'none',
+                            zIndex: 9998,
+                            background:
+                              'radial-gradient(240px circle at 85% 0%, color-mix(in srgb, var(--accent-primary) 19%, transparent), transparent 72%), radial-gradient(180px circle at 10% 100%, color-mix(in srgb, var(--accent-secondary) 11%, transparent), transparent 70%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
+                            backdropFilter: 'blur(36px) saturate(195%)',
+                            WebkitBackdropFilter: 'blur(36px) saturate(195%)',
+                            border: testToolsPulse
+                              ? '1px solid color-mix(in srgb, var(--accent-primary) 42%, transparent)'
+                              : '1px solid color-mix(in srgb, var(--text-primary) 11%, transparent)',
+                            boxShadow: testToolsPulse
+                              ? '0 26px 68px -12px rgba(0, 0, 0, 0.74), 0 0 26px -8px color-mix(in srgb, var(--accent-primary) 40%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+                              : '0 26px 66px -14px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+                            color: 'var(--text-primary)',
+                            overflow: 'hidden',
+                            transition: testToolsExpanded
+                              ? [
+                                  'left 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+                                  'top 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+                                  'bottom 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+                                  'width 0.4s cubic-bezier(0.32, 1.16, 0.38, 1)',
+                                  'height 0.4s cubic-bezier(0.32, 1.12, 0.38, 1)',
+                                  'border-radius 0.34s cubic-bezier(0.22, 1, 0.36, 1)',
+                                  'opacity 0.16s ease',
+                                  'box-shadow 0.3s ease',
+                                  'border-color 0.3s ease'
+                                ].join(', ')
+                              : [
+                                  'left 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                                  'top 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                                  'bottom 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                                  'width 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                                  'height 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                                  'border-radius 0.26s cubic-bezier(0.32, 0.72, 0, 1)',
+                                  'opacity 0.16s ease 0.09s',
+                                  'box-shadow 0.22s ease',
+                                  'border-color 0.22s ease'
+                                ].join(', ')
+                          }}
+                          className="liquid-glass-surface fixed select-none"
+                        >
+                          <div
+                            ref={testToolsInnerRef}
+                            style={{
+                              width: `${menuW}px`,
+                              opacity: testToolsExpanded ? 1 : 0,
+                              transform: testToolsExpanded
+                                ? 'scale(1) translate3d(0, 0, 0)'
+                                : `scale(0.88) translate3d(0, ${testToolsAnchor.openUp ? '10px' : '-10px'}, 0)`,
+                              filter: testToolsExpanded ? 'blur(0px)' : 'blur(6px)',
+                              transformOrigin: testToolsAnchor.openUp ? 'bottom right' : 'top right',
+                              transition: testToolsExpanded
+                                ? 'opacity 0.22s ease 0.05s, transform 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.02s, filter 0.22s ease 0.04s'
+                                : 'opacity 0.12s ease, transform 0.22s cubic-bezier(0.32, 0.72, 0, 1), filter 0.12s ease'
+                            }}
+                            className="p-2 space-y-0.5"
+                          >
+                            <div className="px-2.5 pt-1 pb-1 text-[9.5px] font-bold uppercase tracking-[0.06em] opacity-50">
+                              {pick('Nhập & Sinh test', 'Test Cases')}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                hapticLight();
+                                setPasteParserOpen((v) => !v);
+                                setTestToolsOpen(false);
+                              }}
+                              style={{
+                                backgroundColor: pasteParserOpen ? 'var(--bg-panel-alt)' : 'transparent'
+                              }}
+                              className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center justify-between gap-2 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
+                            >
+                              <span className="inline-flex items-center gap-2.5 min-w-0">
+                                <span
+                                  style={{ backgroundColor: 'rgba(6, 182, 212, 0.16)', color: '#22D3EE' }}
+                                  className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                                >
+                                  <ClipboardPaste size={13} />
+                                </span>
+                                <span className="truncate">{pick('Dán đề tách test', 'Parse samples')}</span>
+                              </span>
+                              {pasteParserOpen && (
+                                <Check size={12.5} style={{ color: 'var(--accent-primary)' }} className="shrink-0" />
+                              )}
+                            </button>
+
+                            {isCppOrC && onAskAiEdgeTests && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  hapticLight();
+                                  setTestToolsOpen(false);
+                                  onAskAiEdgeTests();
+                                }}
+                                className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
+                              >
+                                <span
+                                  style={{
+                                    backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+                                    color: 'var(--accent-primary)'
+                                  }}
+                                  className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                                >
+                                  <Sparkles size={13} />
+                                </span>
+                                <span className="truncate">{pick('AI sinh test biên', 'AI Edge Tests')}</span>
+                              </button>
+                            )}
+
+                            {onChangeTimeLimitMs && (
+                              <div className="px-2.5 py-2 rounded-[13px] flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-2.5 text-[12px] font-semibold min-w-0">
+                                  <span
+                                    style={{ backgroundColor: 'rgba(16, 185, 129, 0.16)', color: '#34D399' }}
+                                    className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                                  >
+                                    <Clock size={13} />
+                                  </span>
+                                  <span className="truncate">TLE</span>
+                                </span>
+                                <div
+                                  style={{ backgroundColor: 'var(--bg-panel-alt)' }}
+                                  className="inline-flex items-center p-[2px] rounded-full shrink-0"
+                                >
+                                  {[1000, 2000, 3000, 5000].map((ms) => {
+                                    const active = timeLimitMs === ms;
+                                    return (
+                                      <button
+                                        key={ms}
+                                        type="button"
+                                        onClick={() => {
+                                          hapticLight();
+                                          onChangeTimeLimitMs(ms);
+                                        }}
+                                        style={{
+                                          backgroundColor: active
+                                            ? 'color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel))'
+                                            : 'transparent',
+                                          color: active ? 'var(--accent-primary)' : 'var(--text-secondary)'
+                                        }}
+                                        className={`h-6 px-2 rounded-full text-[10.5px] font-mono transition-colors ${
+                                          active ? 'font-bold' : 'font-medium opacity-70 hover:opacity-100'
+                                        }`}
+                                      >
+                                        {ms / 1000}s
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            {hasCppTools && (
+                              <>
+                                <div className="my-1.5 mx-2 h-px" style={{ backgroundColor: hairline }} />
+                                <div className="px-2.5 pt-0.5 pb-1 text-[9.5px] font-bold uppercase tracking-[0.06em] opacity-50">
+                                  {pick('Công cụ C++', 'C++ Tools')}
+                                </div>
+
+                                {onOpenStressTester && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      hapticLight();
+                                      setTestToolsOpen(false);
+                                      onOpenStressTester();
+                                    }}
+                                    className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
+                                  >
+                                    <span
+                                      style={{ backgroundColor: 'rgba(245, 158, 11, 0.16)', color: '#FBBF24' }}
+                                      className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                                    >
+                                      <Zap size={13} />
+                                    </span>
+                                    <span className="truncate">Stress Tester</span>
+                                  </button>
+                                )}
+
+                                {onOpenStlCheatSheet && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      hapticLight();
+                                      setTestToolsOpen(false);
+                                      onOpenStlCheatSheet();
+                                    }}
+                                    className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
+                                  >
+                                    <span
+                                      style={{ backgroundColor: 'rgba(56, 189, 248, 0.16)', color: '#38BDF8' }}
+                                      className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                                    >
+                                      <BookOpen size={13} />
+                                    </span>
+                                    <span className="truncate">{pick('Tra cứu STL', 'STL Cheat Sheet')}</span>
+                                  </button>
+                                )}
+
+                                {onOpenVisualizer && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      hapticLight();
+                                      setTestToolsOpen(false);
+                                      onOpenVisualizer();
+                                    }}
+                                    className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center justify-between gap-2 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
+                                  >
+                                    <span className="inline-flex items-center gap-2.5 min-w-0">
+                                      <span
+                                        style={{ backgroundColor: 'rgba(139, 92, 246, 0.16)', color: '#A78BFA' }}
+                                        className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                                      >
+                                        <Activity size={13} />
+                                      </span>
+                                      <span className="truncate">Visualizer</span>
+                                    </span>
+                                    {vizFrameCount > 0 && (
+                                      <span
+                                        style={{
+                                          backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+                                          color: 'var(--accent-primary)'
+                                        }}
+                                        className="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono font-bold tabular-nums shrink-0"
+                                      >
+                                        {vizFrameCount}
+                                      </span>
+                                    )}
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })(),
+                    document.body
+                  )}
+
                 <button
                   type="button"
                   onClick={handleAddTestCase}
@@ -659,109 +1083,6 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                   </button>
                 )}
               </div>
-            </div>
-
-            {/* Row B: Calm Scrollable Utility Strip (Zero Cramping, Zero Clashing Borders) */}
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              {onChangeTimeLimitMs && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const presets = [1000, 2000, 3000, 5000];
-                    const nextIdx = (presets.indexOf(timeLimitMs) + 1) % presets.length;
-                    onChangeTimeLimitMs(presets[nextIdx]);
-                  }}
-                  style={{
-                    backgroundColor: 'var(--bg-panel-alt)',
-                    color: 'var(--text-secondary)'
-                  }}
-                  className="h-7 px-2.5 rounded-full text-[11px] font-mono font-semibold inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:brightness-110 active:scale-95 transition-all shrink-0"
-                  title={pick('Bấm để đổi giới hạn thời gian TLE mỗi test (1s / 2s / 3s / 5s)', 'Click to cycle per-test TLE limit (1s / 2s / 3s / 5s)')}
-                >
-                  <Clock size={11} />
-                  <span>{timeLimitMs / 1000}s</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setPasteParserOpen((v) => !v)}
-                style={{
-                  backgroundColor: pasteParserOpen
-                    ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
-                    : 'var(--bg-panel-alt)',
-                  color: pasteParserOpen ? 'var(--accent-primary)' : 'var(--text-secondary)'
-                }}
-                className="h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] hover:brightness-110 active:scale-95 transition-all shrink-0"
-                title={pick('Dán đề từ VNOJ / Codeforces / CSES / LeetCode để tự tách nhiều test', 'Paste VNOJ / Codeforces / CSES / LeetCode text to auto-extract samples')}
-              >
-                <ClipboardPaste size={11.5} />
-                <span>{pick('Dán đề', 'Parse')}</span>
-              </button>
-
-              {isCppOrC && onAskAiEdgeTests && (
-                <button
-                  type="button"
-                  onClick={onAskAiEdgeTests}
-                  style={{
-                    backgroundColor: 'var(--bg-panel-alt)',
-                    color: 'var(--accent-primary)'
-                  }}
-                  className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all shrink-0"
-                  title={pick('Nhờ AI DSA Coach tự sinh 5 test biên hiểm nạp vào đây', 'Ask AI DSA Coach to generate 5 edge-case tests')}
-                >
-                  <Sparkles size={11.5} />
-                  <span>{pick('AI Test', 'AI Tests')}</span>
-                </button>
-              )}
-
-              {isCppOrC && onOpenStressTester && (
-                <button
-                  type="button"
-                  onClick={onOpenStressTester}
-                  style={{
-                    backgroundColor: 'var(--bg-panel-alt)',
-                    color: '#F59E0B'
-                  }}
-                  className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all shrink-0"
-                  title={pick('Mở C++ Stress Tester (gen + brute + main) tìm test làm sai tự động', 'Open C++ Stress Tester (gen + brute + main)')}
-                >
-                  <Zap size={11.5} />
-                  <span>Stress</span>
-                </button>
-              )}
-
-              {isCppOrC && onOpenStlCheatSheet && (
-                <button
-                  type="button"
-                  onClick={onOpenStlCheatSheet}
-                  style={{
-                    backgroundColor: 'var(--bg-panel-alt)',
-                    color: 'var(--text-secondary)'
-                  }}
-                  className="h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:brightness-110 active:scale-95 transition-all shrink-0"
-                  title={pick('Tra nhanh C++ STL offline', 'Offline C++ STL Cheat Sheet')}
-                >
-                  <BookOpen size={11} />
-                  <span>STL</span>
-                </button>
-              )}
-
-              {isCppOrC && onOpenVisualizer && (
-                <button
-                  type="button"
-                  onClick={onOpenVisualizer}
-                  style={{
-                    backgroundColor: 'var(--bg-panel-alt)',
-                    color: vizFrameCount > 0 ? 'var(--accent-primary)' : 'var(--text-secondary)'
-                  }}
-                  className="h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:brightness-110 active:scale-95 transition-all shrink-0"
-                  title={pick('Mở Algorithm Visualizer (#include "viz.h")', 'Open Algorithm Visualizer')}
-                >
-                  <Activity size={11} />
-                  <span>{vizFrameCount > 0 ? `Viz · ${vizFrameCount}` : 'Viz'}</span>
-                </button>
-              )}
             </div>
           </div>
 
