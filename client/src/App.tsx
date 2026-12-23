@@ -53,7 +53,7 @@ import {
 } from 'lucide-react';
 import { GitHubLogo } from './components/GitHubLogo';
 import { GoogleDriveLogo } from './components/GoogleDriveLogo';
-import { SeasonalHeaderGarland, SeasonalLogoCharm } from './components/SeasonalAmbient';
+import { SeasonalHeaderGarland } from './components/SeasonalAmbient';
 import {
   CompilerSettings,
   EditorSettings,
@@ -116,7 +116,6 @@ import { HeaderTimer } from './components/HeaderTimer';
 import { QuickThemePicker } from './components/QuickThemePicker';
 import { FloatingToast, ToastItem, ToastTone } from './components/FloatingToast';
 import { DynamicIslandLive } from './components/DynamicIslandLive';
-import { LivingSkyBackdrop } from './components/LivingSkyBackdrop';
 import { FloatingPipWindow } from './components/FloatingPipWindow';
 import { HeroMorphOverlay, HeroMorphSnapshot } from './components/HeroMorphOverlay';
 import { HomeScreen, NewProjectTemplate, QuickStartKind } from './components/HomeScreen';
@@ -160,12 +159,9 @@ import {
   loadHdWallpaperBlob,
   saveHdWallpaperBlob
 } from './utils/wallpaperVault';
-const StressTesterModal = lazy(() => import('./components/ipad/StressTesterModal'));
 const CppStlCheatSheet = lazy(() => import('./components/ipad/CppStlCheatSheet'));
 const DsaArenaModal = lazy(() => import('./components/ipad/DsaArenaModal'));
-const CppVisualizerModal = lazy(() => import('./components/ipad/CppVisualizerModal'));
 import type { DsaArenaProblem } from './data/dsaArenaProblems';
-import type { VizFrame } from './utils/cppVizHeader';
 import {
   linkFileToArenaProblem,
   loadActivityState,
@@ -210,7 +206,6 @@ const KeyboardShortcutsHud = lazy(() =>
 );
 import { downloadZipArchive } from './utils/zipExporter';
 import {
-  ACCENT_PRESETS,
   VisualPreferences,
   getLanguageAmbientColors,
   loadVisualPreferences,
@@ -273,7 +268,7 @@ import {
 import { UI_THEMES, UiThemeId, getThemeById } from './utils/themes';
 
 export type { UiThemeId };
-export type UiDensity = 'bento' | 'compact' | 'vscode';
+export type UiDensity = 'bento' | 'compact';
 
 function getAllMonacoNamespaces(): Array<typeof monaco> {
   const namespaces: Array<typeof monaco> = [];
@@ -297,9 +292,9 @@ function applyEnhancedEditorBehavior(_editor: monaco.editor.ICodeEditor) {
   // Đã chuyển sang CodeEditor.tsx
 }
 
-function applyMonacoThemeForUi(themeId: UiThemeId, accentOverride?: string) {
+function applyMonacoThemeForUi(themeId: UiThemeId) {
   const themeMeta = getThemeById(themeId);
-  const accentHex = accentOverride || themeMeta.accentSwatch;
+  const accentHex = themeMeta.accentSwatch;
   const syn = themeMeta.syntax;
   getAllMonacoNamespaces().forEach((m) => {
     try {
@@ -530,7 +525,7 @@ export default function App() {
 
   const [uiDensity, setUiDensity] = useState<UiDensity>(() => {
     const saved = localStorage.getItem('codeide_ui_density');
-    return saved === 'compact' ? 'compact' : saved === 'vscode' ? 'vscode' : 'bento';
+    return saved === 'compact' ? 'compact' : 'bento';
   });
 
   const [typingSound, setTypingSound] = useState<boolean>(() => {
@@ -595,11 +590,6 @@ export default function App() {
     });
   }, []);
 
-  const activeAccentOverride = useMemo(() => {
-    if (visualPrefs.accentColor === 'auto') return undefined;
-    return ACCENT_PRESETS.find((a) => a.id === visualPrefs.accentColor);
-  }, [visualPrefs.accentColor]);
-
   const [hdWallpaperUrl, setHdWallpaperUrl] = useState<string | null>(null);
   const hdWallpaperUrlRef = useRef<string | null>(null);
 
@@ -638,7 +628,7 @@ export default function App() {
   activeThemeRef.current = isThemeRipplingRef.current ? activeThemeRef.current : uiTheme;
 
   const syncThemeMetadataAndEditor = useCallback(
-    (themeId: UiThemeId, accentPrimary?: string) => {
+    (themeId: UiThemeId) => {
       const meta = getThemeById(themeId);
       localStorage.setItem('codeide_ui_theme', themeId);
       document.documentElement.setAttribute('data-ui-theme', themeId);
@@ -668,10 +658,9 @@ export default function App() {
         prev.theme === meta.monacoTheme ? prev : { ...prev, theme: meta.monacoTheme }
       );
 
-      const monacoKey = `${themeId}::${accentPrimary ?? ''}`;
-      if (lastAppliedMonacoKeyRef.current !== monacoKey) {
-        applyMonacoThemeForUi(themeId, accentPrimary);
-        lastAppliedMonacoKeyRef.current = monacoKey;
+      if (lastAppliedMonacoKeyRef.current !== themeId) {
+        applyMonacoThemeForUi(themeId);
+        lastAppliedMonacoKeyRef.current = themeId;
       }
     },
     []
@@ -683,9 +672,7 @@ export default function App() {
       activeThemeRef.current = nextTheme;
       hapticSelection();
       const nextMeta = getThemeById(nextTheme);
-      const accentPrimary = activeAccentOverride?.primary;
-      const ringAccent = accentPrimary || nextMeta.accentSwatch;
-      const monacoKey = `${nextTheme}::${accentPrimary ?? ''}`;
+      const ringAccent = nextMeta.accentSwatch;
 
       isThemeRipplingRef.current = true;
 
@@ -695,8 +682,8 @@ export default function App() {
           document.documentElement.setAttribute('data-ui-theme', nextTheme);
 
           if (!showHomeScreen) {
-            applyMonacoThemeForUi(nextTheme, accentPrimary);
-            lastAppliedMonacoKeyRef.current = monacoKey;
+            applyMonacoThemeForUi(nextTheme);
+            lastAppliedMonacoKeyRef.current = nextTheme;
           }
         },
         {
@@ -713,7 +700,7 @@ export default function App() {
 
             const runDeferredMeta = () => {
               isThemeRipplingRef.current = false;
-              syncThemeMetadataAndEditor(nextTheme, accentPrimary);
+              syncThemeMetadataAndEditor(nextTheme);
             };
 
             const ric = (window as unknown as {
@@ -728,7 +715,7 @@ export default function App() {
         }
       );
     },
-    [uiTheme, activeAccentOverride, showHomeScreen, showToast, syncThemeMetadataAndEditor]
+    [uiTheme, showHomeScreen, showToast, syncThemeMetadataAndEditor]
   );
   const [pinnedPaths, setPinnedPaths] = useState<string[]>(() => {
     try {
@@ -751,15 +738,12 @@ export default function App() {
     Record<string, Record<string, TestCaseResult>>
   >({});
   const [isRunningTests, setIsRunningTests] = useState(false);
-  const [stressTesterOpen, setStressTesterOpen] = useState(false);
   const [stlCheatSheetOpen, setStlCheatSheetOpen] = useState(false);
   const [dsaArenaOpen, setDsaArenaOpen] = useState(false);
   const [arenaInitialProblemId, setArenaInitialProblemId] = useState<string | null>(null);
   const [activeContest, setActiveContest] = useState<ContestSession | null>(() => loadActiveContest());
   const [contestScorecard, setContestScorecard] = useState<ContestSession | null>(null);
   const [contestNowMs, setContestNowMs] = useState<number>(() => Date.now());
-  const [visualizerOpen, setVisualizerOpen] = useState(false);
-  const [vizFrames, setVizFrames] = useState<VizFrame[]>([]);
 
   const contestExamLocked = Boolean(
     dsaModeEnabled && activeContest && activeContest.examLockEnabled && activeContest.finishedAt === null
@@ -775,9 +759,7 @@ export default function App() {
   useEffect(() => {
     if (!dsaModeEnabled) {
       setDsaArenaOpen(false);
-      setStressTesterOpen(false);
       setStlCheatSheetOpen(false);
-      setVisualizerOpen(false);
       setContestScorecard(null);
     }
   }, [dsaModeEnabled]);
@@ -815,12 +797,11 @@ export default function App() {
   }, [typingSound]);
 
   useEffect(() => {
-    const monacoKey = `${uiTheme}::${activeAccentOverride?.primary ?? ''}`;
     const syncAllMonaco = (force = false) => {
-      if (!force && (isThemeRipplingRef.current || lastAppliedMonacoKeyRef.current === monacoKey)) return;
+      if (!force && (isThemeRipplingRef.current || lastAppliedMonacoKeyRef.current === uiTheme)) return;
       ensureBuiltInIntelliSense();
-      applyMonacoThemeForUi(uiTheme, activeAccentOverride?.primary);
-      lastAppliedMonacoKeyRef.current = monacoKey;
+      applyMonacoThemeForUi(uiTheme);
+      lastAppliedMonacoKeyRef.current = uiTheme;
       getAllMonacoNamespaces().forEach((m) => {
         m.editor.getEditors().forEach((ed) => applyEnhancedEditorBehavior(ed));
       });
@@ -843,45 +824,34 @@ export default function App() {
     return () => {
       disposables.forEach((d) => d.dispose());
     };
-  }, [uiTheme, activeAccentOverride]);
+  }, [uiTheme]);
 
-  // Đồng bộ Màu nhấn tự do, Con trỏ phát sáng & Chế độ Kính mờ lên <html>
+  // Đồng bộ Con trỏ phát sáng & Chế độ Kính mờ lên <html>
   useEffect(() => {
     const root = document.documentElement;
-    if (activeAccentOverride) {
-      root.style.setProperty('--accent-primary', activeAccentOverride.primary);
-      root.style.setProperty('--accent-secondary', activeAccentOverride.secondary);
-      root.style.setProperty('--accent-glow', activeAccentOverride.glow);
-      root.style.setProperty('--bg-active', activeAccentOverride.activeBg);
-    } else {
-      root.style.removeProperty('--accent-primary');
-      root.style.removeProperty('--accent-secondary');
-      root.style.removeProperty('--accent-glow');
-      root.style.removeProperty('--bg-active');
-    }
+    root.style.removeProperty('--accent-primary');
+    root.style.removeProperty('--accent-secondary');
+    root.style.removeProperty('--accent-glow');
+    root.style.removeProperty('--bg-active');
 
     const perfOn = Boolean(visualPrefs.performanceMode);
     const liquidOn = !perfOn && visualPrefs.liquidGlass !== false;
     const livingEdgeOn = !perfOn && visualPrefs.livingEdgeFeedback !== false;
     const cardTiltOn = !perfOn && visualPrefs.cardTilt3d !== false;
-    const filmGrainOn = !perfOn && visualPrefs.frostedGrain !== false;
     root.setAttribute('data-perf-mode', perfOn ? 'true' : 'false');
     root.setAttribute('data-glow-caret', !perfOn && visualPrefs.glowCaret ? 'on' : 'off');
     root.setAttribute('data-liquid-glass', liquidOn ? 'true' : 'false');
     root.setAttribute('data-living-edge', livingEdgeOn ? 'true' : 'false');
     root.setAttribute('data-card-tilt', cardTiltOn ? 'true' : 'false');
-    root.setAttribute('data-film-grain', filmGrainOn ? 'true' : 'false');
+    root.removeAttribute('data-film-grain');
     root.setAttribute('data-wallpaper-active', !perfOn && wallpaperStyle ? 'true' : 'false');
     root.style.setProperty('--glass-blur', perfOn ? '0px' : `${visualPrefs.glassBlur}px`);
     root.style.setProperty('--glass-opacity', perfOn ? '98%' : `${visualPrefs.glassOpacity}%`);
-  }, [activeAccentOverride, visualPrefs, wallpaperStyle]);
+  }, [visualPrefs, wallpaperStyle]);
 
   // #2 Apple Liquid Glass Specular Rim — RAF-throttled pointer tracker updating --lg-x / --lg-y
   useEffect(() => {
-    const active =
-      !visualPrefs.performanceMode &&
-      visualPrefs.liquidGlass !== false &&
-      uiDensity !== 'vscode';
+    const active = !visualPrefs.performanceMode && visualPrefs.liquidGlass !== false;
     if (!active) return;
 
     let rafId = 0;
@@ -913,7 +883,7 @@ export default function App() {
       window.removeEventListener('pointermove', onPointerMove);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [visualPrefs.performanceMode, visualPrefs.liquidGlass, uiDensity]);
+  }, [visualPrefs.performanceMode, visualPrefs.liquidGlass]);
 
   useEffect(() => {
     if (visualPrefs.floatingPipEnabled === false) {
@@ -1455,8 +1425,8 @@ export default function App() {
     localStorage.setItem('codeide_ui_density', uiDensity);
     document.documentElement.setAttribute('data-ui-density', uiDensity);
     if (isThemeRipplingRef.current) return;
-    syncThemeMetadataAndEditor(uiTheme, activeAccentOverride?.primary);
-  }, [uiTheme, uiDensity, activeAccentOverride, syncThemeMetadataAndEditor]);
+    syncThemeMetadataAndEditor(uiTheme);
+  }, [uiTheme, uiDensity, syncThemeMetadataAndEditor]);
 
   const cycleNextTheme = () => {
     const idx = UI_THEMES.findIndex((t) => t.id === activeThemeRef.current);
@@ -1510,7 +1480,7 @@ export default function App() {
 
   // #2 Sliding Liquid Tab Pill tracker
   useLayoutEffect(() => {
-    if (showHomeScreen || uiDensity === 'vscode' || !activeFile?.path) {
+    if (showHomeScreen || !activeFile?.path) {
       setTabPill((prev) => (prev.visible ? { ...prev, visible: false } : prev));
       return;
     }
@@ -1870,37 +1840,11 @@ export default function App() {
     [activeWorkspace.id, loadWorkspaceForMode, applyLoadedWorkspaceTabs, showToast, pick]
   );
 
+  // Khởi động trực tiếp chế độ Standalone (IndexedDB) — không tự dò Local Server (/api/files) gây chờ & lỗi proxy
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      let detectedMode: ExecutionMode = 'standalone';
-      const isCapacitorNative =
-        window.location.protocol === 'capacitor:' ||
-        Boolean(
-          (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor
-            ?.isNativePlatform?.()
-        );
-
-      for (let attempt = 0; !isCapacitorNative && attempt < 3; attempt++) {
-        if (cancelled) return;
-        try {
-          const controller = new AbortController();
-          const timer = window.setTimeout(() => controller.abort(), 1200);
-          const res = await fetch('/api/files', { signal: controller.signal });
-          window.clearTimeout(timer);
-          const contentType = res.headers.get('content-type') || '';
-          if (res.ok && contentType.includes('application/json')) {
-            detectedMode = 'local';
-            break;
-          }
-        } catch {
-          // Đợi backend mở cổng
-        }
-        if (attempt < 2) {
-          await new Promise((r) => window.setTimeout(r, 700));
-        }
-      }
-
+      const detectedMode: ExecutionMode = 'standalone';
       if (cancelled) return;
       setMode(detectedMode);
       let loaded = await loadWorkspaceForMode(detectedMode);
@@ -2570,14 +2514,6 @@ export default function App() {
                 : `Đã đồng bộ ${savedNames.length} tệp (${savedNames.join(', ')}) vào Workspace`;
             setLogs((prev) => [...prev, { type: 'status', text: `\n[Workspace] ${summary}\n` }]);
             showToast(summary, 'success');
-          },
-          onVizFrames: (frames) => {
-            if (frames.length > 0) {
-              setVizFrames(frames);
-              if (dsaModeEnabled) {
-                setVisualizerOpen(true);
-              }
-            }
           },
           onDiagnostics: (diags) => {
             applyCppCompilerDiagnostics(diags, session.activeFile);
@@ -3729,7 +3665,6 @@ export default function App() {
       {
         suppressHeader: true,
         debugLocal: false,
-        disableViz: true,
         timeoutMs: judgeTimeoutMs,
         forceEngine: runOpts?.forceEngine
       }
@@ -4176,7 +4111,7 @@ export default function App() {
     }
   };
 
-  const handleTriggerAiCoachAction = (action: 'big-o' | 'edge-tests' | 'auto-viz') => {
+  const handleTriggerAiCoachAction = (action: 'big-o' | 'edge-tests') => {
     if (contestExamLocked) {
       hapticWarning();
       showToast(
@@ -4245,7 +4180,6 @@ export default function App() {
         {
           suppressHeader: true,
           debugLocal: false,
-          disableViz: true,
           timeoutMs: judgeTimeoutMs
         }
       );
@@ -4793,7 +4727,7 @@ export default function App() {
       setUiTheme(savedTheme);
     }
     const savedDensity = localStorage.getItem('codeide_ui_density');
-    if (savedDensity === 'compact' || savedDensity === 'vscode' || savedDensity === 'bento') {
+    if (savedDensity === 'compact' || savedDensity === 'bento') {
       setUiDensity(savedDensity);
     }
     const savedSound = localStorage.getItem('codeide_typing_sound');
@@ -5564,7 +5498,7 @@ export default function App() {
     void configureNativeKeyboardBar({
       enabled: isEditorVisible && !editorSettings.hardwareKeyboardMode,
       isDark: currentThemeObj.mode === 'dark',
-      accentHex: activeAccentOverride?.primary || currentThemeObj.accentSwatch
+      accentHex: currentThemeObj.accentSwatch
     });
   }, [
     showHomeScreen,
@@ -5572,8 +5506,7 @@ export default function App() {
     mobileTab,
     editorSettings.hardwareKeyboardMode,
     currentThemeObj.mode,
-    currentThemeObj.accentSwatch,
-    activeAccentOverride?.primary
+    currentThemeObj.accentSwatch
   ]);
 
   useEffect(() => {
@@ -5954,21 +5887,15 @@ export default function App() {
 
   const renderWallpaperBackdrop = (
     <>
-      {wallpaperStyle ? (
+      {wallpaperStyle && (
         <div
           aria-hidden="true"
           style={wallpaperStyle}
           className="fixed -inset-1 z-0 pointer-events-none transition-all duration-500"
         />
-      ) : (
-        <LivingSkyBackdrop
-          mode={visualPrefs.livingSky}
-          performanceMode={Boolean(visualPrefs.performanceMode)}
-          subtle={!showHomeScreen}
-        />
       )}
       {/* #2 Subtle Language-Reactive Living Ambient Aura inside IDE */}
-      {!showHomeScreen && liquidGlassEnabled && uiDensity !== 'vscode' && (
+      {!showHomeScreen && liquidGlassEnabled && (
         <div
           aria-hidden="true"
           style={{
@@ -6105,25 +6032,11 @@ export default function App() {
             }
           },
           {
-            id: 'cpp-visualizer',
-            title: pick('Mở C++ Algorithm Visualizer (#include "viz.h")', 'Open C++ Algorithm Visualizer'),
-            subtitle: pick('Mô phỏng đồ họa Mảng, Ma trận DP 2D & Đồ thị BFS/Dijkstra', 'Animate Array, 2D DP Matrix & Graph algorithms'),
-            icon: <Activity size={15} className="text-emerald-400" />,
-            action: () => setVisualizerOpen(true)
-          },
-          {
             id: 'stl-cheatsheet',
             title: pick('Mở C++ STL & DSA Cheat Sheet (Offline)', 'Open C++ STL & DSA Cheat Sheet (Offline)'),
             subtitle: pick('Tra nhanh vector, set, map, priority_queue, debug.h & Big-O', 'Quick STL complexity & syntax reference'),
             icon: <BookOpen size={15} className="text-sky-400" />,
             action: () => setStlCheatSheetOpen(true)
-          },
-          {
-            id: 'stress-tester',
-            title: pick('Mở C++ Stress Tester (gen + brute + main)', 'Open C++ Stress Tester (gen + brute + main)'),
-            subtitle: pick('Tự chạy test ngẫu nhiên săn test làm sai đầu tiên', 'Auto-run random tests to find counter-examples'),
-            icon: <PaletteIcons.Play size={15} className="text-amber-400" />,
-            action: () => setStressTesterOpen(true)
           }
         ]
       : []),
@@ -6554,26 +6467,6 @@ export default function App() {
         }}
         commands={paletteCommands}
       />
-      {stressTesterOpen && (
-        <Suspense fallback={null}>
-          <StressTesterModal
-            open={stressTesterOpen}
-            onClose={() => setStressTesterOpen(false)}
-            files={liveFiles.map((f) => ({
-              ...f,
-              content: liveContentMapRef.current[f.path] ?? f.content
-            }))}
-            activeFile={activeFile}
-            compilerSettings={compilerSettings}
-            onCreateTemplateFile={handleCreateTemplateFile}
-            onSaveCounterExampleToTests={(inp, exp, name) => {
-              handleSendSampleToTests(inp, exp, name);
-              setBottomOpen(true);
-              setRequestedConsoleTab({ tab: 'tests', seq: Date.now() });
-            }}
-          />
-        </Suspense>
-      )}
       {stlCheatSheetOpen && (
         <Suspense fallback={null}>
           <CppStlCheatSheet
@@ -6627,29 +6520,6 @@ export default function App() {
           />
         </Suspense>
       )}
-      {visualizerOpen && (
-        <Suspense fallback={null}>
-          <CppVisualizerModal
-            open={visualizerOpen}
-            onClose={() => setVisualizerOpen(false)}
-            frames={vizFrames}
-            onCreateVizDemo={async (fileName, code) => {
-              await handleCreateTemplateFile(fileName, code);
-              setShowHomeScreen(false);
-              setMobileTab('editor');
-              showToast(
-                pick(`Đã tạo ${fileName} — bấm Run để xem hoạt họa!`, `Created ${fileName} — press Run to animate!`),
-                'success'
-              );
-            }}
-            onAskAiAddViz={
-              isActiveFileCppOrC && aiSettings.showDockButton
-                ? () => handleTriggerAiCoachAction('auto-viz')
-                : undefined
-            }
-          />
-        </Suspense>
-      )}
       {renderBiometricLockOverlay}
     </>
   );
@@ -6665,7 +6535,7 @@ export default function App() {
           <SplashScreen
             themeMode={currentThemeObj.mode}
             bgHex={currentThemeObj.canvasBg}
-            accentColor={activeAccentOverride?.primary || currentThemeObj.accentSwatch}
+            accentColor={currentThemeObj.accentSwatch}
             activeSeason={resolveActiveSeason(visualPrefs.seasonalTheme)}
             onExitStart={() => {
               setSplashPhase('exiting');
@@ -6688,7 +6558,7 @@ export default function App() {
           onRenameWorkspace={handleRenameWorkspace}
           onDeleteWorkspace={handleDeleteWorkspace}
           pinnedPaths={pinnedPaths}
-          themeSwatch={activeAccentOverride?.primary || currentThemeObj.accentSwatch}
+          themeSwatch={currentThemeObj.accentSwatch}
           onTogglePin={handleTogglePin}
           onCycleTheme={cycleNextTheme}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -7293,10 +7163,7 @@ export default function App() {
                     onToggleSanitizer={handleToggleSanitizer}
                     timeLimitMs={compilerSettings.timeLimitMs || 2000}
                     onChangeTimeLimitMs={handleChangeTimeLimitMs}
-                    onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
                     onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
-                    vizFrameCount={vizFrames.length}
-                    onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
                     onAskAiEdgeTests={
                       aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
                     }
@@ -7528,14 +7395,11 @@ export default function App() {
           ? 'flex-col'
           : 'flex-row';
   const splitIsVertical = splitDirection === 'flex-col';
-  const isVscodeDensity = uiDensity === 'vscode';
   const outerGapClass = zenMode
     ? 'p-4 sm:p-8 gap-0'
-    : isVscodeDensity
-      ? 'gap-0'
-      : uiDensity === 'compact'
-        ? 'gap-1.5'
-        : 'gap-2.5';
+    : uiDensity === 'compact'
+      ? 'gap-1.5'
+      : 'gap-2.5';
   const showRightConsoleDock =
     !consolePipOpen && bottomOpen && consoleDock === 'right' && (breakpoint === 'desktop' || width >= 900);
   const showRightPanel = !zenMode && (ipadRightTool !== null || showRightConsoleDock);
@@ -7554,30 +7418,18 @@ export default function App() {
         style={{
           backgroundColor: 'var(--bg-canvas)',
           color: 'var(--text-primary)',
-          paddingTop: zenMode
-            ? undefined
-            : isVscodeDensity
-              ? 'env(safe-area-inset-top)'
-              : 'max(6px, env(safe-area-inset-top))',
+          paddingTop: zenMode ? undefined : 'max(6px, env(safe-area-inset-top))',
           paddingRight: zenMode
             ? undefined
-            : isVscodeDensity
-              ? 'env(safe-area-inset-right)'
-              : uiDensity === 'compact'
-                ? 'max(8px, env(safe-area-inset-right))'
-                : 'max(12px, env(safe-area-inset-right))',
-          paddingBottom: zenMode
-            ? undefined
-            : isVscodeDensity
-              ? 'env(safe-area-inset-bottom)'
-              : 'max(6px, calc(env(safe-area-inset-bottom) - 6px))',
+            : uiDensity === 'compact'
+              ? 'max(8px, env(safe-area-inset-right))'
+              : 'max(12px, env(safe-area-inset-right))',
+          paddingBottom: zenMode ? undefined : 'max(6px, calc(env(safe-area-inset-bottom) - 6px))',
           paddingLeft: zenMode
             ? undefined
-            : isVscodeDensity
-              ? 'env(safe-area-inset-left)'
-              : uiDensity === 'compact'
-                ? 'max(8px, env(safe-area-inset-left))'
-                : 'max(12px, env(safe-area-inset-left))'
+            : uiDensity === 'compact'
+              ? 'max(8px, env(safe-area-inset-left))'
+              : 'max(12px, env(safe-area-inset-left))'
         }}
         className={`glass-canvas ${
           isNativeMotionAvailable() || heroMorphEnabled ? '' : 'ios-view-push'
@@ -7634,10 +7486,12 @@ export default function App() {
         {/* Subtle Seasonal Garland along top chrome edge */}
         <SeasonalHeaderGarland season={activeSeason} />
 
-        {/* Left: Minimalist App Logo aligned over Left Pill + Split toggle */}
+        {/* Left: Frameless macOS Red Close Button aligned over Left Pill + separate Split View button */}
         <div className="flex items-center gap-1.5 shrink-0 relative z-10">
           <button
+            type="button"
             onClick={() => {
+              hapticLight();
               if (heroNavTimerRef.current) {
                 window.clearTimeout(heroNavTimerRef.current);
                 heroNavTimerRef.current = null;
@@ -7666,17 +7520,41 @@ export default function App() {
               }
               setShowHomeScreen(true);
             }}
-            className="w-11 h-9 rounded-full hover:bg-[var(--bg-panel)] flex items-center justify-center transition-colors btn-lift"
-            title={pick('Về Trang chủ (Home)', 'Go to Home')}
+            className="group w-11 h-9 rounded-full hover:bg-[var(--bg-panel)] flex items-center justify-center active:scale-90 transition-colors"
+            title={pick('Đóng về Trang chủ (Home)', 'Close to Home')}
+            aria-label={pick('Đóng về Trang chủ (Home)', 'Close to Home')}
           >
-            <span className="relative inline-flex">
-              <img src="/app-logo.png" alt="Home" className="w-6 h-6 rounded-md object-contain" />
-              <SeasonalLogoCharm season={activeSeason} />
+            <span
+              style={{
+                background: 'radial-gradient(circle at 35% 30%, #FF7E75 0%, #FF5F57 58%, #E0443E 100%)',
+                boxShadow:
+                  'inset 0 0.75px 0.75px rgba(255, 255, 255, 0.45), 0 0 0 0.5px rgba(178, 34, 24, 0.42), 0 2px 6px -1px rgba(255, 95, 87, 0.45)'
+              }}
+              className="w-[15px] h-[15px] rounded-full flex items-center justify-center transition-all duration-200 group-hover:scale-110 group-hover:brightness-105 group-active:brightness-90"
+            >
+              <svg
+                viewBox="0 0 10 10"
+                width="8.5"
+                height="8.5"
+                aria-hidden="true"
+                className="opacity-80 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity duration-150"
+              >
+                <path
+                  d="M2.5 2.5L7.5 7.5M7.5 2.5L2.5 7.5"
+                  stroke="#520502"
+                  strokeWidth="1.65"
+                  strokeLinecap="round"
+                />
+              </svg>
             </span>
           </button>
 
           <button
-            onClick={handleToggleSplit}
+            type="button"
+            onClick={() => {
+              hapticLight();
+              handleToggleSplit();
+            }}
             style={
               splitOpen
                 ? {
@@ -7685,7 +7563,7 @@ export default function App() {
                   }
                 : undefined
             }
-            className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+            className={`w-8 h-8 rounded-full flex items-center justify-center active:scale-90 transition-colors ${
               splitOpen
                 ? ''
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel)]'
@@ -7815,11 +7693,9 @@ export default function App() {
 
             <QuickThemePicker
               uiTheme={uiTheme}
-              accentColor={visualPrefs.accentColor}
               uiDensity={uiDensity}
               isFocusMode={isFocusMode}
               onChangeUiTheme={handleChangeUiTheme}
-              onChangeAccentColor={(accentColor) => handleUpdateVisualPrefs({ accentColor })}
               onChangeUiDensity={setUiDensity}
               onToggleFocusMode={toggleFocusMode}
               onOpenSettings={() => setSettingsOpen(true)}
@@ -7930,11 +7806,9 @@ export default function App() {
         className={`flex-1 min-h-0 flex ${
           zenMode
             ? 'max-w-5xl mx-auto w-full relative z-10'
-            : isVscodeDensity
-              ? 'gap-0'
-              : uiDensity === 'compact'
-                ? 'gap-1.5'
-                : 'gap-2.5'
+            : uiDensity === 'compact'
+              ? 'gap-1.5'
+              : 'gap-2.5'
         } relative z-10`}
       >
         {/* SIGNATURE UNIFIED LEFT FLOATING VERTICAL PILL RAIL */}
@@ -7975,11 +7849,9 @@ export default function App() {
               width: sidebarView ? `${sidebarWidth}px` : '0px',
               marginRight: sidebarView
                 ? '0px'
-                : isVscodeDensity
-                  ? '0px'
-                  : uiDensity === 'compact'
-                    ? '-6px'
-                    : '-10px',
+                : uiDensity === 'compact'
+                  ? '-6px'
+                  : '-10px',
               transition: isResizingSidebar
                 ? 'none'
                 : 'width 0.38s cubic-bezier(0.22, 1, 0.36, 1), margin-right 0.38s cubic-bezier(0.22, 1, 0.36, 1)'
@@ -8080,7 +7952,7 @@ export default function App() {
         {/* RIGHT COLUMN: EDITOR (+ LIVE SERVER PREVIEW) ON TOP + TERMINAL AT BOTTOM */}
         <div
           className={`flex-1 min-w-0 min-h-0 flex flex-col ${
-            isVscodeDensity ? 'gap-0' : uiDensity === 'compact' ? 'gap-1.5' : 'gap-2.5'
+            uiDensity === 'compact' ? 'gap-1.5' : 'gap-2.5'
           }`}
         >
           {/* EDITOR CARD — BORDERLESS FLOATING PILL TABS + #6 LIVING EDGE FEEDBACK */}
@@ -8137,7 +8009,7 @@ export default function App() {
                 ref={tabListRef}
                 className="vscode-tab-list relative flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar"
               >
-                {!isVscodeDensity && tabPill.visible && (
+                {tabPill.visible && (
                   <div
                     aria-hidden="true"
                     style={{
@@ -8167,8 +8039,7 @@ export default function App() {
                       }}
                       onClick={() => openFileInActivePane(tab)}
                       style={{
-                        backgroundColor:
-                          isActive && isVscodeDensity ? 'var(--bg-panel-alt)' : 'transparent',
+                        backgroundColor: 'transparent',
                         color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)'
                       }}
                       className={`vscode-editor-tab group relative z-10 h-8 px-3 rounded-[10px] text-[12.5px] flex items-center gap-2 cursor-pointer shrink-0 transition-colors ${
@@ -8662,11 +8533,9 @@ export default function App() {
                 marginTop:
                   !consolePipOpen && bottomOpen && consoleDock === 'bottom'
                     ? '0px'
-                    : isVscodeDensity
-                      ? '0px'
-                      : uiDensity === 'compact'
-                        ? '-6px'
-                        : '-10px',
+                    : uiDensity === 'compact'
+                      ? '-6px'
+                      : '-10px',
                 transition: isResizingBottom
                   ? 'none'
                   : 'height 0.38s cubic-bezier(0.22, 1, 0.36, 1), margin-top 0.38s cubic-bezier(0.22, 1, 0.36, 1)'
@@ -8764,10 +8633,7 @@ export default function App() {
                       onToggleSanitizer={handleToggleSanitizer}
                       timeLimitMs={compilerSettings.timeLimitMs || 2000}
                       onChangeTimeLimitMs={handleChangeTimeLimitMs}
-                      onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
                       onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
-                      vizFrameCount={vizFrames.length}
-                      onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
                       onAskAiEdgeTests={
                         aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
                       }
@@ -8799,11 +8665,9 @@ export default function App() {
                 : '0px',
               marginLeft: showRightPanel
                 ? '0px'
-                : isVscodeDensity
-                  ? '0px'
-                  : uiDensity === 'compact'
-                    ? '-6px'
-                    : '-10px',
+                : uiDensity === 'compact'
+                  ? '-6px'
+                  : '-10px',
               transition: isResizingRightPanel
                 ? 'none'
                 : 'width 0.38s cubic-bezier(0.22, 1, 0.36, 1), margin-left 0.38s cubic-bezier(0.22, 1, 0.36, 1)'
@@ -9019,10 +8883,7 @@ export default function App() {
                     onToggleSanitizer={handleToggleSanitizer}
                     timeLimitMs={compilerSettings.timeLimitMs || 2000}
                     onChangeTimeLimitMs={handleChangeTimeLimitMs}
-                    onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
                     onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
-                    vizFrameCount={vizFrames.length}
-                    onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
                     onAskAiEdgeTests={
                       aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
                     }
@@ -9249,10 +9110,7 @@ export default function App() {
                 onToggleSanitizer={handleToggleSanitizer}
                 timeLimitMs={compilerSettings.timeLimitMs || 2000}
                 onChangeTimeLimitMs={handleChangeTimeLimitMs}
-                onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
                 onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
-                vizFrameCount={vizFrames.length}
-                onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
                 onAskAiEdgeTests={
                   aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
                 }
@@ -9490,10 +9348,7 @@ export default function App() {
               onToggleSanitizer={handleToggleSanitizer}
               timeLimitMs={compilerSettings.timeLimitMs || 2000}
               onChangeTimeLimitMs={handleChangeTimeLimitMs}
-              onOpenStressTester={dsaModeEnabled ? () => setStressTesterOpen(true) : undefined}
               onOpenStlCheatSheet={dsaModeEnabled ? () => setStlCheatSheetOpen(true) : undefined}
-              vizFrameCount={vizFrames.length}
-              onOpenVisualizer={dsaModeEnabled ? () => setVisualizerOpen(true) : undefined}
               onAskAiEdgeTests={
                 aiSettings.showDockButton ? () => handleTriggerAiCoachAction('edge-tests') : undefined
               }

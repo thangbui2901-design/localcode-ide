@@ -15,7 +15,7 @@
 - **Java OOP (`.java`) & C# .NET (`.cs`)**:
   - Thực thi đa tệp OOP qua Cloud OpenJDK / .NET CoreCLR (Godbolt + tự động dự phòng Wandbox), xử lý chuẩn thứ tự Top-level statements (`CS8803`) & file-scoped `namespace`, **gạch chân đỏ chính xác đúng tệp & đúng dòng**, gợi ý tiếng Việt khi gặp lỗi `Scanner` / `Console.ReadLine()`, và hỗ trợ chấm tự động trong tab **Tests**.
 - **Python 3 (`Pyodide WASM`) & C/C++ Pro (`Clang WASM Offline` + `Cloud GCC 14.2`)**:
-  - Hỗ trợ C++17 / C++20 / C++23, `-DLOCAL` (`#include "debug.h"`), **ASan + UBSan**, **C++ Algorithm Visualizer (`#include "viz.h"`)**, **Stress Tester**, **STL Cheat Sheet Offline**, và **Cài đặt → Tải sẵn Cache Offline** (Clang WASM + SQLite 3 + React 18 · TS).
+  - Hỗ trợ C++17 / C++20 / C++23, `-DLOCAL` (`#include "debug.h"`), **ASan + UBSan**, **STL Cheat Sheet Offline**, và **Cài đặt → Tải sẵn Cache Offline** (Clang WASM + SQLite 3 + React 18 · TS).
 
 ### 2. Phòng Luyện DSA (40 bài Offline) & Chế độ Thi thử (Contest Mode)
 - **40 bài tập C++ phân loại theo 7 chuyên đề**: *Two Pointers & Sliding Window, Binary Search, Stack & Queue, Đệ quy & Toán, Quy hoạch động (DP), Đồ thị (Graph), Cây & Cấu trúc dữ liệu*.
@@ -38,7 +38,7 @@
 - **Trình đọc PDF & Đa nhiệm Stage Manager PiP**: 3 chế độ đọc (`Sáng` / `Sepia` / `Tối`), nút `< Drive` quay nhanh, thanh công cụ popup Liquid Glass, thu nổi PiP cho cả **Console & Tests**, **PDF Slide**, **Live Preview** và **Markdown Preview** (lưu vị trí & độ mờ).
 
 ### 6. Giao diện Liquid Glass, VisionOS 3D Tilt & iPadOS Native
-- **12 chủ đề Sáng/Tối + 7 Accent Colors + Hình nền động Living Sky & Chủ đề Lễ hội (Noel / Tết)** + **VisionOS 3D Micro-Tilt** & **Frosted Film Grain** + 3 mật độ bố cục (**Bento · Compact · VS Code vuông sắc nét**).
+- **7 chủ đề tuyển chọn (5 Tối · 2 Sáng) + Hình nền tĩnh & 4K từ Drive + Chủ đề Lễ hội (Noel / Tết)** + **VisionOS 3D Micro-Tilt** + 2 mật độ bố cục (**Bento · Compact**).
 - **Đồng bộ Liquid Glass toàn diện**: Menu chuột phải Monaco Editor (`Peek >`), bảng lệnh `F1`, Spotlight `⌘P`, popup **+ Tạo mới** (portaled), thanh công cụ `⋯` trong SQL Studio & Tests, sóng chuyển Theme lan tròn, tab Editor trượt mượt, Split Curtain co giãn 2 chiều, Dynamic Island + pháo hoa AC 100%, và Focus Chronograph Timer.
 - **Tối ưu tối đa cho iPadOS**: Thanh phím nhanh cảm ứng đổi tự động theo ngôn ngữ (C++, Python, Java, C#, SQL, React/TS), cây **Outline** cho mọi ngôn ngữ, **Monaco Autocomplete**, cùng cầu nối Swift Native (Capacitor 6: `UIInputAccessoryView`, Magic Keyboard, CoreHaptics, iOS Files, CoreSpotlight, Touch/Face ID, Camera OCR).
 

@@ -9,22 +9,18 @@ import {
   Minimize2,
   SlidersHorizontal,
   LayoutGrid,
-  Columns2,
-  Square
+  Columns2
 } from 'lucide-react';
 import { UI_THEMES, UiThemeId, getThemeById } from '../utils/themes';
-import { ACCENT_PRESETS, AccentColorId } from '../utils/visualPrefs';
 import { UiDensity } from './SettingsModal';
 import { hapticLight } from '../utils/iosNative';
 import { useI18n } from '../utils/i18n';
 
 interface QuickThemePickerProps {
   uiTheme: UiThemeId;
-  accentColor: AccentColorId;
   uiDensity: UiDensity;
   isFocusMode: boolean;
   onChangeUiTheme: (theme: UiThemeId) => void;
-  onChangeAccentColor: (accent: AccentColorId) => void;
   onChangeUiDensity: (density: UiDensity) => void;
   onToggleFocusMode: () => void;
   onOpenSettings?: () => void;
@@ -41,11 +37,9 @@ const asHex = (c: string) => (c.startsWith('#') ? c : `#${c}`);
  */
 export const QuickThemePicker: React.FC<QuickThemePickerProps> = React.memo(({
   uiTheme,
-  accentColor,
   uiDensity,
   isFocusMode,
   onChangeUiTheme,
-  onChangeAccentColor,
   onChangeUiDensity,
   onToggleFocusMode,
   onOpenSettings,
@@ -57,7 +51,7 @@ export const QuickThemePicker: React.FC<QuickThemePickerProps> = React.memo(({
   const [expanded, setExpanded] = useState(false);
   const [morphPulse, setMorphPulse] = useState(false);
   const [filter, setFilter] = useState<'all' | 'dark' | 'light'>('all');
-  const [contentHeight, setContentHeight] = useState<number>(490);
+  const [contentHeight, setContentHeight] = useState<number>(360);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
@@ -466,63 +460,15 @@ export const QuickThemePicker: React.FC<QuickThemePickerProps> = React.memo(({
               })}
             </div>
 
-            {/* ACCENT COLOR ORBS CAPSULE */}
+            {/* LAYOUT DENSITY VISUAL SEGMENTED CONTROL (BENTO · COMPACT) */}
             <div
               style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-              className="px-3.5 py-2.5 rounded-[18px] flex items-center justify-between gap-2"
-            >
-              <span
-                className="text-[11px] font-semibold shrink-0"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {pick('Màu nhấn', 'Accent')}
-              </span>
-              <div className="flex items-center gap-2">
-                {ACCENT_PRESETS.map((ac) => {
-                  const selected = accentColor === ac.id;
-                  return (
-                    <button
-                      key={ac.id}
-                      type="button"
-                      onClick={() => {
-                        hapticLight();
-                        onChangeAccentColor(ac.id);
-                      }}
-                      style={{
-                        background:
-                          ac.id === 'auto'
-                            ? 'conic-gradient(#3B82F6, #10B981, #8B5CF6, #EC4899, #F59E0B, #3B82F6)'
-                            : ac.primary,
-                        boxShadow: selected
-                          ? `0 0 0 2px var(--bg-panel-alt), 0 0 0 3.75px ${ac.primary}`
-                          : undefined
-                      }}
-                      className="w-[18px] h-[18px] rounded-full flex items-center justify-center hover:scale-110 active:scale-95 transition-transform"
-                      title={
-                        ac.id === 'auto'
-                          ? pick('Tự động theo Theme', 'Auto (Theme Accent)')
-                          : ac.label
-                      }
-                    >
-                      {selected && (
-                        <Check size={9.5} strokeWidth={3} className="text-white drop-shadow-sm" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* LAYOUT DENSITY VISUAL SEGMENTED CONTROL (BENTO · COMPACT · VS CODE) */}
-            <div
-              style={{ backgroundColor: 'var(--bg-panel-alt)' }}
-              className="p-1 rounded-full grid grid-cols-3 gap-1"
+              className="p-1 rounded-full grid grid-cols-2 gap-1"
             >
               {(
                 [
                   { id: 'bento', label: 'Bento', icon: <LayoutGrid size={11} /> },
-                  { id: 'compact', label: 'Compact', icon: <Columns2 size={11} /> },
-                  { id: 'vscode', label: 'VS Code', icon: <Square size={10.5} /> }
+                  { id: 'compact', label: 'Compact', icon: <Columns2 size={11} /> }
                 ] as const
               ).map((opt) => {
                 const active = uiDensity === opt.id;

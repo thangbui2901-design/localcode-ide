@@ -965,7 +965,7 @@ int main() {
       'Khởi tạo `dp` bằng `-1e18` (đừng dùng `0` vì ô có thể âm!), đặt `dp[1][1] = a[1][1]`.',
       'Với mỗi ô `(r, c)`, chọn `max(dp[r-1][c], dp[r][c-1]) + a[r][c]`.'
     ],
-    editorial: 'Grid DP cơ bản O(NM). Thử gắn `#include "viz.h"` và `viz_matrix(dp, r, c)` để xem lưới DP điền từng ô!',
+    editorial: 'Grid DP cơ bản O(NM): duyệt từng hàng rồi cột, chọn đường đi lớn hơn từ ô trên hoặc ô trái.',
     starterCode: CPP_BASE
   },
 

@@ -2,11 +2,6 @@
 import { CompilerSettings, IdeDiagnostic, WorkspaceFile } from '../types/ide';
 import { inlineVirtualDebugHeaderForCloud } from '../utils/cppDebugHeader';
 import {
-  VizFrame,
-  extractVizFramesFromStderr,
-  inlineVirtualVizHeaderForCloud
-} from '../utils/cppVizHeader';
-import {
   explainRuntimeSignal,
   parseCppCompilerDiagnostics,
   sanitizeCustomCompilerFlags
@@ -38,7 +33,6 @@ export interface PistonLogCallback {
     meta?: PistonFinishMeta
   ) => void;
   onSyncedFiles?: (files: SyncedWorkspaceFile[]) => void;
-  onVizFrames?: (frames: VizFrame[]) => void;
   onDiagnostics?: (diagnostics: IdeDiagnostic[]) => void;
   onSqlResult?: (payload: SqlExecutionPayload) => void;
 }
@@ -48,7 +42,6 @@ export interface PistonRunOptions {
   suppressHeader?: boolean;
   syncFiles?: boolean;
   debugLocal?: boolean;
-  disableViz?: boolean;
   timeoutMs?: number;
   forceEngine?: 'auto' | 'offline-wasm' | 'cloud';
   selectedSql?: string;
@@ -640,7 +633,6 @@ function runCppInClangWasmWorker(
   dataFiles: SyncedWorkspaceFile[],
   suppressWarnings: boolean,
   debugLocal: boolean,
-  disableViz: boolean,
   timeoutMs: number | undefined,
   callbacks: PistonLogCallback
 ): Promise<{
@@ -751,13 +743,7 @@ function runCppInClangWasmWorker(
       if (msg.type === 'status' || msg.type === 'stdout' || msg.type === 'stderr') {
         const text = String(msg.text ?? '');
         if (msg.type === 'stderr') stderrAccumulator += text;
-        if (msg.type === 'stderr' && text.includes('__CWY_VIZ_')) {
-          const { cleanedStderr, frames } = extractVizFramesFromStderr(text);
-          if (frames.length > 0) callbacks.onVizFrames?.(frames);
-          if (cleanedStderr.trim()) callbacks.onChunk('stderr', `${cleanedStderr.trimEnd()}\n`);
-        } else {
-          callbacks.onChunk(msg.type, text);
-        }
+        callbacks.onChunk(msg.type, text);
       }
     };
 
@@ -787,7 +773,6 @@ function runCppInClangWasmWorker(
       syncFiles,
       suppressWarnings,
       debugLocal,
-      disableViz,
       extraFiles,
       extraSourceNames,
       workspaceFiles: dataFiles
@@ -915,13 +900,7 @@ function runPythonInWorker(
       if (msg.type === 'status' || msg.type === 'stdout' || msg.type === 'stderr') {
         const text = String(msg.text ?? '');
         if (msg.type === 'stderr') stderrAccumulator += text;
-        if (msg.type === 'stderr' && text.includes('__CWY_VIZ_')) {
-          const { cleanedStderr, frames } = extractVizFramesFromStderr(text);
-          if (frames.length > 0) callbacks.onVizFrames?.(frames);
-          if (cleanedStderr.trim()) callbacks.onChunk('stderr', `${cleanedStderr.trimEnd()}\n`);
-        } else {
-          callbacks.onChunk(msg.type, text);
-        }
+        callbacks.onChunk(msg.type, text);
       }
     };
 
@@ -1040,7 +1019,6 @@ async function runWithGodbolt(
   dataFiles: SyncedWorkspaceFile[],
   suppressWarnings: boolean,
   debugLocal: boolean,
-  disableViz: boolean,
   timeoutMs: number | undefined,
   signal: AbortSignal,
   callbacks: PistonLogCallback
@@ -1063,7 +1041,6 @@ async function runWithGodbolt(
   const extraFlags = [
     stdFlag,
     ...(debugLocal ? ['-DLOCAL'] : []),
-    ...(disableViz ? ['-DCWY_NO_VIZ'] : []),
     optFlag,
     '-Wall',
     ...(compilerSettings.extraWarnings ? ['-Wextra', '-Wshadow'] : []),
@@ -1078,7 +1055,6 @@ async function runWithGodbolt(
   );
 
   const hasUserDebugH = extraFiles.some((f) => f.file.toLowerCase() === 'debug.h');
-  const hasUserVizH = extraFiles.some((f) => f.file.toLowerCase() === 'viz.h');
   let combinedSource = entryCode;
   if (extraFiles.length > 0) {
     const fileMap = new Map(extraFiles.map((f) => [f.file, f.code]));
@@ -1110,7 +1086,6 @@ async function runWithGodbolt(
   }
 
   combinedSource = inlineVirtualDebugHeaderForCloud(combinedSource, hasUserDebugH);
-  combinedSource = inlineVirtualVizHeaderForCloud(combinedSource, hasUserVizH);
 
   const finalSource = wrapCppRuntimeShim(combinedSource, isC, {
     interactive,
@@ -1190,9 +1165,7 @@ async function runWithGodbolt(
     .filter(Boolean)
     .join('\n');
   if (allErr) {
-    const { cleanedStderr, frames } = extractVizFramesFromStderr(allErr);
-    if (frames.length > 0) callbacks.onVizFrames?.(frames);
-    if (cleanedStderr.trim()) callbacks.onChunk('stderr', `${cleanedStderr.trimEnd()}\n`);
+    callbacks.onChunk('stderr', `${allErr.trimEnd()}\n`);
   }
 
   return {
@@ -1217,7 +1190,6 @@ async function runWithWandboxFallback(
   dataFiles: SyncedWorkspaceFile[],
   suppressWarnings: boolean,
   debugLocal: boolean,
-  disableViz: boolean,
   timeoutMs: number | undefined,
   signal: AbortSignal,
   callbacks: PistonLogCallback
@@ -1243,11 +1215,7 @@ async function runWithWandboxFallback(
   );
 
   const hasUserDebugH = extraFiles.some((f) => f.file.toLowerCase() === 'debug.h');
-  const hasUserVizH = extraFiles.some((f) => f.file.toLowerCase() === 'viz.h');
-  const codeWithDebug = inlineVirtualVizHeaderForCloud(
-    inlineVirtualDebugHeaderForCloud(entryCode, hasUserDebugH),
-    hasUserVizH
-  );
+  const codeWithDebug = inlineVirtualDebugHeaderForCloud(entryCode, hasUserDebugH);
 
   const finalCode = wrapCppRuntimeShim(codeWithDebug, isC, {
     interactive,
@@ -1263,7 +1231,6 @@ async function runWithWandboxFallback(
     'compiler-option-raw': [
       stdFlag,
       ...(debugLocal ? ['-DLOCAL'] : []),
-      ...(disableViz ? ['-DCWY_NO_VIZ'] : []),
       optFlag,
       '-Wall',
       ...(compilerSettings.extraWarnings ? ['-Wextra', '-Wshadow'] : []),
@@ -1330,9 +1297,7 @@ async function runWithWandboxFallback(
     .filter(Boolean)
     .join('\n');
   if (combinedStderr) {
-    const { cleanedStderr, frames } = extractVizFramesFromStderr(combinedStderr);
-    if (frames.length > 0) callbacks.onVizFrames?.(frames);
-    if (cleanedStderr.trim()) callbacks.onChunk('stderr', `${cleanedStderr.trimEnd()}\n`);
+    callbacks.onChunk('stderr', `${combinedStderr.trimEnd()}\n`);
   }
 
   return {
@@ -1413,7 +1378,6 @@ export async function executeWithPiston(
       options?.debugLocal !== undefined
         ? Boolean(options.debugLocal)
         : Boolean(compilerSettings.debugLocal);
-    const disableViz = Boolean(options?.disableViz);
     const timeoutMs = options?.timeoutMs;
 
     if (lang === 'python') {
@@ -1441,7 +1405,6 @@ export async function executeWithPiston(
           dataFiles,
           suppressWarnings,
           debugLocal,
-          disableViz,
           timeoutMs,
           callbacks
         );
@@ -1463,7 +1426,6 @@ export async function executeWithPiston(
             dataFiles,
             suppressWarnings,
             debugLocal,
-            disableViz,
             timeoutMs,
             abortController.signal,
             callbacks
@@ -1485,7 +1447,6 @@ export async function executeWithPiston(
                 dataFiles,
                 suppressWarnings,
                 debugLocal,
-                disableViz,
                 timeoutMs,
                 abortController.signal,
                 callbacks
@@ -1511,7 +1472,6 @@ export async function executeWithPiston(
                   dataFiles,
                   suppressWarnings,
                   debugLocal,
-                  disableViz,
                   timeoutMs,
                   callbacks
                 );

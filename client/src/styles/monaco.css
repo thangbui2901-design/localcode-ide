@@ -38,9 +38,7 @@
 }
 
 [data-ui-theme='lavender-light'] .monaco-editor .find-widget,
-[data-ui-theme='github-light'] .monaco-editor .find-widget,
-[data-ui-theme='rose-pine-dawn'] .monaco-editor .find-widget,
-[data-ui-theme='solarized-light'] .monaco-editor .find-widget {
+[data-ui-theme='rose-pine-dawn'] .monaco-editor .find-widget {
   background: color-mix(in srgb, #ffffff 82%, transparent) !important;
   box-shadow:
     0 20px 48px -16px rgba(15, 23, 42, 0.22),
@@ -268,9 +266,7 @@
 }
 
 [data-ui-theme='lavender-light'] .monaco-editor .monaco-hover:has(.colorpicker-widget),
-[data-ui-theme='github-light'] .monaco-editor .monaco-hover:has(.colorpicker-widget),
-[data-ui-theme='rose-pine-dawn'] .monaco-editor .monaco-hover:has(.colorpicker-widget),
-[data-ui-theme='solarized-light'] .monaco-editor .monaco-hover:has(.colorpicker-widget) {
+[data-ui-theme='rose-pine-dawn'] .monaco-editor .monaco-hover:has(.colorpicker-widget) {
   background: color-mix(in srgb, #ffffff 92%, transparent) !important;
   box-shadow:
     0 20px 44px -12px rgba(15, 23, 42, 0.18),
@@ -477,13 +473,9 @@
 }
 
 [data-ui-theme='lavender-light'] .context-view.monaco-menu-container::before,
-[data-ui-theme='github-light'] .context-view.monaco-menu-container::before,
 [data-ui-theme='rose-pine-dawn'] .context-view.monaco-menu-container::before,
-[data-ui-theme='solarized-light'] .context-view.monaco-menu-container::before,
 [data-ui-theme='lavender-light'] .monaco-menu .monaco-submenu::before,
-[data-ui-theme='github-light'] .monaco-menu .monaco-submenu::before,
-[data-ui-theme='rose-pine-dawn'] .monaco-menu .monaco-submenu::before,
-[data-ui-theme='solarized-light'] .monaco-menu .monaco-submenu::before {
+[data-ui-theme='rose-pine-dawn'] .monaco-menu .monaco-submenu::before {
   background:
     radial-gradient(240px circle at 16% 0%, color-mix(in srgb, var(--accent-primary) 14%, transparent), transparent 72%),
     color-mix(in srgb, #ffffff 92%, transparent);
@@ -604,18 +596,6 @@
   padding: 0 !important;
   border-bottom: 1px solid color-mix(in srgb, var(--text-primary) 7%, transparent) !important;
   border-bottom-color: color-mix(in srgb, var(--text-primary) 7%, transparent) !important;
-}
-
-/* Sharp VSCode density override for Monaco context menu */
-[data-ui-density='vscode'] .context-view.monaco-menu-container::before,
-[data-ui-density='vscode'] .monaco-menu .monaco-submenu::before,
-[data-ui-density='vscode'] .monaco-menu-container > .monaco-scrollable-element,
-[data-ui-density='vscode'] .monaco-menu .monaco-submenu > .monaco-scrollable-element {
-  border-radius: 8px !important;
-}
-
-[data-ui-density='vscode'] .monaco-menu .monaco-action-bar.vertical .action-menu-item {
-  border-radius: 5px !important;
 }
 
 /* Monaco Built-in Quick Input / Command Palette (F1 from Context Menu) */

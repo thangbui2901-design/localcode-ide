@@ -1,5 +1,5 @@
 /* =====================================================================
-   12 BỘ GIAO DIỆN (8 DARK THEMES + 4 LIGHT THEMES) - KHÔNG VIỀN (BORDERLESS)
+   7 BỘ GIAO DIỆN TUYỂN CHỌN (5 DARK THEMES + 2 LIGHT THEMES) - BORDERLESS
    ===================================================================== */
 
 :root,
@@ -54,23 +54,6 @@
   --editor-bg: #1e1e2e;
 }
 
-[data-ui-theme='nord-frost'] {
-  --bg-canvas: #20252f;
-  --bg-panel: #2e3440;
-  --bg-panel-alt: #363d4c;
-  --bg-elevated: #3e4657;
-  --bg-hover: #465064;
-  --bg-active: rgba(136, 192, 208, 0.18);
-  --border-subtle: rgba(216, 222, 233, 0.07);
-  --text-primary: #eceff4;
-  --text-secondary: #a5b1c2;
-  --accent-primary: #88c0d0;
-  --accent-secondary: #81a1c1;
-  --accent-glow: rgba(136, 192, 208, 0.32);
-  --shadow-card: 0 8px 24px -14px rgba(10, 14, 22, 0.58);
-  --editor-bg: #2e3440;
-}
-
 [data-ui-theme='cyber-emerald'] {
   --bg-canvas: #040a08;
   --bg-panel: #0d1815;
@@ -86,40 +69,6 @@
   --accent-glow: rgba(16, 185, 129, 0.34);
   --shadow-card: 0 8px 26px -14px rgba(0, 0, 0, 0.68);
   --editor-bg: #0d1815;
-}
-
-[data-ui-theme='dracula-neon'] {
-  --bg-canvas: #101118;
-  --bg-panel: #1b1c26;
-  --bg-panel-alt: #232533;
-  --bg-elevated: #2c2f40;
-  --bg-hover: #36394e;
-  --bg-active: rgba(189, 147, 249, 0.18);
-  --border-subtle: rgba(189, 147, 249, 0.08);
-  --text-primary: #f8f8f2;
-  --text-secondary: #9ea4c4;
-  --accent-primary: #bd93f9;
-  --accent-secondary: #ff79c6;
-  --accent-glow: rgba(189, 147, 249, 0.34);
-  --shadow-card: 0 8px 26px -14px rgba(0, 0, 0, 0.64);
-  --editor-bg: #1b1c26;
-}
-
-[data-ui-theme='vscode-dark'] {
-  --bg-canvas: #0e0e10;
-  --bg-panel: #1a1a1d;
-  --bg-panel-alt: #232327;
-  --bg-elevated: #2c2c31;
-  --bg-hover: #36363c;
-  --bg-active: rgba(14, 165, 233, 0.18);
-  --border-subtle: rgba(255, 255, 255, 0.06);
-  --text-primary: #e4e4e7;
-  --text-secondary: #9ca3af;
-  --accent-primary: #0ea5e9;
-  --accent-secondary: #38bdf8;
-  --accent-glow: rgba(14, 165, 233, 0.32);
-  --shadow-card: 0 8px 24px -14px rgba(0, 0, 0, 0.58);
-  --editor-bg: #1a1a1d;
 }
 
 [data-ui-theme='oled-obsidian'] {
@@ -156,23 +105,6 @@
   --editor-bg: #ffffff;
 }
 
-[data-ui-theme='github-light'] {
-  --bg-canvas: #eef1f5;
-  --bg-panel: #ffffff;
-  --bg-panel-alt: #f4f6f9;
-  --bg-elevated: #e8ecf1;
-  --bg-hover: #dde3ea;
-  --bg-active: rgba(9, 105, 218, 0.12);
-  --border-subtle: rgba(31, 35, 40, 0.07);
-  --text-primary: #1f2328;
-  --text-secondary: #656d76;
-  --accent-primary: #0969da;
-  --accent-secondary: #218bff;
-  --accent-glow: rgba(9, 105, 218, 0.22);
-  --shadow-card: 0 8px 22px -14px rgba(31, 35, 40, 0.1);
-  --editor-bg: #ffffff;
-}
-
 [data-ui-theme='rose-pine-dawn'] {
   --bg-canvas: #efe6de;
   --bg-panel: #faf4ed;
@@ -188,23 +120,6 @@
   --accent-glow: rgba(215, 130, 126, 0.25);
   --shadow-card: 0 8px 22px -14px rgba(87, 82, 121, 0.12);
   --editor-bg: #faf4ed;
-}
-
-[data-ui-theme='solarized-light'] {
-  --bg-canvas: #ebe4cf;
-  --bg-panel: #fdf6e3;
-  --bg-panel-alt: #f3ecd4;
-  --bg-elevated: #e8dfc2;
-  --bg-hover: #dfd5b6;
-  --bg-active: rgba(217, 119, 6, 0.15);
-  --border-subtle: rgba(88, 74, 38, 0.08);
-  --text-primary: #2c3539;
-  --text-secondary: #657b83;
-  --accent-primary: #d97706;
-  --accent-secondary: #f59e0b;
-  --accent-glow: rgba(217, 119, 6, 0.24);
-  --shadow-card: 0 8px 22px -14px rgba(88, 74, 38, 0.12);
-  --editor-bg: #fdf6e3;
 }
 
 :root {
@@ -275,112 +190,6 @@ pre {
 [data-ui-density='compact'] .ide-card {
   border-radius: 10px;
   box-shadow: none;
-}
-
-/* =====================================================================
-   CHẾ ĐỘ BỐ CỤC VUÔNG PHẲNG (VS CODE WORKBENCH — ZERO RADIUS & FLUSH)
-   ===================================================================== */
-
-[data-ui-density='vscode'] .ide-card {
-  border-radius: 0 !important;
-  box-shadow: none !important;
-}
-
-[data-ui-density='vscode'] .vscode-header {
-  background-color: var(--bg-panel);
-  border-bottom: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
-  padding-left: 8px !important;
-  padding-right: 10px !important;
-}
-
-[data-ui-density='vscode'] .vscode-chrome-pill {
-  border-radius: 6px !important;
-  box-shadow: none !important;
-}
-
-[data-ui-density='vscode'] .vscode-chrome-pill button {
-  border-radius: 4px !important;
-}
-
-[data-ui-density='vscode'] .vscode-activity-rail {
-  background-color: var(--bg-panel);
-  border-right: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
-  gap: 0 !important;
-  padding: 4px 0 !important;
-}
-
-[data-ui-density='vscode'] .vscode-activity-group {
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  background-color: transparent !important;
-  padding: 4px 3px !important;
-}
-
-[data-ui-density='vscode'] .vscode-activity-group + .vscode-activity-group {
-  border-top: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-
-[data-ui-density='vscode'] .vscode-activity-ring {
-  border-radius: 0 !important;
-  background-color: color-mix(in srgb, var(--accent-primary) 12%, transparent) !important;
-  box-shadow: inset 2px 0 0 var(--accent-primary);
-}
-
-[data-ui-density='vscode'] .vscode-sidebar-pane {
-  border-right: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
-}
-
-[data-ui-density='vscode'] .vscode-bottom-pane {
-  border-top: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
-}
-
-[data-ui-density='vscode'] .vscode-right-pane {
-  border-left: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
-}
-
-[data-ui-density='vscode'] .vscode-tab-bar {
-  background-color: var(--bg-panel-alt) !important;
-  border-bottom: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
-  height: 36px !important;
-  padding-left: 0 !important;
-  padding-right: 8px !important;
-  gap: 0 !important;
-}
-
-[data-ui-density='vscode'] .vscode-tab-list {
-  height: 100%;
-  gap: 0 !important;
-}
-
-[data-ui-density='vscode'] .vscode-editor-tab {
-  height: 100% !important;
-  border-radius: 0 !important;
-  border-right: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
-  padding-left: 12px !important;
-  padding-right: 10px !important;
-}
-
-[data-ui-density='vscode'] .vscode-editor-tab-active {
-  background-color: var(--bg-panel) !important;
-  box-shadow: inset 0 2px 0 var(--accent-primary);
-}
-
-[data-ui-density='vscode'] .vscode-statusbar {
-  background-color: var(--bg-panel) !important;
-  border-top: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
-  padding-left: 10px !important;
-  padding-right: 10px !important;
-}
-
-[data-ui-density='vscode'] .vscode-statusbar button,
-[data-ui-density='vscode'] .vscode-statusbar .vscode-select-trigger {
-  border-radius: 4px !important;
-  background-color: transparent !important;
-}
-
-[data-ui-density='vscode'] .vscode-statusbar button:hover,
-[data-ui-density='vscode'] .vscode-statusbar .vscode-select-trigger:hover {
-  background-color: var(--bg-panel-alt) !important;
 }
 
 .accent-btn {

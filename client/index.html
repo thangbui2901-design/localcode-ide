@@ -13,13 +13,10 @@
     <script>
       try {
         var t = localStorage.getItem('codeide_ui_theme');
-        if (t) {
+        var validThemes = ['midnight-indigo', 'tokyo-night', 'catppuccin-mocha', 'cyber-emerald', 'oled-obsidian', 'lavender-light', 'rose-pine-dawn'];
+        if (t && validThemes.indexOf(t) !== -1) {
           document.documentElement.setAttribute('data-ui-theme', t);
-          var isLight =
-            t === 'lavender-light' ||
-            t === 'github-light' ||
-            t === 'rose-pine-dawn' ||
-            t === 'solarized-light';
+          var isLight = t === 'lavender-light' || t === 'rose-pine-dawn';
           document.documentElement.classList.toggle('dark', !isLight);
         }
       } catch (e) {}

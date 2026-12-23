@@ -65,7 +65,6 @@ import {
   preloadOfflineSqlAndReactPack
 } from '../services/sqlRunner';
 import {
-  ACCENT_PRESETS,
   WALLPAPER_PRESETS,
   VisualPreferences,
   compressWallpaperFile
@@ -87,13 +86,13 @@ import {
   type NativeBiometricStatus,
   type NativeLinkedFolderInfo
 } from '../utils/nativeIpadBridge';
-import { UI_THEMES, UiThemeId } from '../utils/themes';
+import { UI_THEMES, UiThemeId, getThemeById } from '../utils/themes';
 import { UiLanguage, useI18n } from '../utils/i18n';
 import { CustomSelect } from './CustomSelect';
 import { SnippetsSettingsSection } from './SnippetsSettingsSection';
 
 export type { UiThemeId };
-export type UiDensity = 'bento' | 'compact' | 'vscode';
+export type UiDensity = 'bento' | 'compact';
 
 type SettingsTab = 'general' | 'appearance' | 'editor' | 'snippets' | 'compiler' | 'ai' | 'data';
 
@@ -794,7 +793,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
 
-                    {/* Master Switch: DSA Practice Mode (Home Arena + Streak + Stress/Viz/STL) */}
+                    {/* Master Switch: DSA Practice Mode (Home Arena + Streak + STL) */}
                     {visualPrefs && onUpdateVisualPrefs && (
                       <>
                         <RowDivider />
@@ -1042,46 +1041,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </SettingsGroup>
 
-                  {/* Unified Color & Surface Group (Accent + Wallpaper + Glass) */}
+                  {/* Unified Wallpaper & Glass Surface Group */}
                   {visualPrefs && onUpdateVisualPrefs && (
-                    <SettingsGroup title={pick('Màu nhấn & Hình nền', 'Color & Wallpaper')}>
-                      {/* Row 1: Calm macOS Accent Color Row */}
-                      <div className="min-h-[48px] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
-                        <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                          {pick('Màu nhấn', 'Accent Color')}
-                        </span>
-                        <div className="flex items-center gap-2.5">
-                          {ACCENT_PRESETS.map((ac) => {
-                            const selected = visualPrefs.accentColor === ac.id;
-                            return (
-                              <button
-                                key={ac.id}
-                                type="button"
-                                onClick={() => onUpdateVisualPrefs({ accentColor: ac.id })}
-                                style={{
-                                  background:
-                                    ac.id === 'auto'
-                                      ? 'conic-gradient(#3B82F6, #10B981, #8B5CF6, #EC4899, #F59E0B, #3B82F6)'
-                                      : ac.primary,
-                                  boxShadow: selected
-                                    ? `0 0 0 2px var(--bg-panel), 0 0 0 3.75px ${ac.primary}`
-                                    : undefined
-                                }}
-                                className="w-5 h-5 rounded-full flex items-center justify-center hover:scale-110 active:scale-95 transition-transform"
-                                title={ac.id === 'auto' ? pick('Tự động theo Theme', 'Auto (Theme Accent)') : ac.label}
-                              >
-                                {selected && (
-                                  <Check size={10.5} strokeWidth={3} className="text-white drop-shadow-sm" />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <RowDivider />
-
-                      {/* Row 2: Wallpaper & Glass */}
+                    <SettingsGroup title={pick('Hình nền & Kính mờ', 'Wallpaper & Glass')}>
+                      {/* Wallpaper & Glass */}
                       <div className="px-4 py-3 space-y-3">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
@@ -1288,8 +1251,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             onChange={onChangeUiDensity}
                             options={[
                               { id: 'bento', label: 'Bento' },
-                              { id: 'compact', label: 'Compact' },
-                              { id: 'vscode', label: 'VS Code' }
+                              { id: 'compact', label: 'Compact' }
                             ]}
                           />
                         </div>
@@ -1317,11 +1279,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </SettingsGroup>
                   )}
 
-                  {/* GROUP 4: HIỆU ỨNG WOW (TỪNG MÓN BẬT/TẮT ĐỘC LẬP) */}
+                  {/* GROUP 4: HIỆU ỨNG & CHUYỂN ĐỘNG (TỪNG MÓN BẬT/TẮT ĐỘC LẬP) */}
                   {visualPrefs && onUpdateVisualPrefs && (
-                    <SettingsGroup title={pick('Hiệu ứng thị giác WOW (v3.5)', 'WOW Visual Craft (v3.5)')}>
+                    <SettingsGroup title={pick('Hiệu ứng & Chuyển động', 'Effects & Motion')}>
                       <IOSSwitchRow
-                        label={pick('Dynamic Island Sống (Live Activity)', 'Interactive Dynamic Island')}
+                        label={pick('Dynamic Island', 'Dynamic Island')}
                         description={pick(
                           'Đảo nổi đỉnh màn hình hiện sóng chạy code, chấm test, Zen & thông báo',
                           'Live notch capsule for running status, tests, Zen & notifications'
@@ -1331,7 +1293,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                       <RowDivider />
                       <IOSSwitchRow
-                        label={pick('Kính lỏng Liquid Glass & Ánh sáng ngôn ngữ', 'Liquid Glass Rim & Language Aura')}
+                        label={pick('Kính mờ Liquid Glass', 'Liquid Glass')}
                         description={pick(
                           'Viền pha lê khúc xạ theo con trỏ chuột & ánh nền dịu đổi theo C++/Web',
                           'Pointer-reactive crystal edge & subtle language-tinted ambient wash'
@@ -1340,25 +1302,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(next) => onUpdateVisualPrefs({ liquidGlass: next })}
                       />
                       <RowDivider />
-                      <div className="min-h-[44px] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
-                        <span className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-                          {pick('Bầu trời thực (Living Sky)', 'Living Sky Backdrop')}
-                        </span>
-                        <SegmentedControl
-                          value={visualPrefs.livingSky || 'auto'}
-                          onChange={(sky) => onUpdateVisualPrefs({ livingSky: sky })}
-                          options={[
-                            { id: 'off', label: pick('Tắt', 'Off') },
-                            { id: 'auto', label: pick('Tự động', 'Auto') },
-                            { id: 'dawn', label: pick('Sáng', 'Dawn') },
-                            { id: 'sunset', label: pick('Chiều', 'Sunset') },
-                            { id: 'night', label: pick('Đêm', 'Night') }
-                          ]}
-                        />
-                      </div>
-                      <RowDivider />
                       <IOSSwitchRow
-                        label={pick('Chuyển cảnh Nở thẻ (Hero Card Morph)', 'Hero Card Morph Transition')}
+                        label={pick('Chuyển cảnh mở thẻ', 'Card Transitions')}
                         description={pick(
                           'Phóng bung trực tiếp từ thẻ file ngoài Home vào khung Editor',
                           'Physical FLIP expansion from Home card straight into the Editor'
@@ -1368,7 +1313,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                       <RowDivider />
                       <IOSSwitchRow
-                        label={pick('Cửa sổ nổi PiP (Stage Manager)', 'Floating PiP Windows')}
+                        label={pick('Cửa sổ nổi PiP', 'Floating Windows')}
                         description={pick(
                           'Cho phép tách nổi Console, Drive, PDF & Web/Markdown Preview',
                           'Pop out Console, Drive, PDF & Web/Markdown Preview'
@@ -1378,7 +1323,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                       <RowDivider />
                       <IOSSwitchRow
-                        label={pick('Viền Editor phản hồi AC / CE & Liquid Caret', 'Living Edge AC/CE & Liquid Caret')}
+                        label={pick('Phản hồi viền & Con trỏ', 'Editor Glow & Caret')}
                         description={pick(
                           'Quét ánh lục bảo khi 100% AC, gợn đỏ khi lỗi biên dịch & con trỏ phát sáng',
                           'Emerald sweep on AC, subtle rose pulse on CE & glowing smooth caret'
@@ -1388,23 +1333,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                       <RowDivider />
                       <IOSSwitchRow
-                        label={pick('Nghiêng kính 3D (Home Bento)', '3D Glass Micro-Tilt')}
+                        label={pick('Hiệu ứng nghiêng 3D', '3D Card Tilt')}
                         description={pick(
                           'Nghiêng nhẹ & sáng viền khúc xạ theo con trỏ trên thẻ ngoài Home',
                           'Subtle perspective tilt & specular rim shimmer on Home cards'
                         )}
                         checked={visualPrefs.cardTilt3d !== false}
                         onChange={(next) => onUpdateVisualPrefs({ cardTilt3d: next })}
-                      />
-                      <RowDivider />
-                      <IOSSwitchRow
-                        label={pick('Vân kính mờ (Film Grain)', 'Frosted Film Grain')}
-                        description={pick(
-                          'Phủ hạt mịn 2% khử dải màu & tăng chiều sâu trên nền tối',
-                          'Ultra-fine monochrome noise to remove dark banding & add depth'
-                        )}
-                        checked={visualPrefs.frostedGrain !== false}
-                        onChange={(next) => onUpdateVisualPrefs({ frostedGrain: next })}
                       />
                     </SettingsGroup>
                   )}
@@ -2492,7 +2427,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   lang
                                 );
                                 if (payload.uiTheme && onChangeUiTheme) {
-                                  onChangeUiTheme(payload.uiTheme);
+                                  onChangeUiTheme(getThemeById(payload.uiTheme).id);
                                 }
                                 if (payload.visualPrefs && onUpdateVisualPrefs) {
                                   onUpdateVisualPrefs(payload.visualPrefs);

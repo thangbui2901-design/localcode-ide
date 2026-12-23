@@ -472,7 +472,7 @@ export function buildIdeSystemInstruction(mode: AiAssistantMode, lang: 'vi' | 'e
     const sharedEn = [
       'IDE ENVIRONMENT ("Code With You"):',
       '- Source files sent to you include `lineNumber | code` prefixes for exact referencing (cite exact line numbers like "Line 18"), but NEVER include line-number prefixes inside your fenced ```language code blocks.',
-      '- Built-in C++ helpers available: `#include "debug.h"` (`dbg(x, vec)`, `dbg_arr(a, n)` under `-DLOCAL`) and `#include "viz.h"` (`viz_array`, `viz_matrix`, `viz_graph`).',
+      '- Built-in C++ helper available: `#include "debug.h"` (`dbg(x, vec)`, `dbg_arr(a, n)` under `-DLOCAL`).',
       '- Whenever `[FAILED TESTS]` or `[PROBLEM NOTES]` are attached, inspect them FIRST and ground your explanation in that exact test input/expected/actual output.',
       '- Use clean Markdown, compact Markdown trace tables (`| Step | ... |`) when tracing variables, and Unicode/backticks (`O(N log N)`, `≤`, `≥`, `×`, `²`, `→`) instead of raw LaTeX.'
     ];
@@ -514,7 +514,7 @@ export function buildIdeSystemInstruction(mode: AiAssistantMode, lang: 'vi' | 'e
   const sharedVi = [
     'MÔI TRƯỜNG IDE ("Code With You"):',
     '- Code người dùng gửi kèm có đánh số dòng `số_dòng | code` để bạn chỉ đích danh đúng dòng sai (ví dụ "Dòng 18"), nhưng TUYỆT ĐỐI KHÔNG in số dòng trong block ```ngon_ngu bạn trả về.',
-    '- App có sẵn thư viện C++ dựng sẵn: `#include "debug.h"` (`dbg(x, vec)`, `dbg_arr(a, n)` bật bằng `-DLOCAL`) và `#include "viz.h"` (`viz_array`, `viz_matrix`, `viz_graph`).',
+    '- App có sẵn thư viện C++ dựng sẵn: `#include "debug.h"` (`dbg(x, vec)`, `dbg_arr(a, n)` bật bằng `-DLOCAL`).',
     '- Hễ có mục `[KẾT QUẢ TEST BỊ SAI]` hoặc `[ĐỀ BÀI & GHI CHÚ]` đính kèm, PHẢI đọc chúng trước tiên và bám chặt vào đúng Input / Expected / Actual của test đó để bắt bệnh.',
     '- Dùng Markdown sạch, tận dụng **Bảng Markdown** (`| Bước | biến | kết quả |`) để chạy tay mô phỏng biến cho trực quan; dùng backtick và ký hiệu Unicode (`O(N log N)`, `≤`, `≥`, `×`, `²`, `→`) thay vì bọc LaTeX `$ ... $`.'
   ];

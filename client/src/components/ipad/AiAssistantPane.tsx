@@ -65,7 +65,6 @@ import {
   AiBigOAnalysis,
   AiEdgeCaseTest,
   analyzeCppComplexityAndRisks,
-  buildAutoVizPrompt,
   generateAiEdgeCaseTests
 } from '../../services/aiDsaCoach';
 import {
@@ -83,7 +82,7 @@ import { useI18n } from '../../utils/i18n';
 export interface AiAutoPromptRequest {
   id: number;
   prompt: string;
-  coachAction?: 'big-o' | 'edge-tests' | 'auto-viz' | 'auto-fix';
+  coachAction?: 'big-o' | 'edge-tests' | 'auto-fix';
   includeCode?: boolean;
   includeConsole?: boolean;
   includeNotes?: boolean;
@@ -2000,19 +1999,6 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       }
       if (autoPrompt.coachAction === 'auto-fix') {
         void coachRef.current.runAutoFix();
-        return;
-      }
-      if (autoPrompt.coachAction === 'auto-viz') {
-        if (!hasConfiguredAiKey(settings)) {
-          setKeyEditorOpen(true);
-          return;
-        }
-        void sendMessageRef.current(buildAutoVizPrompt(lang), {
-          includeCode: true,
-          includeConsole: false,
-          includeNotes: false,
-          overrideMode: 'coder'
-        });
         return;
       }
 
@@ -4084,27 +4070,6 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               >
                 <FlaskConical size={11} />
                 <span>{pick('5 Test', '5 Tests')}</span>
-              </button>
-              <button
-                type="button"
-                disabled={coachBusy !== 'idle' || isStreaming}
-                onClick={() => {
-                  if (!hasConfiguredAiKey(settings)) {
-                    setKeyEditorOpen(true);
-                    return;
-                  }
-                  void sendMessage(buildAutoVizPrompt(lang), {
-                    includeCode: true,
-                    includeConsole: false,
-                    includeNotes: false,
-                    overrideMode: 'coder'
-                  });
-                }}
-                style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-                className="h-6 px-2.5 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0 hover:text-[var(--text-primary)] transition-all disabled:opacity-45"
-              >
-                <Wand2 size={10.5} />
-                <span>viz.h</span>
               </button>
             </>
           )}

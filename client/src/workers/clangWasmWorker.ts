@@ -2,7 +2,6 @@
 // 100% Offline C/C++ LLVM Clang + LLD WebAssembly Compiler & WASI Preview 1 Runtime
 // Chạy trực tiếp trong Web Worker trên iPadOS / iOS WKWebView & Safari (không cần SharedArrayBuffer).
 import { CPP_DEBUG_HEADER } from '../utils/cppDebugHeader';
-import { CPP_VIZ_HEADER } from '../utils/cppVizHeader';
 
 interface WorkspaceDataFile {
   name: string;
@@ -25,7 +24,6 @@ interface RunClangPayload {
   syncFiles?: boolean;
   suppressWarnings?: boolean;
   debugLocal?: boolean;
-  disableViz?: boolean;
   optFlag?: string;
   extraWarnings?: boolean;
   customFlags?: string[];
@@ -1196,7 +1194,6 @@ workerCtx.onmessage = async (event: MessageEvent<WorkerPayload>) => {
     const interactive = Boolean(msg.interactive);
     const syncFiles = Boolean(msg.syncFiles);
     const debugLocal = Boolean(msg.debugLocal);
-    const disableViz = Boolean(msg.disableViz);
     const stdFlag = normalizeClangStdFlag(isC, msg.stdFlag);
     const optFlag = msg.optFlag && /^-O[0-3s]$/.test(msg.optFlag) ? msg.optFlag : '-O1';
     const extraWarnings = Boolean(msg.extraWarnings);
@@ -1213,7 +1210,6 @@ workerCtx.onmessage = async (event: MessageEvent<WorkerPayload>) => {
       customFlags,
       interactive,
       debugLocal,
-      disableViz,
       entryName,
       code: msg.code,
       extraFiles
@@ -1227,7 +1223,6 @@ workerCtx.onmessage = async (event: MessageEvent<WorkerPayload>) => {
       const filesIn: YoWaspTree = {
         [entryName]: wrapUnbufferedStdoutShim(msg.code, isC, interactive, entryName),
         'debug.h': CPP_DEBUG_HEADER,
-        'viz.h': CPP_VIZ_HEADER,
         bits: {
           'stdc++.h': BITS_STDCPP_HEADER
         }
@@ -1253,7 +1248,6 @@ workerCtx.onmessage = async (event: MessageEvent<WorkerPayload>) => {
         stdFlag,
         ...(isC ? [] : ['-fno-exceptions']),
         ...(debugLocal ? ['-DLOCAL'] : []),
-        ...(disableViz ? ['-DCWY_NO_VIZ'] : []),
         optFlag,
         '-Wall',
         ...(extraWarnings ? ['-Wextra', '-Wshadow'] : []),

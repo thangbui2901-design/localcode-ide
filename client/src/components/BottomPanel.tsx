@@ -77,10 +77,7 @@ interface BottomPanelProps {
   onToggleSanitizer?: () => void;
   timeLimitMs?: number;
   onChangeTimeLimitMs?: (ms: number) => void;
-  onOpenStressTester?: () => void;
   onOpenStlCheatSheet?: () => void;
-  vizFrameCount?: number;
-  onOpenVisualizer?: () => void;
   onAskAiEdgeTests?: () => void;
   onExplainFailedTest?: (testCase: TestCaseItem, result: TestCaseResult) => void;
 }
@@ -123,10 +120,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
   onToggleSanitizer,
   timeLimitMs = 2000,
   onChangeTimeLimitMs,
-  onOpenStressTester,
   onOpenStlCheatSheet,
-  vizFrameCount = 0,
-  onOpenVisualizer,
   onAskAiEdgeTests,
   onExplainFailedTest
 }) => {
@@ -636,7 +630,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
       </div>
 
       {/* Dedicated C++ Tools Micro-Bar — Shown ONLY on Console tab so Input/Problems stay clean & uncluttered */}
-      {isCppOrC && activeTab === 'terminal' && (onToggleDebugLocal || onToggleSanitizer || onOpenStlCheatSheet || onOpenVisualizer) && (
+      {isCppOrC && activeTab === 'terminal' && (onToggleDebugLocal || onToggleSanitizer || onOpenStlCheatSheet) && (
         <div className="px-3 pb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
           {onToggleDebugLocal && (
             <button
@@ -688,7 +682,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
             </button>
           )}
 
-          {(onToggleDebugLocal || onToggleSanitizer) && (onOpenStlCheatSheet || onOpenVisualizer) && (
+          {(onToggleDebugLocal || onToggleSanitizer) && onOpenStlCheatSheet && (
             <span
               style={{ backgroundColor: 'var(--text-secondary)' }}
               className="w-1 h-1 rounded-full opacity-25 mx-0.5 shrink-0"
@@ -709,25 +703,6 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
             >
               <BookOpen size={10.5} />
               <span>STL</span>
-            </button>
-          )}
-
-          {onOpenVisualizer && (
-            <button
-              type="button"
-              onClick={onOpenVisualizer}
-              style={{
-                backgroundColor:
-                  vizFrameCount > 0
-                    ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'
-                    : 'var(--bg-panel-alt)',
-                color: vizFrameCount > 0 ? 'var(--accent-primary)' : 'var(--text-secondary)'
-              }}
-              className="h-6 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] hover:brightness-110 active:scale-95 transition-all shrink-0"
-              title={pick('Mở C++ Algorithm Visualizer (#include "viz.h")', 'Open C++ Algorithm Visualizer')}
-            >
-              <Activity size={10.5} />
-              <span>{vizFrameCount > 0 ? `Viz · ${vizFrameCount}` : 'Visualizer'}</span>
             </button>
           )}
         </div>
@@ -775,7 +750,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                   title={pick('Công cụ Test Cases & C++', 'Test Cases & C++ Tools')}
                 >
                   <MoreHorizontal size={13.5} />
-                  {(pasteParserOpen || vizFrameCount > 0) && (
+                  {pasteParserOpen && (
                     <span
                       style={{
                         backgroundColor: 'var(--accent-primary)',
@@ -793,9 +768,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                     (() => {
                       const menuW = 256;
                       const menuH = Math.max(96, testToolsHeight);
-                      const hasCppTools = Boolean(
-                        isCppOrC && (onOpenStressTester || onOpenStlCheatSheet || onOpenVisualizer)
-                      );
+                      const hasCppTools = Boolean(isCppOrC && onOpenStlCheatSheet);
                       const hairline = 'color-mix(in srgb, var(--text-primary) 6%, transparent)';
                       return (
                         <div
@@ -974,26 +947,6 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                                   {pick('Công cụ C++', 'C++ Tools')}
                                 </div>
 
-                                {onOpenStressTester && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      hapticLight();
-                                      setTestToolsOpen(false);
-                                      onOpenStressTester();
-                                    }}
-                                    className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
-                                  >
-                                    <span
-                                      style={{ backgroundColor: 'rgba(245, 158, 11, 0.16)', color: '#FBBF24' }}
-                                      className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
-                                    >
-                                      <Zap size={13} />
-                                    </span>
-                                    <span className="truncate">Stress Tester</span>
-                                  </button>
-                                )}
-
                                 {onOpenStlCheatSheet && (
                                   <button
                                     type="button"
@@ -1011,39 +964,6 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
                                       <BookOpen size={13} />
                                     </span>
                                     <span className="truncate">{pick('Tra cứu STL', 'STL Cheat Sheet')}</span>
-                                  </button>
-                                )}
-
-                                {onOpenVisualizer && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      hapticLight();
-                                      setTestToolsOpen(false);
-                                      onOpenVisualizer();
-                                    }}
-                                    className="w-full px-2.5 py-2 rounded-[13px] text-[12px] font-semibold flex items-center justify-between gap-2 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
-                                  >
-                                    <span className="inline-flex items-center gap-2.5 min-w-0">
-                                      <span
-                                        style={{ backgroundColor: 'rgba(139, 92, 246, 0.16)', color: '#A78BFA' }}
-                                        className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
-                                      >
-                                        <Activity size={13} />
-                                      </span>
-                                      <span className="truncate">Visualizer</span>
-                                    </span>
-                                    {vizFrameCount > 0 && (
-                                      <span
-                                        style={{
-                                          backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
-                                          color: 'var(--accent-primary)'
-                                        }}
-                                        className="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono font-bold tabular-nums shrink-0"
-                                      >
-                                        {vizFrameCount}
-                                      </span>
-                                    )}
                                   </button>
                                 )}
                               </>

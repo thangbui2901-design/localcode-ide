@@ -1,7 +1,5 @@
 import type React from 'react';
 
-export type AccentColorId = 'auto' | 'blue' | 'emerald' | 'violet' | 'pink' | 'amber' | 'cyan';
-
 export type WallpaperPresetId =
   | 'none'
   | 'rainy-window'
@@ -15,11 +13,8 @@ export type WallpaperPresetId =
 
 export type SeasonalThemeId = 'off' | 'auto' | 'christmas' | 'tet';
 export type ActiveSeason = 'none' | 'christmas' | 'tet';
-export type LivingSkyMode = 'off' | 'auto' | 'dawn' | 'day' | 'sunset' | 'night';
-export type ActiveSkyPhase = 'off' | 'dawn' | 'day' | 'sunset' | 'night';
 
 export interface VisualPreferences {
-  accentColor: AccentColorId;
   wallpaperPreset: WallpaperPresetId;
   customWallpaper: string | null;
   glassBlur: number; // 0..28 px
@@ -31,25 +26,10 @@ export interface VisualPreferences {
   // v3.5 WOW Visual Suite (each individually toggleable)
   dynamicIslandLive?: boolean;
   liquidGlass?: boolean;
-  livingSky?: LivingSkyMode;
   heroCardMorph?: boolean;
   floatingPipEnabled?: boolean;
   livingEdgeFeedback?: boolean;
   cardTilt3d?: boolean;
-  frostedGrain?: boolean;
-}
-
-export function resolveLivingSkyPhase(
-  mode: LivingSkyMode | undefined = 'auto',
-  now: Date = new Date()
-): ActiveSkyPhase {
-  if (!mode || mode === 'off') return 'off';
-  if (mode !== 'auto') return mode;
-  const h = now.getHours();
-  if (h >= 5 && h < 9) return 'dawn';
-  if (h >= 9 && h < 16) return 'day';
-  if (h >= 16 && h < 19) return 'sunset';
-  return 'night';
 }
 
 export function getLanguageAmbientColors(language?: string): { primary: string; secondary: string } {
@@ -87,74 +67,6 @@ export function resolveActiveSeason(
   if ((month === 1 && day >= 15) || (month === 2 && day <= 22)) return 'tet';
   return 'none';
 }
-
-export interface AccentPreset {
-  id: AccentColorId;
-  label: string;
-  primary: string;
-  secondary: string;
-  glow: string;
-  activeBg: string;
-}
-
-export const ACCENT_PRESETS: AccentPreset[] = [
-  {
-    id: 'auto',
-    label: 'Theo Theme',
-    primary: '#3B82F6',
-    secondary: '#38BDF8',
-    glow: 'rgba(59, 130, 246, 0.36)',
-    activeBg: 'rgba(59, 130, 246, 0.18)'
-  },
-  {
-    id: 'blue',
-    label: 'Xanh Dương',
-    primary: '#3B82F6',
-    secondary: '#60A5FA',
-    glow: 'rgba(59, 130, 246, 0.42)',
-    activeBg: 'rgba(59, 130, 246, 0.2)'
-  },
-  {
-    id: 'cyan',
-    label: 'Ngọc Lam',
-    primary: '#06B6D4',
-    secondary: '#38BDF8',
-    glow: 'rgba(6, 182, 212, 0.42)',
-    activeBg: 'rgba(6, 182, 212, 0.2)'
-  },
-  {
-    id: 'emerald',
-    label: 'Lục Bảo',
-    primary: '#10B981',
-    secondary: '#34D399',
-    glow: 'rgba(16, 185, 129, 0.42)',
-    activeBg: 'rgba(16, 185, 129, 0.2)'
-  },
-  {
-    id: 'violet',
-    label: 'Tím Neon',
-    primary: '#8B5CF6',
-    secondary: '#C084FC',
-    glow: 'rgba(139, 92, 246, 0.42)',
-    activeBg: 'rgba(139, 92, 246, 0.2)'
-  },
-  {
-    id: 'pink',
-    label: 'Hồng Sakura',
-    primary: '#EC4899',
-    secondary: '#F472B6',
-    glow: 'rgba(236, 72, 153, 0.42)',
-    activeBg: 'rgba(236, 72, 153, 0.2)'
-  },
-  {
-    id: 'amber',
-    label: 'Hoàng Hôn',
-    primary: '#F59E0B',
-    secondary: '#FB923C',
-    glow: 'rgba(245, 158, 11, 0.42)',
-    activeBg: 'rgba(245, 158, 11, 0.2)'
-  }
-];
 
 export interface WallpaperPresetItem {
   id: Exclude<WallpaperPresetId, 'custom'>;
@@ -233,7 +145,6 @@ const LEGACY_WALLPAPER_MAP: Record<string, WallpaperPresetId> = {
 const STORAGE_KEY = 'codeide_visual_prefs_v1';
 
 export const DEFAULT_VISUAL_PREFS: VisualPreferences = {
-  accentColor: 'auto',
   wallpaperPreset: 'none',
   customWallpaper: null,
   glassBlur: 18,
@@ -244,12 +155,10 @@ export const DEFAULT_VISUAL_PREFS: VisualPreferences = {
   dsaMode: true,
   dynamicIslandLive: true,
   liquidGlass: true,
-  livingSky: 'auto',
   heroCardMorph: true,
   floatingPipEnabled: true,
   livingEdgeFeedback: true,
-  cardTilt3d: true,
-  frostedGrain: true
+  cardTilt3d: true
 };
 
 export function loadVisualPreferences(): VisualPreferences {
@@ -260,7 +169,6 @@ export function loadVisualPreferences(): VisualPreferences {
     const rawPreset = typeof parsed.wallpaperPreset === 'string' ? parsed.wallpaperPreset : 'none';
     const migratedPreset = (LEGACY_WALLPAPER_MAP[rawPreset] || rawPreset) as WallpaperPresetId;
     return {
-      accentColor: parsed.accentColor || 'auto',
       wallpaperPreset: migratedPreset || 'none',
       customWallpaper: typeof parsed.customWallpaper === 'string' ? parsed.customWallpaper : null,
       glassBlur:
@@ -284,22 +192,12 @@ export function loadVisualPreferences(): VisualPreferences {
       dynamicIslandLive:
         typeof parsed.dynamicIslandLive === 'boolean' ? parsed.dynamicIslandLive : true,
       liquidGlass: typeof parsed.liquidGlass === 'boolean' ? parsed.liquidGlass : true,
-      livingSky:
-        parsed.livingSky === 'off' ||
-        parsed.livingSky === 'auto' ||
-        parsed.livingSky === 'dawn' ||
-        parsed.livingSky === 'day' ||
-        parsed.livingSky === 'sunset' ||
-        parsed.livingSky === 'night'
-          ? parsed.livingSky
-          : 'auto',
       heroCardMorph: typeof parsed.heroCardMorph === 'boolean' ? parsed.heroCardMorph : true,
       floatingPipEnabled:
         typeof parsed.floatingPipEnabled === 'boolean' ? parsed.floatingPipEnabled : true,
       livingEdgeFeedback:
         typeof parsed.livingEdgeFeedback === 'boolean' ? parsed.livingEdgeFeedback : true,
-      cardTilt3d: typeof parsed.cardTilt3d === 'boolean' ? parsed.cardTilt3d : true,
-      frostedGrain: typeof parsed.frostedGrain === 'boolean' ? parsed.frostedGrain : true
+      cardTilt3d: typeof parsed.cardTilt3d === 'boolean' ? parsed.cardTilt3d : true
     };
   } catch {
     return DEFAULT_VISUAL_PREFS;

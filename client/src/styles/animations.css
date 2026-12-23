@@ -622,9 +622,7 @@ html.theme-rippling .transition-all {
 }
 
 [data-ui-theme='lavender-light'] .spotlight-card::after,
-[data-ui-theme='github-light'] .spotlight-card::after,
-[data-ui-theme='rose-pine-dawn'] .spotlight-card::after,
-[data-ui-theme='solarized-light'] .spotlight-card::after {
+[data-ui-theme='rose-pine-dawn'] .spotlight-card::after {
   background: radial-gradient(
     240px circle at var(--spot-x, 50%) var(--spot-y, 50%),
     rgba(59, 130, 246, 0.08),
@@ -1079,17 +1077,13 @@ html {
 }
 
 [data-ui-theme='lavender-light'] .ios-segment-track,
-[data-ui-theme='github-light'] .ios-segment-track,
-[data-ui-theme='rose-pine-dawn'] .ios-segment-track,
-[data-ui-theme='solarized-light'] .ios-segment-track {
+[data-ui-theme='rose-pine-dawn'] .ios-segment-track {
   background-color: var(--bg-panel-alt);
   box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
 }
 
 [data-ui-theme='lavender-light'] .ios-segment-active,
-[data-ui-theme='github-light'] .ios-segment-active,
-[data-ui-theme='rose-pine-dawn'] .ios-segment-active,
-[data-ui-theme='solarized-light'] .ios-segment-active {
+[data-ui-theme='rose-pine-dawn'] .ios-segment-active {
   background-color: var(--bg-panel);
   color: var(--text-primary);
   box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.16);
@@ -1412,9 +1406,7 @@ input[type='range'].ios-slider::-moz-range-thumb {
 }
 
 [data-ui-theme='lavender-light'] .apple-liquid-dock,
-[data-ui-theme='github-light'] .apple-liquid-dock,
-[data-ui-theme='rose-pine-dawn'] .apple-liquid-dock,
-[data-ui-theme='solarized-light'] .apple-liquid-dock {
+[data-ui-theme='rose-pine-dawn'] .apple-liquid-dock {
   background: linear-gradient(
     180deg,
     color-mix(in srgb, #ffffff 74%, transparent) 0%,
@@ -1430,9 +1422,7 @@ input[type='range'].ios-slider::-moz-range-thumb {
 }
 
 [data-ui-theme='lavender-light'] .apple-liquid-dock-active,
-[data-ui-theme='github-light'] .apple-liquid-dock-active,
-[data-ui-theme='rose-pine-dawn'] .apple-liquid-dock-active,
-[data-ui-theme='solarized-light'] .apple-liquid-dock-active {
+[data-ui-theme='rose-pine-dawn'] .apple-liquid-dock-active {
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--accent-primary) 20%, rgba(255, 255, 255, 0.72)) 0%,

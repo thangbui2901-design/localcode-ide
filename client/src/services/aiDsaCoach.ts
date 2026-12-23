@@ -219,37 +219,3 @@ ${code.slice(0, 8000)}
     optimizationTip: String(parsed?.optimizationTip || '')
   };
 }
-
-/**
- * Prompt thông minh để AI tự chèn `#include "viz.h"` và các lệnh `viz_array` / `viz_matrix` / `viz_graph`.
- */
-export function buildAutoVizPrompt(lang: 'vi' | 'en' = 'vi'): string {
-  if (lang === 'en') {
-    return `Instrument my current C++ file with Code With You's built-in \`#include "viz.h"\` so I can animate the algorithm step-by-step.
-Available helpers in \`"viz.h"\`:
-- \`viz_array(vec, hi1, hi2, "short label")\` (for 1D vectors/sorting/two pointers/binary search)
-- \`viz_arr(rawArr, n, hi1, hi2, "short label")\` (for raw C arrays)
-- \`viz_matrix(dp2d, activeR, activeC, "short label")\` (for 2D DP / grid)
-- \`viz_graph(adj, dist, activeNode, "short label")\` (for BFS/DFS unweighted graphs)
-- \`viz_wgraph(adjPairs, dist, activeNode, "short label")\` (for Dijkstra weighted graphs)
-
-Rules:
-1. Keep the program's stdout and core algorithm 100% intact.
-2. Add sample fallback input ONLY if stdin is empty, OR keep standard cin so I can run with Input.
-3. Place \`viz_*\` calls at the key state transitions (aim for ~10–40 frames).
-4. Return the complete updated C++ file in a single \`\`\`cpp block so I can click Apply immediately.`;
-  }
-
-  return `Hãy gắn thư viện dựng sẵn \`#include "viz.h"\` của Code With You vào tệp C++ hiện tại để tôi bấm Run là xem được mô phỏng thuật toán chuyển động từng bước.
-Các hàm có sẵn trong \`"viz.h"\`:
-- \`viz_array(vec, hi1, hi2, "nhãn ngắn")\` (cho mảng 1D / sắp xếp / 2 con trỏ / chặt nhị phân)
-- \`viz_arr(mangC, n, hi1, hi2, "nhãn ngắn")\` (cho mảng C thuần)
-- \`viz_matrix(dp2d, activeR, activeC, "nhãn ngắn")\` (cho bảng DP 2D / lưới)
-- \`viz_graph(adj, dist, activeNode, "nhãn ngắn")\` (cho đồ thị BFS/DFS không trọng số)
-- \`viz_wgraph(adjPairs, dist, activeNode, "nhãn ngắn")\` (cho Dijkstra có trọng số)
-
-Yêu cầu:
-1. Giữ nguyên thuật toán và kết quả \`cout\` của tôi.
-2. Chèn \`viz_*\` ở các bước chuyển trạng thái quan trọng nhất (khoảng 10–40 bước để xem mượt).
-3. Trả về trọn bộ tệp C++ hoàn chỉnh trong 1 khối \`\`\`cpp duy nhất để tôi bấm "Áp dụng" và chạy ngay.`;
-}
