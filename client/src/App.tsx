@@ -324,6 +324,21 @@ function applyMonacoThemeForUi(themeId: UiThemeId, accentOverride?: string) {
             'editorLineNumber.activeForeground': accentHex,
             'editorIndentGuide.background1': '#FFFFFF10',
             'editorIndentGuide.activeBackground1': `${accentHex}55`,
+            'menu.background': themeMeta.bgSwatch,
+            'menu.foreground': syn.foreground,
+            'menu.selectionBackground': `${accentHex}2E`,
+            'menu.selectionForeground': syn.foreground,
+            'menu.separatorBackground': '#FFFFFF14',
+            'menu.border': '#FFFFFF1A',
+            'editorWidget.background': themeMeta.bgSwatch,
+            'editorWidget.foreground': syn.foreground,
+            'editorWidget.border': '#FFFFFF14',
+            'editorSuggestWidget.background': themeMeta.bgSwatch,
+            'editorSuggestWidget.selectedBackground': `${accentHex}2A`,
+            'editorHoverWidget.background': themeMeta.bgSwatch,
+            'quickInput.background': themeMeta.bgSwatch,
+            'quickInput.foreground': syn.foreground,
+            'quickInputList.focusBackground': `${accentHex}28`,
             focusBorder: '#00000000'
           }
         });
@@ -349,6 +364,21 @@ function applyMonacoThemeForUi(themeId: UiThemeId, accentOverride?: string) {
             'editorLineNumber.activeForeground': accentHex,
             'editorIndentGuide.background1': '#00000010',
             'editorIndentGuide.activeBackground1': `${accentHex}55`,
+            'menu.background': themeMeta.bgSwatch,
+            'menu.foreground': syn.foreground,
+            'menu.selectionBackground': `${accentHex}22`,
+            'menu.selectionForeground': syn.foreground,
+            'menu.separatorBackground': '#00000014',
+            'menu.border': '#00000014',
+            'editorWidget.background': themeMeta.bgSwatch,
+            'editorWidget.foreground': syn.foreground,
+            'editorWidget.border': '#00000012',
+            'editorSuggestWidget.background': themeMeta.bgSwatch,
+            'editorSuggestWidget.selectedBackground': `${accentHex}1F`,
+            'editorHoverWidget.background': themeMeta.bgSwatch,
+            'quickInput.background': themeMeta.bgSwatch,
+            'quickInput.foreground': syn.foreground,
+            'quickInputList.focusBackground': `${accentHex}1D`,
             focusBorder: '#00000000'
           }
         });

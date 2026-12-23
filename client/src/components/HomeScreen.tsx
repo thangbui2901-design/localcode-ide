@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Settings,
   Plus,
@@ -1213,8 +1214,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [createMenuMounted, setCreateMenuMounted] = useState(false);
   const [createMenuExpanded, setCreateMenuExpanded] = useState(false);
   const [createMorphPulse, setCreateMorphPulse] = useState(false);
-  const [createPillSize, setCreatePillSize] = useState<{ w: number; h: number }>({ w: 122, h: 40 });
-  const [createMenuHeight, setCreateMenuHeight] = useState<number>(330);
+  const [createGeom, setCreateGeom] = useState<{
+    trigTop: number;
+    trigLeft: number;
+    trigW: number;
+    trigH: number;
+    menuTop: number;
+    menuLeft: number;
+    menuW: number;
+  } | null>(null);
+  const [createMenuHeight, setCreateMenuHeight] = useState<number>(436);
   const [actionTarget, setActionTarget] = useState<GalleryProjectItem | null>(null);
   const [actionMounted, setActionMounted] = useState(false);
   const [actionVisible, setActionVisible] = useState(false);
@@ -1234,6 +1243,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const createMenuRef = useRef<HTMLDivElement>(null);
   const createTriggerRef = useRef<HTMLButtonElement>(null);
+  const createPopoverRef = useRef<HTMLDivElement>(null);
   const createInnerRef = useRef<HTMLDivElement>(null);
   const createUnmountRef = useRef<number | null>(null);
   const createPulseRef = useRef<number | null>(null);
@@ -1323,8 +1333,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }
   }, [renameTarget]);
 
-  // 2-way elastic spring morph lifecycle for "+ Tạo mới" popover
-  useEffect(() => {
+  const measureCreateTrigger = () => {
+    if (!createTriggerRef.current) return null;
+    const rect = createTriggerRef.current.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const menuW = Math.min(300, Math.max(264, vw - 24));
+    const menuLeft = Math.max(12, Math.min(rect.right - menuW, vw - menuW - 12));
+    return {
+      trigTop: rect.top,
+      trigLeft: rect.left,
+      trigW: Math.max(96, rect.width),
+      trigH: Math.max(36, rect.height),
+      menuTop: rect.bottom + 10,
+      menuLeft,
+      menuW
+    };
+  };
+
+  // 2-way elastic spring morph lifecycle for "+ Tạo mới" popover (portaled onto document.body)
+  useLayoutEffect(() => {
     const triggerPulse = () => {
       if (createPulseRef.current) window.clearTimeout(createPulseRef.current);
       setCreateMorphPulse(true);
@@ -1336,18 +1363,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         window.clearTimeout(createUnmountRef.current);
         createUnmountRef.current = null;
       }
-      if (createTriggerRef.current) {
-        setCreatePillSize({
-          w: Math.max(104, Math.round(createTriggerRef.current.offsetWidth)),
-          h: Math.max(36, Math.round(createTriggerRef.current.offsetHeight))
-        });
-      }
+      const nextGeom = measureCreateTrigger();
+      if (nextGeom) setCreateGeom(nextGeom);
       setCreateMenuMounted(true);
       triggerPulse();
       let raf2 = 0;
       const raf1 = window.requestAnimationFrame(() => {
-        if (createInnerRef.current && createInnerRef.current.scrollHeight > 100) {
-          setCreateMenuHeight(createInnerRef.current.scrollHeight);
+        const el = createInnerRef.current;
+        if (el) {
+          const measured = Math.ceil(Math.max(el.scrollHeight, el.offsetHeight)) + 2;
+          if (measured > 100) setCreateMenuHeight(measured);
         }
         raf2 = window.requestAnimationFrame(() => setCreateMenuExpanded(true));
       });
@@ -1358,6 +1383,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }
 
     if (createMenuMounted) {
+      const latestGeom = measureCreateTrigger();
+      if (latestGeom) setCreateGeom(latestGeom);
       triggerPulse();
       setCreateMenuExpanded(false);
       createUnmountRef.current = window.setTimeout(() => {
@@ -1374,6 +1401,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     };
   }, [createMenuOpen]);
 
+  // Continuously measure inner content height whenever mounted (prevents clipping on first open or font/i18n reflow)
+  useLayoutEffect(() => {
+    if (!createMenuMounted) return;
+    const el = createInnerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const measured = Math.ceil(Math.max(el.scrollHeight, el.offsetHeight)) + 2;
+      if (measured > 100) setCreateMenuHeight(measured);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [createMenuMounted, isEn]);
+
   useEffect(() => {
     return () => {
       if (createPulseRef.current) window.clearTimeout(createPulseRef.current);
@@ -1383,19 +1426,45 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   useEffect(() => {
     if (!createMenuOpen) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      if (createMenuRef.current && !createMenuRef.current.contains(e.target as Node)) {
+    const handleScrollOrResize = (e: Event) => {
+      if (
+        createPopoverRef.current &&
+        e.target instanceof Node &&
+        createPopoverRef.current.contains(e.target)
+      ) {
+        return;
+      }
+      if (!createTriggerRef.current) return;
+      const rect = createTriggerRef.current.getBoundingClientRect();
+      if (rect.bottom < 40 || rect.top > window.innerHeight) {
+        setCreateMenuOpen(false);
+        return;
+      }
+      const next = measureCreateTrigger();
+      if (next) setCreateGeom(next);
+    };
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        createMenuRef.current &&
+        !createMenuRef.current.contains(target) &&
+        (!createPopoverRef.current || !createPopoverRef.current.contains(target))
+      ) {
         setCreateMenuOpen(false);
       }
     };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setCreateMenuOpen(false);
     };
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKey);
+    window.addEventListener('resize', handleScrollOrResize);
+    window.addEventListener('scroll', handleScrollOrResize, true);
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKey);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKey);
+      window.removeEventListener('resize', handleScrollOrResize);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKey);
     };
   }, [createMenuOpen]);
 
@@ -1871,171 +1940,184 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   />
                 </button>
 
-                {/* FLUID 2-WAY ELASTIC SPRING MORPH APPLE CREATION POPOVER */}
-                {createMenuMounted && (() => {
-                  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
-                  const expandedW = Math.min(284, Math.max(256, vw - 24));
-                  const expandedH = Math.max(240, createMenuHeight);
+                {/* FLUID 2-WAY ELASTIC SPRING MORPH APPLE CREATION POPOVER (PORTALED) */}
+                {createMenuMounted &&
+                  createGeom &&
+                  typeof document !== 'undefined' &&
+                  (() => {
+                    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+                    const maxMenuH = Math.max(240, vh - createGeom.menuTop - 16);
+                    const expandedH = Math.min(Math.max(240, createMenuHeight), maxMenuH);
+                    const needsScroll = createMenuHeight > maxMenuH;
 
-                  return (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      style={{
-                        position: 'absolute',
-                        right: '0px',
-                        top: createMenuExpanded ? `${createPillSize.h + 10}px` : '0px',
-                        width: createMenuExpanded ? `${expandedW}px` : `${createPillSize.w}px`,
-                        height: createMenuExpanded ? `${expandedH}px` : `${createPillSize.h}px`,
-                        borderRadius: createMenuExpanded ? '24px' : '20px',
-                        opacity: createMenuExpanded ? 1 : 0,
-                        pointerEvents: createMenuExpanded ? 'auto' : 'none',
-                        background:
-                          'radial-gradient(240px circle at 85% 0%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 72%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
-                        backdropFilter: 'blur(34px) saturate(195%)',
-                        WebkitBackdropFilter: 'blur(34px) saturate(195%)',
-                        border: createMorphPulse
-                          ? '1px solid color-mix(in srgb, var(--accent-primary) 42%, transparent)'
-                          : '1px solid color-mix(in srgb, var(--text-primary) 11%, transparent)',
-                        color: 'var(--text-primary)',
-                        boxShadow: createMorphPulse
-                          ? '0 26px 68px -12px rgba(0, 0, 0, 0.72), 0 0 26px -8px color-mix(in srgb, var(--accent-primary) 40%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
-                          : '0 26px 66px -14px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
-                        overflow: 'hidden',
-                        transition: createMenuExpanded
-                          ? [
-                              'top 0.38s cubic-bezier(0.22, 1, 0.36, 1)',
-                              'width 0.42s cubic-bezier(0.32, 1.16, 0.38, 1)',
-                              'height 0.42s cubic-bezier(0.32, 1.12, 0.38, 1)',
-                              'border-radius 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
-                              'opacity 0.18s ease',
-                              'box-shadow 0.32s ease',
-                              'border-color 0.32s ease'
-                            ].join(', ')
-                          : [
-                              'top 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
-                              'width 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
-                              'height 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
-                              'border-radius 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
-                              'opacity 0.18s ease 0.1s',
-                              'box-shadow 0.24s ease',
-                              'border-color 0.24s ease'
-                            ].join(', ')
-                      }}
-                      className="liquid-glass-surface absolute z-50"
-                    >
+                    return createPortal(
                       <div
-                        ref={createInnerRef}
+                        ref={createPopoverRef}
+                        onClick={(e) => e.stopPropagation()}
                         style={{
-                          width: `${expandedW}px`,
+                          position: 'fixed',
+                          top: `${createMenuExpanded ? createGeom.menuTop : createGeom.trigTop}px`,
+                          left: `${createMenuExpanded ? createGeom.menuLeft : createGeom.trigLeft}px`,
+                          width: `${createMenuExpanded ? createGeom.menuW : createGeom.trigW}px`,
+                          height: `${createMenuExpanded ? expandedH : createGeom.trigH}px`,
+                          borderRadius: createMenuExpanded ? '24px' : '20px',
                           opacity: createMenuExpanded ? 1 : 0,
-                          transform: createMenuExpanded
-                            ? 'scale(1) translate3d(0, 0, 0)'
-                            : 'scale(0.88) translate3d(0, -10px, 0)',
-                          filter: createMenuExpanded ? 'blur(0px)' : 'blur(6px)',
-                          transformOrigin: 'top right',
+                          pointerEvents: createMenuExpanded ? 'auto' : 'none',
+                          zIndex: 999,
+                          background:
+                            'radial-gradient(240px circle at 85% 0%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 72%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
+                          backdropFilter: 'blur(34px) saturate(195%)',
+                          WebkitBackdropFilter: 'blur(34px) saturate(195%)',
+                          border: createMorphPulse
+                            ? '1px solid color-mix(in srgb, var(--accent-primary) 42%, transparent)'
+                            : '1px solid color-mix(in srgb, var(--text-primary) 11%, transparent)',
+                          color: 'var(--text-primary)',
+                          boxShadow: createMorphPulse
+                            ? '0 26px 68px -12px rgba(0, 0, 0, 0.72), 0 0 26px -8px color-mix(in srgb, var(--accent-primary) 40%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+                            : '0 26px 66px -14px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+                          overflowX: 'hidden',
+                          overflowY: createMenuExpanded && needsScroll ? 'auto' : 'hidden',
                           transition: createMenuExpanded
-                            ? 'opacity 0.24s ease 0.06s, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.03s, filter 0.24s ease 0.05s'
-                            : 'opacity 0.14s ease, transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), filter 0.14s ease'
+                            ? [
+                                'top 0.38s cubic-bezier(0.22, 1, 0.36, 1)',
+                                'left 0.38s cubic-bezier(0.22, 1, 0.36, 1)',
+                                'width 0.42s cubic-bezier(0.32, 1.16, 0.38, 1)',
+                                'height 0.42s cubic-bezier(0.32, 1.12, 0.38, 1)',
+                                'border-radius 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+                                'opacity 0.18s ease',
+                                'box-shadow 0.32s ease',
+                                'border-color 0.32s ease'
+                              ].join(', ')
+                            : [
+                                'top 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
+                                'left 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
+                                'width 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
+                                'height 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
+                                'border-radius 0.28s cubic-bezier(0.32, 0.72, 0, 1)',
+                                'opacity 0.18s ease 0.1s',
+                                'box-shadow 0.24s ease',
+                                'border-color 0.24s ease'
+                              ].join(', ')
                         }}
-                        className="p-2.5"
+                        className="liquid-glass-surface fixed no-scrollbar select-none"
                       >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCreateMenuOpen(false);
-                        setCreateModalOpen(true);
-                      }}
-                      className="w-full px-3 py-2.5 rounded-[13px] flex items-center gap-3 text-left hover:bg-[var(--bg-panel-alt)] transition-colors"
-                    >
-                      <div
-                        style={{
-                          backgroundColor:
-                            'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))',
-                          color: 'var(--accent-primary)'
-                        }}
-                        className="w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0"
-                      >
-                        <FolderPlus size={15.5} />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-semibold">
-                          {pick('Dự án mới...', 'New Project...')}
-                        </div>
                         <div
-                          className="text-[11px] truncate"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          {pick('Thư mục nhiều tệp có mẫu sẵn', 'Multi-file folder with starter template')}
-                        </div>
-                      </div>
-                    </button>
-
-                    <div
-                      className="my-1.5 mx-2 h-px"
-                      style={{
-                        backgroundColor: 'color-mix(in srgb, var(--text-primary) 6%, transparent)'
-                      }}
-                    />
-
-                    <div
-                      className="px-2.5 pt-1 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] opacity-60"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      {pick('Tạo nhanh tệp đơn', 'Quick Single File')}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-1 px-0.5">
-                      {quickTemplates.map((tpl) => (
-                        <button
-                          key={tpl.kind}
-                          type="button"
-                          onClick={() => {
-                            setCreateMenuOpen(false);
-                            onQuickStart(tpl.kind);
+                          ref={createInnerRef}
+                          style={{
+                            width: `${Math.max(240, createGeom.menuW - 2)}px`,
+                            opacity: createMenuExpanded ? 1 : 0,
+                            transform: createMenuExpanded
+                              ? 'scale(1) translate3d(0, 0, 0)'
+                              : 'scale(0.88) translate3d(0, -10px, 0)',
+                            filter: createMenuExpanded ? 'blur(0px)' : 'blur(6px)',
+                            transformOrigin: 'top right',
+                            transition: createMenuExpanded
+                              ? 'opacity 0.24s ease 0.06s, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.03s, filter 0.24s ease 0.05s'
+                              : 'opacity 0.14s ease, transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), filter 0.14s ease'
                           }}
-                          className="px-2.5 py-2 rounded-[11px] flex items-center gap-2 text-left hover:bg-[var(--bg-panel-alt)] active:scale-[0.97] transition-all"
+                          className="p-2.5"
                         >
-                          {tpl.badge}
-                          <div className="min-w-0">
-                            <div className="text-[12px] font-semibold leading-tight truncate">
-                              {tpl.label}
-                            </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCreateMenuOpen(false);
+                              setCreateModalOpen(true);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-[13px] flex items-center gap-3 text-left hover:bg-[var(--bg-panel-alt)] transition-colors"
+                          >
                             <div
-                              className="text-[9.5px] opacity-65 leading-tight truncate"
-                              style={{ color: 'var(--text-secondary)' }}
+                              style={{
+                                backgroundColor:
+                                  'color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-alt))',
+                                color: 'var(--accent-primary)'
+                              }}
+                              className="w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0"
                             >
-                              {tpl.sub}
+                              <FolderPlus size={15.5} />
                             </div>
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-semibold">
+                                {pick('Dự án mới...', 'New Project...')}
+                              </div>
+                              <div
+                                className="text-[11px] truncate"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {pick(
+                                  'Thư mục nhiều tệp có mẫu sẵn',
+                                  'Multi-file folder with starter template'
+                                )}
+                              </div>
+                            </div>
+                          </button>
+
+                          <div
+                            className="my-1.5 mx-2 h-px"
+                            style={{
+                              backgroundColor: 'color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                            }}
+                          />
+
+                          <div
+                            className="px-2.5 pt-1 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] opacity-60"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            {pick('Tạo nhanh tệp đơn', 'Quick Single File')}
                           </div>
-                        </button>
-                      ))}
-                    </div>
 
-                    <div
-                      className="my-1.5 mx-2 h-px"
-                      style={{
-                        backgroundColor: 'color-mix(in srgb, var(--text-primary) 6%, transparent)'
-                      }}
-                    />
+                          <div className="grid grid-cols-2 gap-1 px-0.5">
+                            {quickTemplates.map((tpl) => (
+                              <button
+                                key={tpl.kind}
+                                type="button"
+                                onClick={() => {
+                                  setCreateMenuOpen(false);
+                                  onQuickStart(tpl.kind);
+                                }}
+                                className="px-2.5 py-2 rounded-[11px] flex items-center gap-2 text-left hover:bg-[var(--bg-panel-alt)] active:scale-[0.97] transition-all"
+                              >
+                                {tpl.badge}
+                                <div className="min-w-0">
+                                  <div className="text-[12px] font-semibold leading-tight truncate">
+                                    {tpl.label}
+                                  </div>
+                                  <div
+                                    className="text-[9.5px] opacity-65 leading-tight truncate"
+                                    style={{ color: 'var(--text-secondary)' }}
+                                  >
+                                    {tpl.sub}
+                                  </div>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCreateMenuOpen(false);
-                        importInputRef.current?.click();
-                      }}
-                      className="w-full px-3 py-2 rounded-[12px] flex items-center gap-2.5 text-[12.5px] font-medium hover:bg-[var(--bg-panel-alt)] transition-colors"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      <FileUp size={14.5} />
-                      <span style={{ color: 'var(--text-primary)' }}>
-                        {pick('Nhập tệp từ máy...', 'Import files from device...')}
-                      </span>
-                    </button>
-                      </div>
-                    </div>
-                  );
-                })()}
+                          <div
+                            className="my-1.5 mx-2 h-px"
+                            style={{
+                              backgroundColor: 'color-mix(in srgb, var(--text-primary) 6%, transparent)'
+                            }}
+                          />
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCreateMenuOpen(false);
+                              importInputRef.current?.click();
+                            }}
+                            className="w-full px-3 py-2 rounded-[12px] flex items-center gap-2.5 text-[12.5px] font-medium hover:bg-[var(--bg-panel-alt)] transition-colors"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            <FileUp size={14.5} />
+                            <span style={{ color: 'var(--text-primary)' }}>
+                              {pick('Nhập tệp từ máy...', 'Import files from device...')}
+                            </span>
+                          </button>
+                        </div>
+                      </div>,
+                      document.body
+                    );
+                  })()}
               </div>
             </div>
           </section>

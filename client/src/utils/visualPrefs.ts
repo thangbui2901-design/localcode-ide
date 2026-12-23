@@ -28,7 +28,7 @@ export interface VisualPreferences {
   performanceMode?: boolean;
   seasonalTheme?: SeasonalThemeId;
   dsaMode?: boolean;
-  // v3.0 WOW Visual Suite (each individually toggleable)
+  // v3.5 WOW Visual Suite (each individually toggleable)
   dynamicIslandLive?: boolean;
   liquidGlass?: boolean;
   livingSky?: LivingSkyMode;

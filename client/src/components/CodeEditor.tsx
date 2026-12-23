@@ -420,6 +420,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       },
       automaticLayout: true,
       fixedOverflowWidgets: true,
+      useShadowDOM: false,
       scrollBeyondLastLine: false,
       smoothScrolling: true,
       overviewRulerBorder: false,

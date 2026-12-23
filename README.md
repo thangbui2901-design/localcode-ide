@@ -1,10 +1,10 @@
-# Code With You v3.0 — Multi-Language CNPM Studio & iPadOS Native IDE
+# Code With You v3.5 — Multi-Language CNPM Studio & iPadOS Native IDE
 
-**Code With You v3.0** là môi trường lập trình hiện đại thiết kế theo ngôn ngữ **Borderless Apple Sequoia / Liquid Glass / Bento**, tối ưu cho sinh viên Công nghệ Phần mềm học trọn bộ **C/C++ DSA, Python, HTML/CSS/JS, React + TypeScript, Java OOP, C# .NET và SQLite Studio**, chạy mượt mà trên **iPadOS (Gen 10 / Gen 11 / Pro), iPhone, Desktop & Web PWA**.
+**Code With You v3.5** là môi trường lập trình hiện đại thiết kế theo ngôn ngữ **Borderless Apple Sequoia / Liquid Glass / Bento**, tối ưu cho sinh viên Công nghệ Phần mềm học trọn bộ **C/C++ DSA, Python, HTML/CSS/JS, React + TypeScript, Java OOP, C# .NET và SQLite Studio**, chạy mượt mà trên **iPadOS (Gen 10 / Gen 11 / Pro), iPhone, Desktop & Web PWA**.
 
 ---
 
-## Điểm nổi bật trong phiên bản v3.0
+## Điểm nổi bật trong phiên bản v3.5
 
 ### 1. Đa ngôn ngữ đầy đủ cho chương trình Công nghệ Phần mềm
 - **SQL Studio Offline (`SQLite 3 WASM`)**:
@@ -33,9 +33,13 @@
 - **Local Server Hardening**: Mặc định chỉ lắng nghe `127.0.0.1` (bật LAN bằng `LOCALCODE_ALLOW_LAN=1`), kiểm tra CORS/WebSocket `Origin`, chống Path Traversal và giới hạn cờ biên dịch an toàn.
 - **GitHub Sync & 3-Way Merge Resolver**: Duyệt Repo, nhánh, Commit nguyên tử, AI Commit Message, Pull Request, GitHub Pages 1 chạm và giải quyết xung đột 3 chiều có **Local Snapshot** dự phòng.
 
-### 5. Giao diện Liquid Glass, Micro-Interactions & iPadOS Native
-- **12 chủ đề Sáng/Tối + 7 Accent Colors + Hình nền động Living Sky & Chủ đề Lễ hội (Noel / Tết)** + 3 mật độ bố cục (**Bento · Compact · VS Code vuông sắc nét**).
-- **10 hiệu ứng tương tác tinh tế**: Spotlight `⌘P` trượt đàn hồi, sóng chuyển Theme lan tròn, tab Editor trượt mượt, Split Curtain co giãn 2 chiều, Floating PiP Window, Dynamic Island + pháo hoa AC 100%, và Focus Chronograph Timer.
+### 5. Google Drive, Trình đọc PDF Slide & Stage Manager PiP
+- **Google Drive tích hợp**: Sao lưu & khôi phục toàn bộ Workspace (tự đặt nhãn & dọn bản sao lưu cũ), mở trực tiếp tệp SQLite `.db`/`.sqlite`, CSV, tài liệu code, kho **Slide PDF** (cache offline cục bộ, nhớ trang, Bookmark) và bộ **Hình nền 4K**.
+- **Trình đọc PDF & Đa nhiệm Stage Manager PiP**: 3 chế độ đọc (`Sáng` / `Sepia` / `Tối`), nút `< Drive` quay nhanh, thanh công cụ popup Liquid Glass, thu nổi PiP cho cả **Console & Tests**, **PDF Slide**, **Live Preview** và **Markdown Preview** (lưu vị trí & độ mờ).
+
+### 6. Giao diện Liquid Glass, VisionOS 3D Tilt & iPadOS Native
+- **12 chủ đề Sáng/Tối + 7 Accent Colors + Hình nền động Living Sky & Chủ đề Lễ hội (Noel / Tết)** + **VisionOS 3D Micro-Tilt** & **Frosted Film Grain** + 3 mật độ bố cục (**Bento · Compact · VS Code vuông sắc nét**).
+- **Đồng bộ Liquid Glass toàn diện**: Menu chuột phải Monaco Editor (`Peek >`), bảng lệnh `F1`, Spotlight `⌘P`, popup **+ Tạo mới** (portaled), thanh công cụ `⋯` trong SQL Studio & Tests, sóng chuyển Theme lan tròn, tab Editor trượt mượt, Split Curtain co giãn 2 chiều, Dynamic Island + pháo hoa AC 100%, và Focus Chronograph Timer.
 - **Tối ưu tối đa cho iPadOS**: Thanh phím nhanh cảm ứng đổi tự động theo ngôn ngữ (C++, Python, Java, C#, SQL, React/TS), cây **Outline** cho mọi ngôn ngữ, **Monaco Autocomplete**, cùng cầu nối Swift Native (Capacitor 6: `UIInputAccessoryView`, Magic Keyboard, CoreHaptics, iOS Files, CoreSpotlight, Touch/Face ID, Camera OCR).
 
 ---

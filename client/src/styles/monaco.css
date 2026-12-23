@@ -397,3 +397,266 @@
     0 0 0 1px rgba(0, 0, 0, 0.16) !important;
   pointer-events: none !important;
 }
+
+/* =====================================================================
+   MONACO CONTEXT MENU & SUBMENU — APPLE LIQUID GLASS POPOVER
+   ===================================================================== */
+
+@keyframes monacoContextMenuSpringIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.93) translate3d(0, -6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes monacoContextMenuFadeIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+/* Keep the container and .monaco-scrollable-element free of backdrop-filter / transform
+   so Monaco's position:fixed .monaco-submenu (Peek >) never gets trapped & clipped
+   by .monaco-scrollable-element's inline overflow:hidden! */
+.context-view.monaco-menu-container,
+.monaco-menu .monaco-submenu {
+  border: none !important;
+  outline: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  animation: none !important;
+}
+
+.monaco-menu .monaco-submenu {
+  z-index: 2600 !important;
+}
+
+.context-view.monaco-menu-container::before,
+.monaco-menu .monaco-submenu::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 22px;
+  background:
+    radial-gradient(240px circle at 16% 0%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 72%),
+    radial-gradient(180px circle at 92% 100%, color-mix(in srgb, var(--accent-secondary) 11%, transparent), transparent 70%),
+    color-mix(in srgb, var(--bg-panel) 94%, transparent);
+  backdrop-filter: blur(36px) saturate(195%);
+  -webkit-backdrop-filter: blur(36px) saturate(195%);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 11%, transparent);
+  box-shadow:
+    0 26px 66px -14px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transform-origin: top left;
+  animation: monacoContextMenuSpringIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.context-view.monaco-menu-container > .monaco-scrollable-element,
+.monaco-menu-container > .monaco-scrollable-element,
+.monaco-menu .monaco-submenu > .monaco-scrollable-element {
+  background: transparent !important;
+  background-color: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-radius: 22px !important;
+  outline: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: var(--text-primary) !important;
+  min-width: 220px !important;
+  animation: monacoContextMenuFadeIn 0.16s ease both !important;
+}
+
+[data-ui-theme='lavender-light'] .context-view.monaco-menu-container::before,
+[data-ui-theme='github-light'] .context-view.monaco-menu-container::before,
+[data-ui-theme='rose-pine-dawn'] .context-view.monaco-menu-container::before,
+[data-ui-theme='solarized-light'] .context-view.monaco-menu-container::before,
+[data-ui-theme='lavender-light'] .monaco-menu .monaco-submenu::before,
+[data-ui-theme='github-light'] .monaco-menu .monaco-submenu::before,
+[data-ui-theme='rose-pine-dawn'] .monaco-menu .monaco-submenu::before,
+[data-ui-theme='solarized-light'] .monaco-menu .monaco-submenu::before {
+  background:
+    radial-gradient(240px circle at 16% 0%, color-mix(in srgb, var(--accent-primary) 14%, transparent), transparent 72%),
+    color-mix(in srgb, #ffffff 92%, transparent);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow:
+    0 22px 54px -14px rgba(15, 23, 42, 0.22),
+    0 4px 14px -4px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.monaco-menu,
+.monaco-menu .monaco-action-bar.vertical {
+  background: transparent !important;
+  border-radius: inherit !important;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical {
+  padding: 6px !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-item {
+  padding: 0 !important;
+  margin: 1px 0 !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-menu-item {
+  height: 36px !important;
+  padding: 0 10px !important;
+  border-radius: 12px !important;
+  color: var(--text-primary) !important;
+  background-color: transparent !important;
+  outline: none !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  letter-spacing: -0.005em !important;
+  display: flex !important;
+  align-items: center !important;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.12s ease !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-item.focused > .action-menu-item,
+.monaco-menu .monaco-action-bar.vertical .action-menu-item:hover:not(.disabled) {
+  background-color: color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel-alt)) !important;
+  color: var(--text-primary) !important;
+  outline: none !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-menu-item:active:not(.disabled) {
+  transform: scale(0.98) !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-item.disabled > .action-menu-item,
+.monaco-menu .monaco-action-bar.vertical .action-menu-item.disabled {
+  opacity: 0.36 !important;
+  background-color: transparent !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-label:not(.separator) {
+  padding: 0 10px 0 4px !important;
+  color: inherit !important;
+  font-size: 13px !important;
+  line-height: 1.3 !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-menu-item.checked .action-label:not(.separator) {
+  padding-left: 20px !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .menu-item-check {
+  width: 20px !important;
+  left: 8px !important;
+  color: var(--accent-primary) !important;
+  font-size: 12px !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .keybinding {
+  padding: 2px 7px !important;
+  margin-left: 14px !important;
+  border-radius: 9999px !important;
+  background-color: var(--bg-panel-alt) !important;
+  color: var(--text-secondary) !important;
+  font-family: 'JetBrains Mono', monospace !important;
+  font-size: 10.5px !important;
+  font-weight: 600 !important;
+  line-height: 1.35 !important;
+  flex: 0 0 auto !important;
+  opacity: 0.88 !important;
+  transition: background-color 0.14s ease, color 0.14s ease !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-item.focused > .action-menu-item .keybinding,
+.monaco-menu .monaco-action-bar.vertical .action-menu-item:hover:not(.disabled) .keybinding {
+  background-color: color-mix(in srgb, var(--accent-primary) 22%, var(--bg-panel)) !important;
+  color: var(--accent-primary) !important;
+  opacity: 1 !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .submenu-indicator {
+  padding: 0 2px 0 12px !important;
+  font-size: 12px !important;
+  color: var(--text-secondary) !important;
+  opacity: 0.65 !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-item.focused > .action-menu-item .submenu-indicator,
+.monaco-menu .monaco-action-bar.vertical .action-menu-item:hover:not(.disabled) .submenu-indicator {
+  color: var(--accent-primary) !important;
+  opacity: 1 !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-label.separator {
+  width: auto !important;
+  margin: 5px 10px !important;
+  padding: 0 !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-primary) 7%, transparent) !important;
+  border-bottom-color: color-mix(in srgb, var(--text-primary) 7%, transparent) !important;
+}
+
+/* Sharp VSCode density override for Monaco context menu */
+[data-ui-density='vscode'] .context-view.monaco-menu-container::before,
+[data-ui-density='vscode'] .monaco-menu .monaco-submenu::before,
+[data-ui-density='vscode'] .monaco-menu-container > .monaco-scrollable-element,
+[data-ui-density='vscode'] .monaco-menu .monaco-submenu > .monaco-scrollable-element {
+  border-radius: 8px !important;
+}
+
+[data-ui-density='vscode'] .monaco-menu .monaco-action-bar.vertical .action-menu-item {
+  border-radius: 5px !important;
+}
+
+/* Monaco Built-in Quick Input / Command Palette (F1 from Context Menu) */
+.monaco-editor .quick-input-widget,
+.quick-input-widget {
+  background:
+    radial-gradient(260px circle at 15% 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 72%),
+    color-mix(in srgb, var(--bg-panel) 95%, transparent) !important;
+  backdrop-filter: blur(36px) saturate(195%) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(195%) !important;
+  border-radius: 20px !important;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 11%, transparent) !important;
+  box-shadow:
+    0 26px 68px -14px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  color: var(--text-primary) !important;
+  padding: 8px !important;
+  overflow: hidden !important;
+}
+
+.quick-input-widget .monaco-inputbox {
+  background-color: var(--bg-panel-alt) !important;
+  border: none !important;
+  border-radius: 12px !important;
+  padding: 2px 6px !important;
+}
+
+.quick-input-widget .monaco-list .monaco-list-row {
+  border-radius: 10px !important;
+}
+
+.quick-input-widget .monaco-list .monaco-list-row.focused {
+  background-color: color-mix(in srgb, var(--accent-primary) 18%, var(--bg-panel-alt)) !important;
+  color: var(--text-primary) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .context-view.monaco-menu-container::before,
+  .monaco-menu .monaco-submenu::before,
+  .monaco-menu-container > .monaco-scrollable-element,
+  .monaco-menu .monaco-submenu > .monaco-scrollable-element {
+    animation: none !important;
+  }
+}

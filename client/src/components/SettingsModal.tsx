@@ -724,7 +724,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </nav>
 
             <div className="mt-auto pt-4 px-2.5 flex items-center justify-between text-[10.5px] opacity-65">
-              <span style={{ color: 'var(--text-secondary)' }}>v3.0</span>
+              <span style={{ color: 'var(--text-secondary)' }}>v3.5</span>
               <span style={{ color: 'var(--text-secondary)' }}>
                 {pick('Tự động lưu', 'Auto-saved')}
               </span>
@@ -1319,7 +1319,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   {/* GROUP 4: HIỆU ỨNG WOW (TỪNG MÓN BẬT/TẮT ĐỘC LẬP) */}
                   {visualPrefs && onUpdateVisualPrefs && (
-                    <SettingsGroup title={pick('Hiệu ứng thị giác WOW (v3.0)', 'WOW Visual Craft (v3.0)')}>
+                    <SettingsGroup title={pick('Hiệu ứng thị giác WOW (v3.5)', 'WOW Visual Craft (v3.5)')}>
                       <IOSSwitchRow
                         label={pick('Dynamic Island Sống (Live Activity)', 'Interactive Dynamic Island')}
                         description={pick(
@@ -2931,7 +2931,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </span>
                     </div>
                     <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--text-secondary)' }}>
-                      v3.0
+                      v3.5
                     </span>
                   </div>
                 </>

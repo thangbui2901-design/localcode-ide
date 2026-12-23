@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name = 'LocalcodeNativeMotion'
-  s.version = '3.0.0'
+  s.version = '3.5.0'
   s.summary = 'Native Swift UIKit/CoreAnimation motion engine for Code With You'
   s.license = 'MIT'
   s.homepage = 'https://github.com/thangbui2901-design/localcode-ide'
