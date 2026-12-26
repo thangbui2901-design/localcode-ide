@@ -10,16 +10,14 @@ import {
   Flag,
   Check
 } from 'lucide-react';
-import { hapticLight, hapticSuccess } from '../utils/iosNative';
+import { hapticLight } from '../utils/iosNative';
+import {
+  FocusTimerMode as TimerMode,
+  focusTimerActions,
+  formatFocusTimerDuration as formatDuration,
+  useFocusTimer
+} from '../utils/focusTimerStore';
 import { useI18n } from '../utils/i18n';
-
-type TimerMode = 'countdown' | 'stopwatch';
-
-interface LapEntry {
-  lapNo: number;
-  totalSec: number;
-  splitSec: number;
-}
 
 const FOCUS_PRESETS: Array<{ mins: number; labelVi: string; labelEn: string }> = [
   { mins: 15, labelVi: 'Nhanh', labelEn: 'Sprint' },
@@ -44,72 +42,15 @@ const DIAL_TICKS = Array.from({ length: 60 }, (_, i) => {
   };
 });
 
-function playTimerFinishChime() {
-  try {
-    const Ctx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    const ctx = new Ctx();
-    const notes = [587.33, 783.99, 1046.5]; // D5 -> G5 -> C6 êm dịu
-    notes.forEach((freq, idx) => {
-      const start = ctx.currentTime + idx * 0.14;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, start);
-
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.linearRampToValueAtTime(0.18, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.48);
-    });
-  } catch {
-    // Bỏ qua nếu trình duyệt chặn audio
-  }
-}
-
-function formatDuration(totalSeconds: number): string {
-  const hrs = Math.floor(totalSeconds / 3600);
-  const mins = Math.floor((totalSeconds % 3600) / 60);
-  const secs = totalSeconds % 60;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
-}
-
 interface HeaderTimerProps {
   align?: 'left' | 'right';
 }
 
 export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'right' }) => {
   const { pick } = useI18n();
-  const [mode, setMode] = useState<TimerMode>(() => {
-    const saved = localStorage.getItem('codeide_timer_mode');
-    return saved === 'stopwatch' ? 'stopwatch' : 'countdown';
-  });
+  const timerState = useFocusTimer();
+  const { mode, targetMinutes, seconds, soundEnabled, running, finished, laps } = timerState;
 
-  const [targetMinutes, setTargetMinutes] = useState<number>(() => {
-    const saved = Number(localStorage.getItem('codeide_timer_minutes'));
-    return saved >= 1 && saved <= 240 ? saved : 25;
-  });
-
-  const [seconds, setSeconds] = useState<number>(() => {
-    const savedMode = localStorage.getItem('codeide_timer_mode');
-    if (savedMode === 'stopwatch') return 0;
-    const savedMin = Number(localStorage.getItem('codeide_timer_minutes'));
-    return (savedMin >= 1 && savedMin <= 240 ? savedMin : 25) * 60;
-  });
-
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
-    return localStorage.getItem('codeide_timer_sound') !== '0';
-  });
-
-  const [running, setRunning] = useState(false);
-  const [finished, setFinished] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [popoverMounted, setPopoverMounted] = useState(false);
   const [popoverExpanded, setPopoverExpanded] = useState(false);
@@ -117,7 +58,6 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
   const [pillSize, setPillSize] = useState<{ w: number; h: number }>({ w: 118, h: 36 });
   const [contentHeight, setContentHeight] = useState<number>(436);
   const [customMinInput, setCustomMinInput] = useState<string>(() => String(targetMinutes));
-  const [laps, setLaps] = useState<LapEntry[]>([]);
   const [clockTick, setClockTick] = useState(() => Date.now());
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -125,20 +65,10 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
   const innerRef = useRef<HTMLDivElement | null>(null);
   const unmountTimerRef = useRef<number | null>(null);
   const pulseTimerRef = useRef<number | null>(null);
-  const soundEnabledRef = useRef(soundEnabled);
-  soundEnabledRef.current = soundEnabled;
 
   useEffect(() => {
-    localStorage.setItem('codeide_timer_mode', mode);
-  }, [mode]);
-
-  useEffect(() => {
-    localStorage.setItem('codeide_timer_minutes', String(targetMinutes));
+    setCustomMinInput(String(targetMinutes));
   }, [targetMinutes]);
-
-  useEffect(() => {
-    localStorage.setItem('codeide_timer_sound', soundEnabled ? '1' : '0');
-  }, [soundEnabled]);
 
   useEffect(() => {
     const triggerPulse = () => {
@@ -236,94 +166,30 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
     };
   }, [popoverOpen]);
 
-  useEffect(() => {
-    if (!running) return;
-    const id = window.setInterval(() => {
-      setSeconds((prev) => {
-        if (mode === 'stopwatch') {
-          return prev + 1;
-        }
-        if (prev <= 1) {
-          setRunning(false);
-          setFinished(true);
-          hapticSuccess();
-          if (soundEnabledRef.current) {
-            playTimerFinishChime();
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [running, mode]);
-
   const handleSelectMode = (nextMode: TimerMode) => {
-    hapticLight();
-    setRunning(false);
-    setFinished(false);
-    setMode(nextMode);
-    setLaps([]);
-    setSeconds(nextMode === 'countdown' ? targetMinutes * 60 : 0);
+    focusTimerActions.selectMode(nextMode);
   };
 
   const handleApplyMinutes = (mins: number) => {
-    hapticLight();
-    const clamped = Math.min(240, Math.max(1, Math.round(mins)));
-    setRunning(false);
-    setFinished(false);
-    setMode('countdown');
-    setTargetMinutes(clamped);
-    setCustomMinInput(String(clamped));
-    setSeconds(clamped * 60);
+    focusTimerActions.applyMinutes(mins);
   };
 
   const handleNudgeMinutes = (delta: number) => {
-    hapticLight();
-    const next = Math.min(240, Math.max(1, targetMinutes + delta));
-    setTargetMinutes(next);
-    setCustomMinInput(String(next));
-    if (running) {
-      setSeconds((s) => Math.max(60, s + delta * 60));
-    } else {
-      setFinished(false);
-      setSeconds(next * 60);
-    }
+    focusTimerActions.nudgeMinutes(delta);
   };
 
   const handleToggleRun = (e?: React.MouseEvent) => {
     e?.stopPropagation();
-    hapticLight();
-    if (finished && mode === 'countdown') {
-      setFinished(false);
-      setSeconds(targetMinutes * 60);
-      setRunning(true);
-      return;
-    }
-    setRunning((r) => !r);
+    focusTimerActions.toggleRun();
   };
 
   const handleReset = (e?: React.MouseEvent) => {
     e?.stopPropagation();
-    hapticLight();
-    setRunning(false);
-    setFinished(false);
-    setLaps([]);
-    setSeconds(mode === 'countdown' ? targetMinutes * 60 : 0);
+    focusTimerActions.reset();
   };
 
   const handleRecordLap = () => {
-    if (mode !== 'stopwatch' || seconds <= 0) return;
-    hapticLight();
-    setLaps((prev) => {
-      const lastTotal = prev[0]?.totalSec ?? 0;
-      const entry: LapEntry = {
-        lapNo: prev.length + 1,
-        totalSec: seconds,
-        splitSec: Math.max(0, seconds - lastTotal)
-      };
-      return [entry, ...prev].slice(0, 12);
-    });
+    focusTimerActions.recordLap();
   };
 
   const totalTargetSec = Math.max(1, targetMinutes * 60);
@@ -586,10 +452,7 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
 
             <button
               type="button"
-              onClick={() => {
-                hapticLight();
-                setSoundEnabled((v) => !v);
-              }}
+              onClick={() => focusTimerActions.toggleSound()}
               style={{
                 backgroundColor: soundEnabled
                   ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))'

@@ -18,12 +18,18 @@ import {
   Sunset,
   PanelTop,
   FileText,
-  Blend
+  Blend,
+  Eye
 } from 'lucide-react';
 import { GoogleDriveLogo } from '../GoogleDriveLogo';
 import { formatDriveBytes } from '../../services/googleDriveSync';
 import { getSavedPdfPage, savePdfPage } from '../../utils/pdfCacheVault';
 import { hapticLight, hapticSelection } from '../../utils/iosNative';
+import {
+  isNativeIpadBridgeAvailable,
+  openBlobInNativeQuickLook,
+  openNativePdfViewer
+} from '../../utils/nativeIpadBridge';
 import { useI18n } from '../../utils/i18n';
 
 export interface ActivePdfDocument {
@@ -323,8 +329,67 @@ export const PdfSlideViewerPane: React.FC<PdfSlideViewerPaneProps> = ({
     setActivePopover(null);
   };
 
+  const handleOpenNativeQuickLook = async () => {
+    if (!pdfDoc || !isNativeIpadBridgeAvailable()) return;
+    setActivePopover(null);
+    try {
+      const res = await fetch(pdfDoc.blobUrl);
+      const blob = await res.blob();
+      await openBlobInNativeQuickLook(pdfDoc.name || 'slide.pdf', blob);
+    } catch {
+      // Ignore if blob is unavailable
+    }
+  };
+
+  const handleOpenNativePdfKit = async (): Promise<boolean> => {
+    if (!pdfDoc || !isNativeIpadBridgeAvailable()) return false;
+    setActivePopover(null);
+    try {
+      const res = await fetch(pdfDoc.blobUrl);
+      const blob = await res.blob();
+      const pdfBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(reader.error || new Error('Failed to read PDF blob'));
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.readAsDataURL(blob);
+      });
+      const result = await openNativePdfViewer({
+        title: pdfDoc.name,
+        pdfBase64,
+        initialPage: pageNum,
+        readingTheme,
+        isDarkUi: document.documentElement.classList.contains('dark')
+      });
+      if (!result) return false;
+      if (result.lastPage && result.lastPage > 0) {
+        setPageNum(result.lastPage);
+        setPageDraft(String(result.lastPage));
+        savePdfPage(docKey, result.lastPage);
+      }
+      if (
+        result.readingTheme === 'light' ||
+        result.readingTheme === 'sepia' ||
+        result.readingTheme === 'dark'
+      ) {
+        writeReadingTheme(result.readingTheme);
+        setReadingTheme(result.readingTheme);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const handleOpenExternal = () => {
     if (!pdfDoc) return;
+    if (isNativeIpadBridgeAvailable()) {
+      void handleOpenNativePdfKit().then((opened) => {
+        if (!opened) {
+          window.open(externalViewerSrc || pdfDoc.blobUrl, '_blank', 'noopener,noreferrer');
+        }
+      });
+      return;
+    }
     window.open(externalViewerSrc || pdfDoc.blobUrl, '_blank', 'noopener,noreferrer');
     setActivePopover(null);
   };
@@ -657,6 +722,26 @@ export const PdfSlideViewerPane: React.FC<PdfSlideViewerPaneProps> = ({
               </div>
             ))}
 
+          {pdfDoc && isNativeIpadBridgeAvailable() && (
+            <button
+              type="button"
+              onClick={() => {
+                hapticLight();
+                void handleOpenNativePdfKit();
+              }}
+              style={{
+                backgroundColor:
+                  'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel-alt))',
+                color: 'var(--accent-primary)'
+              }}
+              className="h-7 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all shrink-0"
+              title={pick('Mở bằng Apple PDFKit Native (120Hz · Tìm kiếm · Mục lục)', 'Open in Native Apple PDFKit Reader')}
+            >
+              <BookOpen size={11.5} />
+              <span>PDFKit</span>
+            </button>
+          )}
+
           {pdfDoc && (
             <button
               type="button"
@@ -813,6 +898,28 @@ export const PdfSlideViewerPane: React.FC<PdfSlideViewerPaneProps> = ({
                         </span>
                         <span className="truncate">{pick('Mở tab mới / PDFKit', 'Open in new tab')}</span>
                       </button>
+
+                      {isNativeIpadBridgeAvailable() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            hapticLight();
+                            void handleOpenNativeQuickLook();
+                          }}
+                          className="w-full px-2.5 py-2 rounded-[13px] text-[12.5px] font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
+                        >
+                          <span
+                            style={{
+                              backgroundColor: 'rgba(139, 92, 246, 0.16)',
+                              color: '#A78BFA'
+                            }}
+                            className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
+                          >
+                            <Eye size={13.5} />
+                          </span>
+                          <span className="truncate">{pick('QuickLook & Chú thích', 'QuickLook & Markup')}</span>
+                        </button>
+                      )}
 
                       <div className="my-1.5 mx-2 h-px" style={{ backgroundColor: HAIRLINE_COLOR }} />
 

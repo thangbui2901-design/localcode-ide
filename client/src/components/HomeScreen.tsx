@@ -38,6 +38,10 @@ import {
 import { DSA_ARENA_PROBLEMS } from '../data/dsaArenaProblems';
 import { FileTypeIcon } from './FileTypeIcon';
 import { isNativeMotionAvailable } from '../utils/nativeMotion';
+import {
+  isNativeIpadBridgeAvailable,
+  presentNativeActionSheet
+} from '../utils/nativeIpadBridge';
 import { useI18n } from '../utils/i18n';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { GitHubLogo } from './GitHubLogo';
@@ -1586,6 +1590,56 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     await onRenameEntry(target.path, parts.join('/'));
   };
 
+  const handleOpenItemActions = async (item: GalleryProjectItem) => {
+    if (isNativeIpadBridgeAvailable()) {
+      const res = await presentNativeActionSheet({
+        title: item.name,
+        message: `${item.isFolder ? `${item.fileCount} ${pick('tệp', 'files')}` : item.langBadge} · ${item.timeLabel} · ${item.sizeLabel}`,
+        cancelTitle: pick('Hủy', 'Cancel'),
+        actions: [
+          { id: 'open', title: pick('Mở trong trình soạn thảo', 'Open in Editor'), style: 'default' },
+          {
+            id: 'pin',
+            title: item.isPinned ? pick('Bỏ ghim', 'Unpin') : pick('Ghim lên đầu', 'Pin to Top'),
+            style: 'default'
+          },
+          { id: 'rename', title: pick('Đổi tên', 'Rename'), style: 'default' },
+          { id: 'export', title: pick('Xuất .ZIP', 'Export ZIP'), style: 'default' },
+          {
+            id: 'delete',
+            title: item.isFolder ? pick('Xóa thư mục', 'Delete Folder') : pick('Xóa tệp', 'Delete File'),
+            style: 'destructive'
+          }
+        ]
+      });
+      if (res) {
+        if (res.cancelled || !res.actionId) return;
+        switch (res.actionId) {
+          case 'open':
+            if (item.entryFile) onOpenFile(item.entryFile);
+            else onOpenProjects();
+            return;
+          case 'pin':
+            onTogglePin(item.path);
+            return;
+          case 'rename':
+            setRenameTarget(item);
+            setRenameValue(item.name);
+            return;
+          case 'export':
+            onExportProjectZip(item.path, item.isFolder);
+            return;
+          case 'delete':
+            onDeleteEntry(item.path);
+            return;
+          default:
+            return;
+        }
+      }
+    }
+    setActionTarget(item);
+  };
+
   const quickTemplates: Array<{
     kind: QuickStartKind;
     label: string;
@@ -2867,7 +2921,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       if (item.entryFile) onOpenFile(item.entryFile, rect);
                       else onOpenProjects();
                     }}
-                    onOpenActionSheet={() => setActionTarget(item)}
+                    onOpenActionSheet={() => {
+                      void handleOpenItemActions(item);
+                    }}
                   />
                 ))}
               </div>
@@ -2892,7 +2948,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     }}
                     onOpenActionSheet={() => {
                       setSwipedRowId(null);
-                      setActionTarget(item);
+                      void handleOpenItemActions(item);
                     }}
                     onPin={() => onTogglePin(item.path)}
                     onExportZip={() => onExportProjectZip(item.path, item.isFolder)}

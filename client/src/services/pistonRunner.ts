@@ -12,6 +12,7 @@ import {
   runStandaloneTypeScriptInConsole,
   terminateTsConsoleWorker
 } from '../utils/tsJsxTranspiler';
+import { isNativeNetworkOffline } from '../utils/nativeIpadBridge';
 
 export interface SyncedWorkspaceFile {
   name: string;
@@ -1327,7 +1328,8 @@ export async function executeWithPiston(
   const dataFiles = syncFiles ? collectWorkspaceDataFiles(activeFile, latestFiles) : [];
 
   const cppEngine = options?.forceEngine || compilerSettings.cppEngine || 'auto';
-  const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const isOfflineNow =
+    isNativeNetworkOffline() || (typeof navigator !== 'undefined' && navigator.onLine === false);
   const useSanitizer = Boolean(compilerSettings.sanitizer) && (lang === 'cpp' || lang === 'c');
   // Sanitizer (ASan/UBSan) chỉ khả dụng trên Cloud GCC; khi đang offline thì tự bỏ qua và chạy WASM
   const useOfflineCppDirect =

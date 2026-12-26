@@ -86,6 +86,101 @@ export interface NativeBiometricAuthResult {
   error?: string;
 }
 
+export interface NativePdfViewerResult {
+  closed: boolean;
+  lastPage?: number;
+  pageCount?: number;
+  readingTheme?: 'light' | 'sepia' | 'dark';
+}
+
+export interface NativeSqliteResult {
+  ok: boolean;
+  tables: Array<{
+    title: string;
+    columns: string[];
+    rows: Array<Array<string | number | null>>;
+  }>;
+  schema: Array<{
+    name: string;
+    kind: 'table' | 'view';
+    rowCount: number;
+    columns: Array<{ name: string; type: string; pk: boolean; notnull: boolean }>;
+    foreignKeys: Array<{ from: string; table: string; to: string }>;
+    triggers?: string[];
+  }>;
+  tablePreviews: Record<
+    string,
+    { title: string; columns: string[]; rows: Array<Array<string | number | null>> }
+  >;
+  rowsModified: number;
+  execMs: number;
+  errorMessage?: string;
+  dbBase64?: string;
+}
+
+export interface NativeWebAuthResult {
+  cancelled: boolean;
+  callbackUrl?: string;
+}
+
+export interface NativeActionSheetOption {
+  id: string;
+  title: string;
+  style?: 'default' | 'destructive' | 'cancel';
+}
+
+export interface NativeDroppedFile {
+  fileName: string;
+  ext: string;
+  size: number;
+  isBinary: boolean;
+  content?: string;
+  base64?: string;
+}
+
+export interface NativePhotoOcrResult {
+  picked: boolean;
+  cancelled?: boolean;
+  text: string;
+  imageBase64?: string;
+  mimeType?: string;
+}
+
+export interface NativeSpeechTranscriptEvent {
+  text: string;
+  isFinal: boolean;
+}
+
+export interface NativeSpeechStateEvent {
+  listening: boolean;
+  error?: string;
+}
+
+export interface NativeHardwareKeyboardStatus {
+  connected: boolean;
+  supported: boolean;
+}
+
+export interface NativeNetworkStatus {
+  connected: boolean;
+  interfaceType: 'wifi' | 'cellular' | 'wired' | 'other' | 'none';
+  isExpensive: boolean;
+  isConstrained: boolean;
+}
+
+export interface NativeDisplayEnvironment {
+  externalDisplayConnected: boolean;
+  screenCount: number;
+  isPad: boolean;
+}
+
+export interface NativePencilHoverEvent {
+  x: number;
+  y: number;
+  phase: 'began' | 'moved' | 'ended';
+  zOffset: number;
+}
+
 interface NativeIpadPlugin {
   keychainSet?: (opts: { key: string; value: string }) => Promise<{ saved?: boolean }>;
   keychainGet?: (opts: { key: string }) => Promise<{ value?: string | null }>;
@@ -159,6 +254,62 @@ interface NativeIpadPlugin {
     reason?: string;
     fallbackTitle?: string;
   }) => Promise<NativeBiometricAuthResult>;
+
+  openNativePdfViewer?: (opts: {
+    title?: string;
+    pdfBase64: string;
+    initialPage?: number;
+    readingTheme?: 'light' | 'sepia' | 'dark';
+    isDarkUi?: boolean;
+  }) => Promise<NativePdfViewerResult>;
+
+  runNativeSqlite?: (opts: {
+    sql: string;
+    setupSqls?: string[];
+    dbBase64?: string;
+    exportDb?: boolean;
+  }) => Promise<NativeSqliteResult>;
+
+  startWebAuthSession?: (opts: {
+    url: string;
+    callbackScheme?: string;
+    preferEphemeral?: boolean;
+  }) => Promise<NativeWebAuthResult>;
+
+  requestNotificationPermission?: () => Promise<{ granted?: boolean }>;
+  scheduleLocalNotification?: (opts: {
+    id: string;
+    title: string;
+    body: string;
+    delaySeconds: number;
+    sound?: boolean;
+  }) => Promise<{ scheduled?: boolean; id?: string; denied?: boolean }>;
+  cancelLocalNotifications?: (opts: { ids: string[] }) => Promise<{ cancelled?: boolean }>;
+
+  presentNativeActionSheet?: (opts: {
+    title?: string;
+    message?: string;
+    cancelTitle?: string;
+    actions: NativeActionSheetOption[];
+    anchorX?: number;
+    anchorY?: number;
+  }) => Promise<{ actionId?: string; cancelled?: boolean }>;
+
+  openNativeQuickLook?: (opts: {
+    title?: string;
+    fileBase64: string;
+  }) => Promise<{ closed?: boolean }>;
+
+  pickImageAndRecognizeText?: () => Promise<NativePhotoOcrResult>;
+
+  startSpeechRecognition?: (opts?: {
+    locale?: string;
+  }) => Promise<{ started?: boolean; denied?: boolean; error?: string }>;
+  stopSpeechRecognition?: () => Promise<{ stopped?: boolean }>;
+
+  getHardwareKeyboardStatus?: () => Promise<NativeHardwareKeyboardStatus>;
+  getNetworkStatus?: () => Promise<NativeNetworkStatus>;
+  getDisplayEnvironment?: () => Promise<NativeDisplayEnvironment>;
 
   addListener?: (
     eventName: string,
@@ -767,6 +918,546 @@ export function subscribeNativeSpotlightAndLifecycle(handlers: {
   if (handlers.onAppWillBackground) {
     attach('appWillBackground', () => {
       handlers.onAppWillBackground?.();
+    });
+  }
+
+  return () => {
+    disposed = true;
+    handles.forEach((h) => {
+      try {
+        void h.remove();
+      } catch {
+        // Ignore
+      }
+    });
+  };
+}
+
+// =========================================================================
+// Group 5 Native iPadOS Pro Suite Bridges:
+// 1. Apple PDFKit Reader
+// 2. Native iOS libsqlite3 Engine
+// 3. ASWebAuthenticationSession OAuth
+// 4. Local UserNotifications
+// 5. Native Action Sheet & Split-View Drag & Drop
+// =========================================================================
+
+export async function openNativePdfViewer(opts: {
+  title?: string;
+  pdfBase64: string;
+  initialPage?: number;
+  readingTheme?: 'light' | 'sepia' | 'dark';
+  isDarkUi?: boolean;
+}): Promise<NativePdfViewerResult | null> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.openNativePdfViewer) return null;
+  try {
+    return await plugin.openNativePdfViewer(opts);
+  } catch {
+    return null;
+  }
+}
+
+export async function runNativeSqliteEngine(opts: {
+  sql: string;
+  setupSqls?: string[];
+  dbBase64?: string;
+  exportDb?: boolean;
+}): Promise<NativeSqliteResult | null> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.runNativeSqlite) return null;
+  try {
+    return await plugin.runNativeSqlite(opts);
+  } catch {
+    return null;
+  }
+}
+
+export async function startNativeWebAuthSession(opts: {
+  url: string;
+  callbackScheme?: string;
+  preferEphemeral?: boolean;
+}): Promise<NativeWebAuthResult | null> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.startWebAuthSession) return null;
+  return plugin.startWebAuthSession(opts);
+}
+
+export async function requestNativeNotificationPermission(): Promise<boolean> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.requestNotificationPermission) return false;
+  try {
+    const res = await plugin.requestNotificationPermission();
+    return Boolean(res?.granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function scheduleNativeLocalNotification(opts: {
+  id: string;
+  title: string;
+  body: string;
+  delaySeconds: number;
+  sound?: boolean;
+}): Promise<boolean> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.scheduleLocalNotification) return false;
+  try {
+    const res = await plugin.scheduleLocalNotification(opts);
+    return Boolean(res?.scheduled);
+  } catch {
+    return false;
+  }
+}
+
+export async function cancelNativeLocalNotifications(ids: string[]): Promise<void> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.cancelLocalNotifications) return;
+  try {
+    await plugin.cancelLocalNotifications({ ids });
+  } catch {
+    // Ignore on unsupported runtime
+  }
+}
+
+export async function presentNativeActionSheet(opts: {
+  title?: string;
+  message?: string;
+  cancelTitle?: string;
+  actions: NativeActionSheetOption[];
+  anchorX?: number;
+  anchorY?: number;
+}): Promise<{ actionId: string; cancelled: boolean } | null> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.presentNativeActionSheet) return null;
+  try {
+    const res = await plugin.presentNativeActionSheet(opts);
+    return {
+      actionId: typeof res?.actionId === 'string' ? res.actionId : '',
+      cancelled: Boolean(res?.cancelled)
+    };
+  } catch {
+    return null;
+  }
+}
+
+export type NativeDropZoneTarget = 'drive' | 'ai' | 'shelf' | 'workspace';
+
+export interface NativeDropHoverEvent {
+  active: boolean;
+  x?: number;
+  y?: number;
+  slot?: 'drive' | 'ai' | 'shelf' | null;
+}
+
+export function subscribeNativeDroppedFiles(
+  onFiles: (files: NativeDroppedFile[], meta?: { dropZone?: NativeDropZoneTarget }) => void
+): () => void {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.addListener) return () => {};
+
+  let disposed = false;
+  let handle: { remove: () => Promise<void> | void } | null = null;
+
+  try {
+    const maybePromise = plugin.addListener('nativeFilesDropped', (data) => {
+      const rawList = Array.isArray(data?.files) ? (data.files as NativeDroppedFile[]) : [];
+      const rawZone = data?.dropZone;
+      const dropZone: NativeDropZoneTarget =
+        rawZone === 'drive' || rawZone === 'ai' || rawZone === 'shelf' || rawZone === 'workspace'
+          ? rawZone
+          : 'workspace';
+      if (rawList.length > 0) {
+        onFiles(rawList, { dropZone });
+      }
+    });
+    if (maybePromise) {
+      if (typeof (maybePromise as Promise<unknown>).then === 'function') {
+        void (maybePromise as Promise<{ remove: () => Promise<void> }>).then((h) => {
+          if (disposed) {
+            void h.remove();
+          } else {
+            handle = h;
+          }
+        });
+      } else {
+        handle = maybePromise as { remove: () => void };
+      }
+    }
+  } catch {
+    // Ignore on web
+  }
+
+  return () => {
+    disposed = true;
+    try {
+      void handle?.remove();
+    } catch {
+      // Ignore
+    }
+  };
+}
+
+export function subscribeNativeDropHover(
+  onHover: (ev: NativeDropHoverEvent) => void
+): () => void {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.addListener) return () => {};
+
+  let disposed = false;
+  let handle: { remove: () => Promise<void> | void } | null = null;
+
+  try {
+    const maybePromise = plugin.addListener('nativeDropHover', (data) => {
+      const rawSlot = data?.slot;
+      const slot =
+        rawSlot === 'drive' || rawSlot === 'ai' || rawSlot === 'shelf' ? rawSlot : null;
+      onHover({
+        active: Boolean(data?.active),
+        x: typeof data?.x === 'number' ? data.x : undefined,
+        y: typeof data?.y === 'number' ? data.y : undefined,
+        slot
+      });
+    });
+    if (maybePromise) {
+      if (typeof (maybePromise as Promise<unknown>).then === 'function') {
+        void (maybePromise as Promise<{ remove: () => Promise<void> }>).then((h) => {
+          if (disposed) {
+            void h.remove();
+          } else {
+            handle = h;
+          }
+        });
+      } else {
+        handle = maybePromise as { remove: () => void };
+      }
+    }
+  } catch {
+    // Ignore on web
+  }
+
+  return () => {
+    disposed = true;
+    try {
+      void handle?.remove();
+    } catch {
+      // Ignore
+    }
+  };
+}
+
+// =========================================================================
+// Group 6 Native iPadOS Power Suite Bridges:
+// 1. Apple QuickLook (PPTX / DOCX / XLSX / PDF / Video / Images + Markup)
+// 2. Automatic Physical Keyboard Detection (GCKeyboard)
+// 3. Offline Photo Album OCR (PHPicker + Vision)
+// 4. Native Speech-to-Text for AI Assistant (SFSpeechRecognizer)
+// 5. Hardware Network Monitor (NWPathMonitor)
+// 6. Apple Pencil Hover & External Display / Stage Manager Monitor
+// =========================================================================
+
+let cachedNativeOffline = false;
+
+export function isNativeNetworkOffline(): boolean {
+  return cachedNativeOffline;
+}
+
+export async function openNativeQuickLook(opts: {
+  title: string;
+  fileBase64: string;
+}): Promise<boolean> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.openNativeQuickLook) return false;
+  try {
+    const res = await plugin.openNativeQuickLook(opts);
+    return Boolean(res?.closed ?? true);
+  } catch {
+    return false;
+  }
+}
+
+export async function openBlobInNativeQuickLook(title: string, blob: Blob): Promise<boolean> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.openNativeQuickLook) return false;
+  try {
+    const fileBase64 = await blobToBase64(blob);
+    await plugin.openNativeQuickLook({ title, fileBase64 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function pickImageAndRecognizeTextNative(): Promise<NativePhotoOcrResult | null> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.pickImageAndRecognizeText) return null;
+  try {
+    const res = await plugin.pickImageAndRecognizeText();
+    return {
+      picked: Boolean(res?.picked),
+      cancelled: Boolean(res?.cancelled),
+      text: typeof res?.text === 'string' ? res.text : '',
+      imageBase64: typeof res?.imageBase64 === 'string' ? res.imageBase64 : undefined,
+      mimeType: typeof res?.mimeType === 'string' ? res.mimeType : 'image/jpeg'
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function startNativeSpeechRecognition(
+  locale = 'vi-VN'
+): Promise<{ started: boolean; denied?: boolean; error?: string }> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.startSpeechRecognition) {
+    return { started: false, error: 'Native Speech unavailable' };
+  }
+  try {
+    const res = await plugin.startSpeechRecognition({ locale });
+    return {
+      started: Boolean(res?.started),
+      denied: Boolean(res?.denied),
+      error: typeof res?.error === 'string' ? res.error : undefined
+    };
+  } catch (err: unknown) {
+    return {
+      started: false,
+      error: err instanceof Error ? err.message : 'Speech start failed'
+    };
+  }
+}
+
+export async function stopNativeSpeechRecognition(): Promise<void> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.stopSpeechRecognition) return;
+  try {
+    await plugin.stopSpeechRecognition();
+  } catch {
+    // Ignore on unsupported runtime
+  }
+}
+
+export function subscribeNativeSpeechEvents(handlers: {
+  onTranscript?: (ev: NativeSpeechTranscriptEvent) => void;
+  onStateChange?: (ev: NativeSpeechStateEvent) => void;
+}): () => void {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.addListener) return () => {};
+
+  const handles: Array<{ remove: () => Promise<void> | void }> = [];
+  let disposed = false;
+
+  const attach = (eventName: string, fn: (data: Record<string, unknown>) => void) => {
+    try {
+      const maybePromise = plugin.addListener?.(eventName, fn);
+      if (!maybePromise) return;
+      if (typeof (maybePromise as Promise<unknown>).then === 'function') {
+        void (maybePromise as Promise<{ remove: () => Promise<void> }>).then((h) => {
+          if (disposed) {
+            void h.remove();
+          } else {
+            handles.push(h);
+          }
+        });
+      } else {
+        handles.push(maybePromise as { remove: () => void });
+      }
+    } catch {
+      // Ignore on unsupported runtime
+    }
+  };
+
+  if (handlers.onTranscript) {
+    attach('speechTranscript', (data) => {
+      handlers.onTranscript?.({
+        text: typeof data?.text === 'string' ? data.text : '',
+        isFinal: Boolean(data?.isFinal)
+      });
+    });
+  }
+
+  if (handlers.onStateChange) {
+    attach('speechStateChanged', (data) => {
+      handlers.onStateChange?.({
+        listening: Boolean(data?.listening),
+        error: typeof data?.error === 'string' ? data.error : undefined
+      });
+    });
+  }
+
+  return () => {
+    disposed = true;
+    handles.forEach((h) => {
+      try {
+        void h.remove();
+      } catch {
+        // Ignore
+      }
+    });
+  };
+}
+
+export async function getNativeHardwareKeyboardStatus(): Promise<NativeHardwareKeyboardStatus> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.getHardwareKeyboardStatus) {
+    return { connected: false, supported: false };
+  }
+  try {
+    const res = await plugin.getHardwareKeyboardStatus();
+    return {
+      connected: Boolean(res?.connected),
+      supported: Boolean(res?.supported)
+    };
+  } catch {
+    return { connected: false, supported: false };
+  }
+}
+
+export async function getNativeNetworkStatus(): Promise<NativeNetworkStatus> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.getNetworkStatus) {
+    const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    return {
+      connected: online,
+      interfaceType: online ? 'other' : 'none',
+      isExpensive: false,
+      isConstrained: false
+    };
+  }
+  try {
+    const res = await plugin.getNetworkStatus();
+    const connected = res?.connected !== false;
+    cachedNativeOffline = !connected;
+    const rawIface = res?.interfaceType;
+    const interfaceType: NativeNetworkStatus['interfaceType'] =
+      rawIface === 'wifi' ||
+      rawIface === 'cellular' ||
+      rawIface === 'wired' ||
+      rawIface === 'none' ||
+      rawIface === 'other'
+        ? rawIface
+        : connected
+          ? 'other'
+          : 'none';
+    return {
+      connected,
+      interfaceType,
+      isExpensive: Boolean(res?.isExpensive),
+      isConstrained: Boolean(res?.isConstrained)
+    };
+  } catch {
+    return {
+      connected: true,
+      interfaceType: 'other',
+      isExpensive: false,
+      isConstrained: false
+    };
+  }
+}
+
+export async function getNativeDisplayEnvironment(): Promise<NativeDisplayEnvironment> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.getDisplayEnvironment) {
+    return { externalDisplayConnected: false, screenCount: 1, isPad: false };
+  }
+  try {
+    const res = await plugin.getDisplayEnvironment();
+    return {
+      externalDisplayConnected: Boolean(res?.externalDisplayConnected),
+      screenCount: typeof res?.screenCount === 'number' ? res.screenCount : 1,
+      isPad: Boolean(res?.isPad)
+    };
+  } catch {
+    return { externalDisplayConnected: false, screenCount: 1, isPad: false };
+  }
+}
+
+export function subscribeNativeHardwareAndSystemEvents(handlers: {
+  onHardwareKeyboardChanged?: (st: NativeHardwareKeyboardStatus) => void;
+  onNetworkStatusChanged?: (st: NativeNetworkStatus) => void;
+  onExternalDisplayChanged?: (ev: { connected: boolean; screenCount: number }) => void;
+  onPencilHover?: (ev: NativePencilHoverEvent) => void;
+}): () => void {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.addListener) return () => {};
+
+  const handles: Array<{ remove: () => Promise<void> | void }> = [];
+  let disposed = false;
+
+  const attach = (eventName: string, fn: (data: Record<string, unknown>) => void) => {
+    try {
+      const maybePromise = plugin.addListener?.(eventName, fn);
+      if (!maybePromise) return;
+      if (typeof (maybePromise as Promise<unknown>).then === 'function') {
+        void (maybePromise as Promise<{ remove: () => Promise<void> }>).then((h) => {
+          if (disposed) {
+            void h.remove();
+          } else {
+            handles.push(h);
+          }
+        });
+      } else {
+        handles.push(maybePromise as { remove: () => void });
+      }
+    } catch {
+      // Ignore on unsupported runtime
+    }
+  };
+
+  if (handlers.onHardwareKeyboardChanged) {
+    attach('hardwareKeyboardChanged', (data) => {
+      handlers.onHardwareKeyboardChanged?.({
+        connected: Boolean(data?.connected),
+        supported: data?.supported !== false
+      });
+    });
+  }
+
+  if (handlers.onNetworkStatusChanged) {
+    attach('networkStatusChanged', (data) => {
+      const connected = data?.connected !== false;
+      cachedNativeOffline = !connected;
+      const rawIface = data?.interfaceType;
+      const interfaceType: NativeNetworkStatus['interfaceType'] =
+        rawIface === 'wifi' ||
+        rawIface === 'cellular' ||
+        rawIface === 'wired' ||
+        rawIface === 'none' ||
+        rawIface === 'other'
+          ? rawIface
+          : connected
+            ? 'other'
+            : 'none';
+      handlers.onNetworkStatusChanged?.({
+        connected,
+        interfaceType,
+        isExpensive: Boolean(data?.isExpensive),
+        isConstrained: Boolean(data?.isConstrained)
+      });
+    });
+  }
+
+  if (handlers.onExternalDisplayChanged) {
+    attach('externalDisplayChanged', (data) => {
+      handlers.onExternalDisplayChanged?.({
+        connected: Boolean(data?.connected),
+        screenCount: typeof data?.screenCount === 'number' ? data.screenCount : 1
+      });
+    });
+  }
+
+  if (handlers.onPencilHover) {
+    attach('pencilHover', (data) => {
+      const rawPhase = data?.phase;
+      const phase: NativePencilHoverEvent['phase'] =
+        rawPhase === 'began' || rawPhase === 'moved' || rawPhase === 'ended' ? rawPhase : 'moved';
+      handlers.onPencilHover?.({
+        x: typeof data?.x === 'number' ? data.x : 0,
+        y: typeof data?.y === 'number' ? data.y : 0,
+        phase,
+        zOffset: typeof data?.zOffset === 'number' ? data.zOffset : 0
+      });
     });
   }
 

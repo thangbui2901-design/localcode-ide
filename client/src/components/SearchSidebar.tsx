@@ -11,7 +11,7 @@ interface SearchSidebarProps {
   isOverlay?: boolean;
 }
 
-export const SearchSidebar: React.FC<SearchSidebarProps> = ({
+export const SearchSidebar: React.FC<SearchSidebarProps> = React.memo(({
   files,
   onJump,
   onCloseMobile
@@ -152,4 +152,6 @@ export const SearchSidebar: React.FC<SearchSidebarProps> = ({
       </div>
     </div>
   );
-};
+});
+
+export default SearchSidebar;

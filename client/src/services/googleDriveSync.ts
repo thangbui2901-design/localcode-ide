@@ -11,6 +11,11 @@
  *  - Safe Trash (`trashed: true`) instead of irreversible deletion
  */
 
+import {
+  isNativeIpadBridgeAvailable,
+  startNativeWebAuthSession
+} from '../utils/nativeIpadBridge';
+
 const GDRIVE_CONFIG_KEY = 'codeide_gdrive_config_v1';
 const GDRIVE_SESSION_KEY = 'codeide_gdrive_session_v1';
 
@@ -113,6 +118,7 @@ export interface AppDriveFolderTree {
   wallpapersId: string;
   snapshotsId: string;
   projectsId: string;
+  quickDropId: string;
 }
 
 export type DriveProgressCallback = (
@@ -290,6 +296,119 @@ export async function fetchDriveAccountAbout(accessToken: string): Promise<{
   };
 }
 
+function base64UrlEncode(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function createPkceVerifierAndChallenge(): Promise<{ verifier: string; challenge: string }> {
+  const rand = new Uint8Array(32);
+  crypto.getRandomValues(rand);
+  const verifier = base64UrlEncode(rand);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  const challenge = base64UrlEncode(new Uint8Array(digest));
+  return { verifier, challenge };
+}
+
+async function signInWithNativeAppleWebAuth(
+  cleanId: string,
+  scope: string,
+  forcePrompt: boolean,
+  loginHint?: string
+): Promise<{ accessToken: string; expiresIn: number; scope: string }> {
+  const isGoogleClientId = cleanId.endsWith('.apps.googleusercontent.com');
+  const reversedScheme = isGoogleClientId
+    ? `com.googleusercontent.apps.${cleanId.slice(0, -'.apps.googleusercontent.com'.length)}`
+    : 'com.localcode.ide';
+  const redirectUri = `${reversedScheme}:/oauth2redirect`;
+
+  const { verifier, challenge } = await createPkceVerifierAndChallenge();
+  const stateBytes = new Uint8Array(12);
+  crypto.getRandomValues(stateBytes);
+  const state = base64UrlEncode(stateBytes);
+
+  const authParams = new URLSearchParams({
+    client_id: cleanId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    state,
+    ...(forcePrompt ? { prompt: 'consent select_account' } : {}),
+    ...(loginHint && !forcePrompt ? { login_hint: loginHint } : {})
+  });
+
+  const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?${authParams.toString()}`;
+  const res = await startNativeWebAuthSession({
+    url: authUrl,
+    callbackScheme: reversedScheme,
+    preferEphemeral: false
+  });
+
+  if (!res || res.cancelled || !res.callbackUrl) {
+    throw new Error('Bạn đã đóng cửa sổ đăng nhập Google.');
+  }
+
+  const parsedUrl = new URL(res.callbackUrl);
+  const queryParams = parsedUrl.searchParams;
+  const hashParams = new URLSearchParams(parsedUrl.hash.replace(/^#/, ''));
+
+  const oauthErr = queryParams.get('error') || hashParams.get('error');
+  if (oauthErr) {
+    throw new Error(
+      queryParams.get('error_description') ||
+        hashParams.get('error_description') ||
+        `Google OAuth trả về lỗi: ${oauthErr}`
+    );
+  }
+
+  // Direct implicit token fallback if ever returned in hash
+  const hashToken = hashParams.get('access_token');
+  if (hashToken) {
+    return {
+      accessToken: hashToken,
+      expiresIn: Number(hashParams.get('expires_in')) || 3500,
+      scope: hashParams.get('scope') || scope
+    };
+  }
+
+  const code = queryParams.get('code');
+  const returnedState = queryParams.get('state');
+  if (!code || (returnedState && returnedState !== state)) {
+    throw new Error('Không nhận được mã xác thực hợp lệ từ Google OAuth.');
+  }
+
+  // Exchange PKCE code for access token directly with Google OAuth2 token endpoint (no client_secret needed for iOS Client IDs)
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: cleanId,
+      code,
+      code_verifier: verifier,
+      grant_type: 'authorization_code',
+      redirect_uri: redirectUri
+    }).toString()
+  });
+
+  const tokenData = await tokenRes.json().catch(() => ({}));
+  if (!tokenRes.ok || !tokenData?.access_token) {
+    throw new Error(
+      tokenData?.error_description ||
+        tokenData?.error ||
+        'Không đổi được Access Token — trên iOS/iPadOS hãy dùng OAuth Client ID loại iOS.'
+    );
+  }
+
+  return {
+    accessToken: String(tokenData.access_token),
+    expiresIn: Number(tokenData.expires_in) || 3500,
+    scope: typeof tokenData.scope === 'string' ? tokenData.scope : scope
+  };
+}
+
 export async function signInWithGoogleDrive(
   clientId: string,
   readWholeDrive: boolean,
@@ -300,81 +419,87 @@ export async function signInWithGoogleDrive(
   if (!cleanId) {
     throw new Error('Hãy nhập Google OAuth Client ID trước khi đăng nhập.');
   }
-  await loadGoogleIdentityScript();
 
   const scope = readWholeDrive
     ? 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly'
     : 'https://www.googleapis.com/auth/drive.file';
 
-  const win = window as unknown as {
-    google?: {
-      accounts?: {
-        oauth2?: {
-          initTokenClient: (cfg: {
-            client_id: string;
-            scope: string;
-            hint?: string;
-            callback: (resp: {
-              access_token?: string;
-              expires_in?: number;
-              scope?: string;
-              error?: string;
-              error_description?: string;
-            }) => void;
-            error_callback?: (err: { type?: string; message?: string }) => void;
-          }) => { requestAccessToken: (opts?: { prompt?: string; hint?: string }) => void };
+  const cleanHint = loginHint?.trim() || undefined;
+  let tokenResp: { accessToken: string; expiresIn: number; scope: string };
+
+  if (isNativeIpadBridgeAvailable()) {
+    tokenResp = await signInWithNativeAppleWebAuth(cleanId, scope, forcePrompt, cleanHint);
+  } else {
+    await loadGoogleIdentityScript();
+
+    const win = window as unknown as {
+      google?: {
+        accounts?: {
+          oauth2?: {
+            initTokenClient: (cfg: {
+              client_id: string;
+              scope: string;
+              hint?: string;
+              callback: (resp: {
+                access_token?: string;
+                expires_in?: number;
+                scope?: string;
+                error?: string;
+                error_description?: string;
+              }) => void;
+              error_callback?: (err: { type?: string; message?: string }) => void;
+            }) => { requestAccessToken: (opts?: { prompt?: string; hint?: string }) => void };
+          };
         };
       };
     };
-  };
 
-  if (!win.google?.accounts?.oauth2?.initTokenClient) {
-    throw new Error('Google Identity Services chưa sẵn sàng trên trình duyệt này.');
-  }
-
-  const cleanHint = loginHint?.trim() || undefined;
-
-  const tokenResp = await new Promise<{ accessToken: string; expiresIn: number; scope: string }>(
-    (resolve, reject) => {
-      let settled = false;
-      const tokenClient = win.google!.accounts!.oauth2!.initTokenClient({
-        client_id: cleanId,
-        scope,
-        ...(cleanHint && !forcePrompt ? { hint: cleanHint } : {}),
-        callback: (resp) => {
-          if (settled) return;
-          settled = true;
-          if (resp.error || !resp.access_token) {
-            reject(new Error(resp.error_description || resp.error || 'Đăng nhập Google thất bại hoặc bị hủy.'));
-            return;
-          }
-          resolve({
-            accessToken: resp.access_token,
-            expiresIn: Number(resp.expires_in) || 3500,
-            scope: resp.scope || scope
-          });
-        },
-        error_callback: (err) => {
-          if (settled) return;
-          settled = true;
-          if (err?.type === 'popup_closed') {
-            reject(new Error('Bạn đã đóng cửa sổ đăng nhập Google.'));
-          } else if (err?.type === 'popup_failed_to_open') {
-            reject(
-              new Error('Trình duyệt đã chặn cửa sổ popup đăng nhập Google — hãy cho phép Pop-up rồi thử lại.')
-            );
-          } else {
-            reject(new Error(err?.message || 'Lỗi xác thực Google OAuth2.'));
-          }
-        }
-      });
-
-      tokenClient.requestAccessToken({
-        prompt: forcePrompt ? 'consent select_account' : '',
-        ...(cleanHint && !forcePrompt ? { hint: cleanHint } : {})
-      });
+    if (!win.google?.accounts?.oauth2?.initTokenClient) {
+      throw new Error('Google Identity Services chưa sẵn sàng trên trình duyệt này.');
     }
-  );
+
+    tokenResp = await new Promise<{ accessToken: string; expiresIn: number; scope: string }>(
+      (resolve, reject) => {
+        let settled = false;
+        const tokenClient = win.google!.accounts!.oauth2!.initTokenClient({
+          client_id: cleanId,
+          scope,
+          ...(cleanHint && !forcePrompt ? { hint: cleanHint } : {}),
+          callback: (resp) => {
+            if (settled) return;
+            settled = true;
+            if (resp.error || !resp.access_token) {
+              reject(new Error(resp.error_description || resp.error || 'Đăng nhập Google thất bại hoặc bị hủy.'));
+              return;
+            }
+            resolve({
+              accessToken: resp.access_token,
+              expiresIn: Number(resp.expires_in) || 3500,
+              scope: resp.scope || scope
+            });
+          },
+          error_callback: (err) => {
+            if (settled) return;
+            settled = true;
+            if (err?.type === 'popup_closed') {
+              reject(new Error('Bạn đã đóng cửa sổ đăng nhập Google.'));
+            } else if (err?.type === 'popup_failed_to_open') {
+              reject(
+                new Error('Trình duyệt đã chặn cửa sổ popup đăng nhập Google — hãy cho phép Pop-up rồi thử lại.')
+              );
+            } else {
+              reject(new Error(err?.message || 'Lỗi xác thực Google OAuth2.'));
+            }
+          }
+        });
+
+        tokenClient.requestAccessToken({
+          prompt: forcePrompt ? 'consent select_account' : '',
+          ...(cleanHint && !forcePrompt ? { hint: cleanHint } : {})
+        });
+      }
+    );
+  }
 
   const session: GoogleDriveSession = {
     accessToken: tokenResp.accessToken,
@@ -507,20 +632,23 @@ export async function ensureAppDriveFolders(accessToken: string): Promise<AppDri
   inFlightFolderTree = (async () => {
     try {
       const rootId = await findOrCreateFolder(accessToken, 'CodeWithYou-IDE');
-      const [backupsId, datasetsId, wallpapersId, snapshotsId, projectsId] = await Promise.all([
-        findOrCreateFolder(accessToken, 'Backups', rootId),
-        findOrCreateFolder(accessToken, 'Datasets', rootId),
-        findOrCreateFolder(accessToken, 'Wallpapers', rootId),
-        findOrCreateFolder(accessToken, 'Snapshots', rootId),
-        findOrCreateFolder(accessToken, 'Projects', rootId)
-      ]);
+      const [backupsId, datasetsId, wallpapersId, snapshotsId, projectsId, quickDropId] =
+        await Promise.all([
+          findOrCreateFolder(accessToken, 'Backups', rootId),
+          findOrCreateFolder(accessToken, 'Datasets', rootId),
+          findOrCreateFolder(accessToken, 'Wallpapers', rootId),
+          findOrCreateFolder(accessToken, 'Snapshots', rootId),
+          findOrCreateFolder(accessToken, 'Projects', rootId),
+          findOrCreateFolder(accessToken, 'QuickDrop', rootId)
+        ]);
       const tree: AppDriveFolderTree = {
         rootId,
         backupsId,
         datasetsId,
         wallpapersId,
         snapshotsId,
-        projectsId
+        projectsId,
+        quickDropId
       };
       cachedFolderTree = { tokenPrefix: prefix, tree };
       return tree;
@@ -775,8 +903,8 @@ async function uploadResumable(
   signal?: AbortSignal
 ): Promise<Record<string, unknown>> {
   const initUrl = existingFileId
-    ? `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(existingFileId)}?uploadType=resumable&fields=id,name,mimeType,size,modifiedTime`
-    : `${DRIVE_UPLOAD_BASE}/files?uploadType=resumable&fields=id,name,mimeType,size,modifiedTime`;
+    ? `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(existingFileId)}?uploadType=resumable&fields=id,name,mimeType,size,modifiedTime,webViewLink`
+    : `${DRIVE_UPLOAD_BASE}/files?uploadType=resumable&fields=id,name,mimeType,size,modifiedTime,webViewLink`;
 
   const initRes = await fetch(initUrl, {
     method: existingFileId ? 'PATCH' : 'POST',
@@ -909,8 +1037,8 @@ export async function uploadToGoogleDrive(
     ]);
 
     const url = params.existingFileId
-      ? `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(params.existingFileId)}?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime`
-      : `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime`;
+      ? `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(params.existingFileId)}?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink`
+      : `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink`;
 
     f = await uploadMultipartWithProgress(
       accessToken,
@@ -923,12 +1051,19 @@ export async function uploadToGoogleDrive(
     );
   }
 
+  const uploadedId = String(f.id || params.existingFileId || '');
   return {
-    id: String(f.id || params.existingFileId || ''),
+    id: uploadedId,
     name: String(f.name || params.name),
     mimeType: String(f.mimeType || safeMime),
     size: f.size !== undefined ? Number(f.size) : bodyBlob.size,
-    modifiedTime: typeof f.modifiedTime === 'string' ? f.modifiedTime : new Date().toISOString()
+    modifiedTime: typeof f.modifiedTime === 'string' ? f.modifiedTime : new Date().toISOString(),
+    webViewLink:
+      typeof f.webViewLink === 'string'
+        ? f.webViewLink
+        : uploadedId
+          ? `https://drive.google.com/file/d/${uploadedId}/view`
+          : undefined
   };
 }
 

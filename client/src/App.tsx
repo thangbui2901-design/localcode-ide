@@ -9,7 +9,8 @@ import React, {
   useRef,
   useState
 } from 'react';
-import * as monaco from 'monaco-editor';
+import type * as monaco from 'monaco-editor';
+import { getLoadedMonaco, onMonacoReady } from './utils/monacoRuntime';
 import { FileTypeIcon } from './components/FileTypeIcon';
 import {
   Play,
@@ -49,7 +50,9 @@ import {
   Activity,
   Terminal,
   Database,
-  Globe
+  Globe,
+  FilePlus,
+  Trash2
 } from 'lucide-react';
 import { GitHubLogo } from './components/GitHubLogo';
 import { GoogleDriveLogo } from './components/GoogleDriveLogo';
@@ -105,9 +108,8 @@ import {
 } from './services/sessionPersistence';
 import { ExplorerSidebar } from './components/ExplorerSidebar';
 import { SearchSidebar } from './components/SearchSidebar';
-import { CodeEditor, EditorCodeSelection } from './components/CodeEditor';
+import type { EditorCodeSelection } from './components/CodeEditor';
 import { BottomPanel, TerminalChunk } from './components/BottomPanel';
-import { SqlStudioPane } from './components/SqlStudioPane';
 import { StatusBar } from './components/StatusBar';
 import { CustomSelect } from './components/CustomSelect';
 import { MobileCodingToolbar } from './components/MobileCodingToolbar';
@@ -115,18 +117,45 @@ import { MobileNav, MobileTab } from './components/MobileNav';
 import { HeaderTimer } from './components/HeaderTimer';
 import { QuickThemePicker } from './components/QuickThemePicker';
 import { FloatingToast, ToastItem, ToastTone } from './components/FloatingToast';
-import { DynamicIslandLive } from './components/DynamicIslandLive';
+import {
+  DynamicIslandLive,
+  INTERNAL_WORKSPACE_DRAG_MIME,
+  IslandDragPayload,
+  IslandDriveUploadState,
+  IslandDropSlot,
+  IslandShelfItem
+} from './components/DynamicIslandLive';
+import {
+  ensureAppDriveFolders,
+  isAbortError as isDriveAbortError,
+  isDriveAuthError,
+  loadGoogleDriveSession,
+  uploadToGoogleDrive
+} from './services/googleDriveSync';
+import { useFocusTimerActive } from './utils/focusTimerStore';
+import { cursorPosActions } from './utils/cursorPosStore';
+import { islandDragActions, useIslandDragActive } from './utils/islandDragStore';
+import { islandLiveActions, useIslandLive } from './utils/islandLiveStore';
 import { FloatingPipWindow } from './components/FloatingPipWindow';
 import { HeroMorphOverlay, HeroMorphSnapshot } from './components/HeroMorphOverlay';
 import { HomeScreen, NewProjectTemplate, QuickStartKind } from './components/HomeScreen';
-import { CommandPalette, PaletteCommand, PaletteIcons } from './components/CommandPalette';
+import type { PaletteCommand } from './components/CommandPalette';
 import { SplashScreen } from './components/SplashScreen';
-import { OutlinePanel, extractOutlineSymbols } from './components/ipad/OutlinePanel';
+import { OutlinePanel, ActiveBreadcrumbSymbolPill } from './components/ipad/OutlinePanel';
 import { DropZoneOverlay } from './components/ipad/DropZoneOverlay';
 import { LeftActivityPill } from './components/ipad/LeftActivityPill';
 import { IpadRightTool } from './components/ipad/IpadFloatingDock';
 
-// Tải lười (Code-Splitting) các panel/modal phụ để khởi động nhẹ & tiết kiệm RAM trên iOS/iPadOS
+// Tải lười (Code-Splitting) Monaco Editor, SQL Studio, Spotlight & các panel/modal phụ để khởi động siêu nhẹ & tiết kiệm RAM trên iOS/iPadOS
+const CodeEditor = lazy(() =>
+  import('./components/CodeEditor').then((m) => ({ default: m.CodeEditor }))
+);
+const SqlStudioPane = lazy(() =>
+  import('./components/SqlStudioPane').then((m) => ({ default: m.SqlStudioPane }))
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
@@ -238,16 +267,21 @@ import {
 import {
   KEYCHAIN_KEYS,
   NativeBiometricStatus,
+  NativeDroppedFile,
   NativeIncomingFile,
   NativeLinkedFolderInfo,
   NativeSpotlightOpenEvent,
   authenticateNativeBiometric,
+  cancelNativeLocalNotifications,
   configureNativeKeyboardBar,
   consumePendingIncomingFiles,
   consumePendingQuickAction,
   consumePendingSpotlightItem,
   getNativeBiometricStatus,
+  getNativeDisplayEnvironment,
+  getNativeHardwareKeyboardStatus,
   getNativeLinkedFolderInfo,
+  getNativeNetworkStatus,
   indexNativeWorkspaceSpotlight,
   isBiometricAppLockEnabled,
   isNativeIpadBridgeAvailable,
@@ -258,9 +292,13 @@ import {
   pullFilesFromNativeFolder,
   pushFilesToNativeFolder,
   registerNativeKeyCommands,
+  scheduleNativeLocalNotification,
   setNativeKeepAwake,
   shareBlobNative,
   subscribeNativeAppLaunchEvents,
+  subscribeNativeDropHover,
+  subscribeNativeDroppedFiles,
+  subscribeNativeHardwareAndSystemEvents,
   subscribeNativeKeyboardEvents,
   subscribeNativeSpotlightAndLifecycle,
   unlinkNativeWorkspaceFolder
@@ -270,10 +308,83 @@ import { UI_THEMES, UiThemeId, getThemeById } from './utils/themes';
 export type { UiThemeId };
 export type UiDensity = 'bento' | 'compact';
 
+interface HeaderSpotlightPillProps {
+  occupiedBase: boolean;
+  activeSeason: 'none' | 'christmas' | 'tet';
+  activeFilePath?: string;
+  placeholder: string;
+  title: string;
+  seasonTitle: string;
+  onOpen: () => void;
+}
+
+/**
+ * Isolated center Spotlight search pill that subscribes directly to `useIslandDragActive()`
+ * so starting/ending a drag NEVER triggers a 10,500-line App.tsx re-render.
+ */
+const HeaderSpotlightPill: React.FC<HeaderSpotlightPillProps> = React.memo(
+  ({ occupiedBase, activeSeason, activeFilePath, placeholder, title, seasonTitle, onOpen }) => {
+    const isDragging = useIslandDragActive();
+    const hidden = occupiedBase || isDragging;
+    const isApplePlatform =
+      typeof navigator !== 'undefined' &&
+      /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+
+    return (
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-hidden={hidden || undefined}
+        tabIndex={hidden ? -1 : 0}
+        style={{
+          backgroundColor: 'var(--bg-panel)',
+          boxShadow:
+            activeSeason === 'christmas'
+              ? 'var(--shadow-card), inset 0 1px 0 rgba(186, 230, 253, 0.24)'
+              : activeSeason === 'tet'
+                ? 'var(--shadow-card), inset 0 1px 0 rgba(251, 191, 36, 0.28)'
+                : 'var(--shadow-card)',
+          color: 'var(--text-secondary)',
+          opacity: hidden ? 0 : 1,
+          transform: hidden ? 'translate3d(0, -6px, 0) scale(0.92)' : 'translate3d(0, 0, 0) scale(1)',
+          pointerEvents: hidden ? 'none' : 'auto',
+          transition: hidden
+            ? 'opacity 0.16s cubic-bezier(0.32, 0.72, 0, 1), transform 0.24s cubic-bezier(0.32, 0.72, 0, 1)'
+            : 'opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.06s, transform 0.4s cubic-bezier(0.22, 1, 0.36, 1) 0.04s, background-color 0.2s ease',
+          willChange: 'transform, opacity'
+        }}
+        className="liquid-glass-surface vscode-chrome-pill relative z-10 hidden sm:flex flex-1 max-w-md h-9 px-3.5 rounded-full items-center justify-between gap-2 text-xs hover:bg-[var(--bg-panel-alt)] min-w-0"
+        title={title}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <Search size={13} className="shrink-0 opacity-70" />
+          <span className="truncate font-normal opacity-85" style={{ color: 'var(--text-primary)' }}>
+            {activeFilePath || placeholder}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {activeSeason !== 'none' && (
+            <span aria-hidden="true" className="text-[11px] leading-none opacity-85" title={seasonTitle}>
+              {activeSeason === 'christmas' ? '❄️' : '🌸'}
+            </span>
+          )}
+          <kbd
+            style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
+            className="px-2 py-0.5 rounded-full font-mono text-[10px] shrink-0"
+          >
+            {isApplePlatform ? '⌘P' : 'Ctrl+P'}
+          </kbd>
+        </div>
+      </button>
+    );
+  }
+);
+
 function getAllMonacoNamespaces(): Array<typeof monaco> {
   const namespaces: Array<typeof monaco> = [];
-  if (monaco?.languages && monaco?.editor) {
-    namespaces.push(monaco);
+  const loaded = getLoadedMonaco();
+  if (loaded?.languages && loaded?.editor) {
+    namespaces.push(loaded);
   }
   if (typeof window !== 'undefined') {
     const winMonaco = (window as any).monaco;
@@ -658,7 +769,7 @@ export default function App() {
         prev.theme === meta.monacoTheme ? prev : { ...prev, theme: meta.monacoTheme }
       );
 
-      if (lastAppliedMonacoKeyRef.current !== themeId) {
+      if (lastAppliedMonacoKeyRef.current !== themeId && getAllMonacoNamespaces().length > 0) {
         applyMonacoThemeForUi(themeId);
         lastAppliedMonacoKeyRef.current = themeId;
       }
@@ -681,7 +792,7 @@ export default function App() {
           // Siêu nhẹ (< 0.5ms): chỉ đổi attribute CSS biến màu (KHÔNG chạy flushSync re-render 4.500 dòng App.tsx!)
           document.documentElement.setAttribute('data-ui-theme', nextTheme);
 
-          if (!showHomeScreen) {
+          if (!showHomeScreen && getAllMonacoNamespaces().length > 0) {
             applyMonacoThemeForUi(nextTheme);
             lastAppliedMonacoKeyRef.current = nextTheme;
           }
@@ -798,21 +909,22 @@ export default function App() {
 
   useEffect(() => {
     const syncAllMonaco = (force = false) => {
+      const namespaces = getAllMonacoNamespaces();
+      if (namespaces.length === 0) return;
       if (!force && (isThemeRipplingRef.current || lastAppliedMonacoKeyRef.current === uiTheme)) return;
       ensureBuiltInIntelliSense();
       applyMonacoThemeForUi(uiTheme);
       lastAppliedMonacoKeyRef.current = uiTheme;
-      getAllMonacoNamespaces().forEach((m) => {
+      namespaces.forEach((m) => {
         m.editor.getEditors().forEach((ed) => applyEnhancedEditorBehavior(ed));
       });
       if (primaryEditorRef.current) applyEnhancedEditorBehavior(primaryEditorRef.current);
       if (secondaryEditorRef.current) applyEnhancedEditorBehavior(secondaryEditorRef.current);
     };
 
-    syncAllMonaco(false);
-
     const disposables: monaco.IDisposable[] = [];
-    getAllMonacoNamespaces().forEach((m) => {
+    const unsubMonaco = onMonacoReady((m) => {
+      syncAllMonaco(true);
       disposables.push(
         m.editor.onDidCreateEditor((ed) => {
           syncAllMonaco(true);
@@ -822,9 +934,34 @@ export default function App() {
     });
 
     return () => {
+      unsubMonaco();
       disposables.forEach((d) => d.dispose());
     };
   }, [uiTheme]);
+
+  // Pre-warm lazy CodeEditor + Monaco chunk quietly during idle time AFTER initial paint
+  useEffect(() => {
+    let cancelled = false;
+    const warm = () => {
+      if (cancelled) return;
+      void import('./components/CodeEditor');
+    };
+    const ric = (window as any).requestIdleCallback as
+      | ((cb: () => void, opts?: { timeout: number }) => number)
+      | undefined;
+    if (typeof ric === 'function') {
+      const id = ric(warm, { timeout: 1800 });
+      return () => {
+        cancelled = true;
+        (window as any).cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(warm, 900);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   // Đồng bộ Con trỏ phát sáng & Chế độ Kính mờ lên <html>
   useEffect(() => {
@@ -925,7 +1062,6 @@ export default function App() {
   const [previewHtmlPath, setPreviewHtmlPath] = useState<string | null>(null);
   const [liveRevision, setLiveRevision] = useState(0);
 
-  const [cursor, setCursor] = useState({ line: 1, column: 1 });
   const [activeLineCount, setActiveLineCount] = useState<number>(1);
   const [sidebarView, setSidebarView] = useState<'explorer' | 'search' | 'outline' | null>('explorer');
   const [bottomOpen, setBottomOpen] = useState(true);
@@ -1211,7 +1347,13 @@ export default function App() {
       cancelled = true;
     };
   }, []);
-  const [isDragOverWorkspace, setIsDragOverWorkspace] = useState(false);
+  const hasActiveFocusTimer = useFocusTimerActive();
+  const { aiActivity: liveAiActivity, syncActivity: liveSyncActivity } = useIslandLive();
+  const internalDragPathRef = useRef<string | null>(null);
+  const [islandDriveUpload, setIslandDriveUpload] = useState<IslandDriveUploadState | null>(null);
+  const islandDriveAbortRef = useRef<AbortController | null>(null);
+  const islandDriveDismissTimerRef = useRef<number | null>(null);
+  const [shelfItems, setShelfItems] = useState<IslandShelfItem[]>([]);
   const [requestedConsoleTab, setRequestedConsoleTab] = useState<{
     tab: 'terminal' | 'input' | 'tests' | 'problems';
     seq: number;
@@ -1952,8 +2094,9 @@ export default function App() {
     if (!activeFile || activeFile.language !== 'javascript') {
       setEslintFixableCount(0);
       const model = activeEditorRef.current?.getModel();
-      if (model) {
-        monaco.editor.setModelMarkers(model, 'eslint', []);
+      const loadedMonaco = getLoadedMonaco();
+      if (model && loadedMonaco) {
+        loadedMonaco.editor.setModelMarkers(model, 'eslint', []);
       }
       return;
     }
@@ -1969,8 +2112,9 @@ export default function App() {
 
         const editor = activeEditorRef.current;
         const model = editor?.getModel();
-        if (model) {
-          monaco.editor.setModelMarkers(
+        const loadedMonaco = getLoadedMonaco();
+        if (model && loadedMonaco) {
+          loadedMonaco.editor.setModelMarkers(
             model,
             'eslint',
             res.diagnostics.map((d) => ({
@@ -1981,8 +2125,8 @@ export default function App() {
               message: d.message,
               severity:
                 d.severity === 'error'
-                  ? monaco.MarkerSeverity.Error
-                  : monaco.MarkerSeverity.Warning,
+                  ? loadedMonaco.MarkerSeverity.Error
+                  : loadedMonaco.MarkerSeverity.Warning,
               source: 'ESLint'
             }))
           );
@@ -2405,9 +2549,10 @@ export default function App() {
 
       // Đẩy gạch chân đỏ/vàng trực tiếp vào Monaco Editor đang mở
       const activeModel = activeEditorRef.current?.getModel();
-      if (activeModel) {
+      const loadedMonaco = getLoadedMonaco();
+      if (activeModel && loadedMonaco) {
         const activeDiags = grouped.get(targetFile.uri) || [];
-        monaco.editor.setModelMarkers(
+        loadedMonaco.editor.setModelMarkers(
           activeModel,
           'cpp-compiler',
           activeDiags.map((d) => ({
@@ -2418,8 +2563,8 @@ export default function App() {
             message: d.message,
             severity:
               d.severity === 'error'
-                ? monaco.MarkerSeverity.Error
-                : monaco.MarkerSeverity.Warning,
+                ? loadedMonaco.MarkerSeverity.Error
+                : loadedMonaco.MarkerSeverity.Warning,
             source: d.source || 'C/C++'
           }))
         );
@@ -2431,18 +2576,19 @@ export default function App() {
   // Xóa gạch chân lỗi biên dịch cũ khi chuyển sang tệp khác
   useEffect(() => {
     const model = activeEditorRef.current?.getModel();
-    if (!model || !activeFile) return;
+    const loadedMonaco = getLoadedMonaco();
+    if (!model || !activeFile || !loadedMonaco) return;
     if (
       activeFile.language !== 'cpp' &&
       activeFile.language !== 'c' &&
       activeFile.language !== 'java' &&
       activeFile.language !== 'csharp'
     ) {
-      monaco.editor.setModelMarkers(model, 'cpp-compiler', []);
+      loadedMonaco.editor.setModelMarkers(model, 'cpp-compiler', []);
       return;
     }
     const existing = diagnosticsMap[activeFile.uri] || [];
-    monaco.editor.setModelMarkers(
+    loadedMonaco.editor.setModelMarkers(
       model,
       'cpp-compiler',
       existing.map((d) => ({
@@ -2453,8 +2599,8 @@ export default function App() {
         message: d.message,
         severity:
           d.severity === 'error'
-            ? monaco.MarkerSeverity.Error
-            : monaco.MarkerSeverity.Warning,
+            ? loadedMonaco.MarkerSeverity.Error
+            : loadedMonaco.MarkerSeverity.Warning,
         source: d.source || 'C/C++'
       }))
     );
@@ -3739,6 +3885,7 @@ export default function App() {
       appendContestHistory(finished);
       setActiveContest(null);
       setContestScorecard(finished);
+      void cancelNativeLocalNotifications(['cwy_contest_5min', 'cwy_contest_done']);
       const solvedAny = finished.problems.some((p) => p.solved);
       if (solvedAny) {
         hapticCelebration();
@@ -4065,6 +4212,30 @@ export default function App() {
     setContestScorecard(null);
     setActiveContest(session);
     setContestNowMs(session.startedAt);
+    void cancelNativeLocalNotifications(['cwy_contest_5min', 'cwy_contest_done']).then(() => {
+      if (session.durationSec > 300) {
+        void scheduleNativeLocalNotification({
+          id: 'cwy_contest_5min',
+          title: pick('Còn 5 phút thi thử DSA', '5 Minutes Left in DSA Contest'),
+          body: pick(
+            `${session.titleVi}: Hãy kiểm tra lại các test và nộp bài đúng giờ!`,
+            `${session.titleEn}: Review your solutions and submit in time!`
+          ),
+          delaySeconds: session.durationSec - 300,
+          sound: true
+        });
+      }
+      void scheduleNativeLocalNotification({
+        id: 'cwy_contest_done',
+        title: pick('Hết giờ thi thử DSA!', 'DSA Contest Time Up!'),
+        body: pick(
+          `Đã kết thúc ${session.titleVi}. Mở app để xem bảng điểm xếp hạng.`,
+          `${session.titleEn} has ended. Open the app to view your scorecard.`
+        ),
+        delaySeconds: session.durationSec,
+        sound: true
+      });
+    });
     if (examLockEnabled) {
       setMobileAiOpen(false);
       setIpadRightTool((cur) => (cur === 'ai' ? null : cur));
@@ -5200,33 +5371,678 @@ export default function App() {
     ed.focus();
   }, []);
 
-  // ===== iPadOS Split View Drag & Drop Files / Code Snippets =====
+  // ===== iPadOS Split View Drag & Drop Files / Code Snippets + Multi-Drop Dynamic Island =====
+  const guessMimeFromName = useCallback((name: string, fallback = 'application/octet-stream'): string => {
+    const lower = name.toLowerCase();
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.svg')) return 'image/svg+xml';
+    if (lower.endsWith('.pptx')) return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    if (lower.endsWith('.docx')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    if (lower.endsWith('.xlsx')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    if (lower.endsWith('.zip')) return 'application/zip';
+    if (lower.endsWith('.sqlite') || lower.endsWith('.db') || lower.endsWith('.sqlite3')) {
+      return 'application/x-sqlite3';
+    }
+    if (lower.endsWith('.json')) return 'application/json';
+    if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'text/html';
+    if (lower.endsWith('.css')) return 'text/css';
+    if (/\.(?:c|cpp|cc|cxx|h|hpp|py|java|cs|sql|js|mjs|jsx|ts|tsx|md|txt|csv|in|inp|out|xml|log)$/i.test(lower)) {
+      return 'text/plain; charset=utf-8';
+    }
+    return fallback;
+  }, []);
+
+  const resolveWorkspacePathToFile = useCallback(
+    (wsPath: string): File | null => {
+      const target = filesRef.current.find((f) => f.path === wsPath);
+      if (!target) return null;
+      const content = liveContentMapRef.current[target.path] ?? target.content;
+      const mime = guessMimeFromName(target.name, target.language === 'asset' ? 'application/octet-stream' : 'text/plain');
+      if (content.startsWith('data:') && content.includes(';base64,')) {
+        try {
+          const [metaPart, b64] = content.split(';base64,');
+          const dataMime = metaPart.replace(/^data:/, '') || mime;
+          const bin = atob(b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return new File([bytes], target.name, { type: dataMime, lastModified: Date.now() });
+        } catch {
+          // Fall through to UTF-8
+        }
+      }
+      return new File([content], target.name, { type: mime, lastModified: Date.now() });
+    },
+    [guessMimeFromName]
+  );
+
+  const scheduleIslandDriveDismiss = useCallback((delayMs: number) => {
+    if (islandDriveDismissTimerRef.current) {
+      window.clearTimeout(islandDriveDismissTimerRef.current);
+      islandDriveDismissTimerRef.current = null;
+    }
+    islandDriveDismissTimerRef.current = window.setTimeout(() => {
+      islandDriveDismissTimerRef.current = null;
+      setIslandDriveUpload(null);
+    }, delayMs);
+  }, []);
+
+  const appendItemsToDropShelf = useCallback(
+    (entries: Array<{ name: string; file?: File; textContent?: string; workspacePath?: string }>, silent = false) => {
+      if (entries.length === 0) return;
+      setShelfItems((prev) => {
+        const next = [...prev];
+        for (const e of entries) {
+          if (e.workspacePath && next.some((x) => x.workspacePath === e.workspacePath)) {
+            continue;
+          }
+          const mimeType = e.file?.type || guessMimeFromName(e.name);
+          const size = e.file?.size ?? (e.textContent ? new TextEncoder().encode(e.textContent).length : 0);
+          next.unshift({
+            id: `shelf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            name: e.name,
+            size,
+            mimeType,
+            file: e.file,
+            textContent: e.textContent,
+            workspacePath: e.workspacePath,
+            addedAt: Date.now()
+          });
+        }
+        return next.slice(0, 8);
+      });
+      if (!silent) {
+        hapticSuccess();
+        showToast(
+          entries.length === 1
+            ? pick(`Đã ghim "${entries[0].name}" vào Kệ tạm`, `Pinned "${entries[0].name}" to Drop Shelf`)
+            : pick(`Đã ghim ${entries.length} tệp vào Kệ tạm`, `Pinned ${entries.length} files to Drop Shelf`),
+          'success'
+        );
+      }
+    },
+    [guessMimeFromName, pick, showToast]
+  );
+
+  const uploadFilesToDriveQuickDrop = useCallback(
+    async (
+      items: Array<{ name: string; file: File; workspacePath?: string }>,
+      clearShelfOnSuccess = false
+    ) => {
+      if (items.length === 0) return;
+      if (islandDriveDismissTimerRef.current) {
+        window.clearTimeout(islandDriveDismissTimerRef.current);
+        islandDriveDismissTimerRef.current = null;
+      }
+
+      const session = loadGoogleDriveSession();
+      if (!session) {
+        appendItemsToDropShelf(
+          items.map((it) => ({ name: it.name, file: it.file, workspacePath: it.workspacePath })),
+          true
+        );
+        hapticWarning();
+        setIslandDriveUpload({
+          status: 'auth-required',
+          fileName: items[0].name,
+          currentIndex: 0,
+          totalCount: items.length,
+          percent: 0
+        });
+        scheduleIslandDriveDismiss(9500);
+        return;
+      }
+
+      islandDriveAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      islandDriveAbortRef.current = ctrl;
+
+      setIslandDriveUpload({
+        status: 'uploading',
+        fileName: items[0].name,
+        currentIndex: 1,
+        totalCount: items.length,
+        percent: 4
+      });
+
+      try {
+        const tree = await ensureAppDriveFolders(session.accessToken);
+        const uploadedLinks: Array<{ name: string; url: string }> = [];
+
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          const mimeType = item.file.type || guessMimeFromName(item.name);
+          setIslandDriveUpload({
+            status: 'uploading',
+            fileName: item.name,
+            currentIndex: i + 1,
+            totalCount: items.length,
+            percent: Math.max(5, Math.round((i / items.length) * 100))
+          });
+
+          const uploaded = await uploadToGoogleDrive(session.accessToken, {
+            name: item.name,
+            mimeType,
+            body: item.file,
+            parentId: tree.quickDropId || tree.datasetsId,
+            signal: ctrl.signal,
+            onProgress: (_loaded, _total, pct) => {
+              const filePct = typeof pct === 'number' ? pct : 50;
+              const overall = Math.min(99, Math.round(((i + filePct / 100) / items.length) * 100));
+              setIslandDriveUpload({
+                status: 'uploading',
+                fileName: item.name,
+                currentIndex: i + 1,
+                totalCount: items.length,
+                percent: Math.max(4, overall)
+              });
+            }
+          });
+
+          const link =
+            uploaded.webViewLink ||
+            (uploaded.id ? `https://drive.google.com/file/d/${uploaded.id}/view` : '');
+          if (link) {
+            uploadedLinks.push({ name: uploaded.name || item.name, url: link });
+          }
+        }
+
+        if (clearShelfOnSuccess) {
+          setShelfItems([]);
+        }
+        hapticSuccess();
+        setIslandDriveUpload({
+          status: 'done',
+          fileName: items[0].name,
+          currentIndex: items.length,
+          totalCount: items.length,
+          percent: 100,
+          uploadedLinks
+        });
+        scheduleIslandDriveDismiss(8500);
+      } catch (err) {
+        if (isDriveAbortError(err)) {
+          setIslandDriveUpload(null);
+          showToast(pick('Đã hủy tải lên Google Drive', 'Cancelled Google Drive upload'), 'info');
+          return;
+        }
+        if (isDriveAuthError(err)) {
+          appendItemsToDropShelf(
+            items.map((it) => ({ name: it.name, file: it.file, workspacePath: it.workspacePath })),
+            true
+          );
+          hapticWarning();
+          setIslandDriveUpload({
+            status: 'auth-required',
+            fileName: items[0].name,
+            currentIndex: 0,
+            totalCount: items.length,
+            percent: 0
+          });
+          scheduleIslandDriveDismiss(9500);
+          return;
+        }
+        hapticError();
+        setIslandDriveUpload({
+          status: 'error',
+          fileName: items[0].name,
+          currentIndex: 0,
+          totalCount: items.length,
+          percent: 0,
+          errorMessage: err instanceof Error ? err.message : pick('Lỗi tải lên Drive', 'Upload failed')
+        });
+        scheduleIslandDriveDismiss(5500);
+      } finally {
+        if (islandDriveAbortRef.current === ctrl) {
+          islandDriveAbortRef.current = null;
+        }
+      }
+    },
+    [appendItemsToDropShelf, guessMimeFromName, pick, scheduleIslandDriveDismiss, showToast]
+  );
+
+  const handleDropFilesToAi = useCallback(
+    async (filesList: File[], droppedText?: string) => {
+      if (contestExamLocked) {
+        hapticWarning();
+        showToast(
+          pick('Đang trong giờ thi — Trợ lý AI tạm khóa tới khi nộp bài!', 'Contest active — AI is locked until you submit!'),
+          'info'
+        );
+        return;
+      }
+
+      const imageAttachments: NonNullable<AiAutoPromptRequest['attachedImages']> = [];
+      const textSnippets: string[] = [];
+
+      const readFileAsImageAttachment = (file: File) =>
+        new Promise<NonNullable<AiAutoPromptRequest['attachedImages']>[number] | null>((resolve) => {
+          const reader = new FileReader();
+          reader.onerror = () => resolve(null);
+          reader.onload = () => {
+            const dataUrl = String(reader.result || '');
+            if (!dataUrl.startsWith('data:')) {
+              resolve(null);
+              return;
+            }
+            const img = new Image();
+            img.onerror = () => {
+              const comma = dataUrl.indexOf(',');
+              resolve(
+                comma > 0
+                  ? {
+                      mimeType: file.type || 'image/jpeg',
+                      data: dataUrl.slice(comma + 1),
+                      previewUrl: dataUrl,
+                      thumbUrl: dataUrl,
+                      resolution: 'high'
+                    }
+                  : null
+              );
+            };
+            img.onload = () => {
+              const maxSide = 1400;
+              const scale = Math.min(1, maxSide / Math.max(1, img.width, img.height));
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, Math.round(img.width * scale));
+              canvas.height = Math.max(1, Math.round(img.height * scale));
+              const ctx = canvas.getContext('2d');
+              if (!ctx) {
+                resolve(null);
+                return;
+              }
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              const compressed = canvas.toDataURL('image/jpeg', 0.85);
+              const comma = compressed.indexOf(',');
+              resolve({
+                mimeType: 'image/jpeg',
+                data: compressed.slice(comma + 1),
+                previewUrl: compressed,
+                thumbUrl: compressed,
+                resolution: 'high'
+              });
+            };
+            img.src = dataUrl;
+          };
+          reader.readAsDataURL(file);
+        });
+
+      for (const file of filesList) {
+        const isImg =
+          file.type.startsWith('image/') ||
+          /\.(?:png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+        if (isImg) {
+          if (imageAttachments.length < 3) {
+            const att = await readFileAsImageAttachment(file);
+            if (att) imageAttachments.push(att);
+          }
+          continue;
+        }
+        if (textSnippets.length < 3 && file.size <= 512 * 1024) {
+          try {
+            const txt = (await file.text()).slice(0, 7000);
+            if (txt.trim()) {
+              const ext = file.name.split('.').pop()?.toLowerCase() || '';
+              textSnippets.push(`Tệp \`${file.name}\`:\n\`\`\`${ext}\n${txt}\n\`\`\``);
+            }
+          } catch {
+            // Skip unreadable binary
+          }
+        }
+      }
+
+      if (droppedText && droppedText.trim()) {
+        textSnippets.push(droppedText.trim().slice(0, 5000));
+      }
+
+      if (imageAttachments.length === 0 && textSnippets.length === 0) {
+        showToast(
+          pick('Hãy thả ảnh hoặc tệp mã nguồn/văn bản để gửi sang AI', 'Drop an image or code/text file for AI'),
+          'info'
+        );
+        return;
+      }
+
+      setShowHomeScreen(false);
+      if (breakpoint === 'mobile') {
+        setMobileTab('editor');
+        setMobileAiOpen(true);
+      } else {
+        setIpadRightTool('ai');
+      }
+
+      const prompt =
+        textSnippets.length > 0
+          ? `${pick('Hãy phân tích và hỗ trợ nội dung sau:', 'Please analyze and help with the following:')}\n\n${textSnippets.join('\n\n')}`
+          : pick(
+              'Hãy đọc và giải thích chi tiết đề bài / hình ảnh đính kèm này.',
+              'Please read and explain this attached problem / image.'
+            );
+
+      setAiAutoPrompt({
+        id: Date.now(),
+        prompt,
+        draftOnly: true,
+        includeCode: true,
+        includeConsole: false,
+        attachedImages: imageAttachments.length > 0 ? imageAttachments : undefined
+      });
+      hapticSuccess();
+      showToast(
+        pick('Đã đính kèm vào Trợ lý AI — Bấm gửi khi sẵn sàng', 'Attached to AI Assistant — Ready to send'),
+        'success'
+      );
+    },
+    [breakpoint, contestExamLocked, pick, setShowHomeScreen, showToast]
+  );
+
+  const handleIslandDropToSlot = useCallback(
+    async (slot: IslandDropSlot, payload: IslandDragPayload) => {
+      const fallbackInternalPath = internalDragPathRef.current;
+      internalDragPathRef.current = null;
+      islandDragActions.reset();
+      dragDepthRef.current = 0;
+
+      const effectiveWorkspacePaths =
+        payload.workspacePaths.length > 0
+          ? payload.workspacePaths
+          : payload.files.length === 0 && fallbackInternalPath
+            ? [fallbackInternalPath]
+            : [];
+
+      const resolvedItems: Array<{ name: string; file: File; workspacePath?: string }> = [];
+      for (const f of payload.files) {
+        resolvedItems.push({ name: f.name, file: f });
+      }
+      for (const wsPath of effectiveWorkspacePaths) {
+        const f = resolveWorkspacePathToFile(wsPath);
+        if (f) resolvedItems.push({ name: f.name, file: f, workspacePath: wsPath });
+      }
+      if (resolvedItems.length === 0 && payload.text && payload.text.trim()) {
+        const trimmed = payload.text.trim();
+        const ext = trimmed.includes('#include') || trimmed.includes('int main')
+          ? 'cpp'
+          : trimmed.includes('def ') || trimmed.includes('print(')
+            ? 'py'
+            : trimmed.startsWith('<')
+              ? 'html'
+              : 'txt';
+        const name = `snippet_${Date.now().toString().slice(-4)}.${ext}`;
+        const f = new File([trimmed], name, { type: 'text/plain; charset=utf-8' });
+        resolvedItems.push({ name, file: f });
+      }
+
+      if (resolvedItems.length === 0) return;
+
+      if (slot === 'drive') {
+        await uploadFilesToDriveQuickDrop(resolvedItems, false);
+        return;
+      }
+
+      if (slot === 'ai') {
+        await handleDropFilesToAi(
+          resolvedItems.map((it) => it.file),
+          payload.text
+        );
+        return;
+      }
+
+      // Slot === 'shelf'
+      appendItemsToDropShelf(
+        resolvedItems.map((it) => ({
+          name: it.name,
+          file: it.file,
+          workspacePath: it.workspacePath
+        }))
+      );
+    },
+    [
+      appendItemsToDropShelf,
+      handleDropFilesToAi,
+      resolveWorkspacePathToFile,
+      uploadFilesToDriveQuickDrop
+    ]
+  );
+
+  const handleIslandDropToSlotRef = useRef(handleIslandDropToSlot);
+  handleIslandDropToSlotRef.current = handleIslandDropToSlot;
+
+  const resolveShelfToFiles = useCallback((): Array<{ name: string; file: File; workspacePath?: string }> => {
+    const out: Array<{ name: string; file: File; workspacePath?: string }> = [];
+    for (const item of shelfItems) {
+      if (item.file) {
+        out.push({ name: item.name, file: item.file, workspacePath: item.workspacePath });
+      } else if (item.workspacePath) {
+        const f = resolveWorkspacePathToFile(item.workspacePath);
+        if (f) out.push({ name: f.name, file: f, workspacePath: item.workspacePath });
+      } else if (item.textContent) {
+        out.push({
+          name: item.name,
+          file: new File([item.textContent], item.name, { type: item.mimeType || 'text/plain' })
+        });
+      }
+    }
+    return out;
+  }, [resolveWorkspacePathToFile, shelfItems]);
+
+  const handleShelfUploadToDrive = useCallback(() => {
+    const list = resolveShelfToFiles();
+    if (list.length === 0) return;
+    void uploadFilesToDriveQuickDrop(list, true);
+  }, [resolveShelfToFiles, uploadFilesToDriveQuickDrop]);
+
+  const handleShelfImportToWorkspace = useCallback(async () => {
+    const list = resolveShelfToFiles();
+    if (list.length === 0) return;
+    const codeFiles: File[] = [];
+    const assetFiles: File[] = [];
+    for (const { file } of list) {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.pdf')) {
+        handleOpenLocalPdf(file);
+        continue;
+      }
+      if (lower.endsWith('.sqlite') || lower.endsWith('.db') || lower.endsWith('.sqlite3')) {
+        await handleImportSqliteFile(file);
+        continue;
+      }
+      if (/\.(?:png|jpe?g|gif|webp|svg|ico|woff2?|ttf|otf)$/i.test(lower)) {
+        assetFiles.push(file);
+      } else {
+        codeFiles.push(file);
+      }
+    }
+    if (codeFiles.length > 0) {
+      const dt = new DataTransfer();
+      codeFiles.forEach((f) => dt.items.add(f));
+      await handleImportCodeFiles(dt.files);
+    }
+    if (assetFiles.length > 0) {
+      const dt = new DataTransfer();
+      assetFiles.forEach((f) => dt.items.add(f));
+      await handleImportAssets(dt.files);
+    }
+    setShelfItems([]);
+  }, [resolveShelfToFiles]);
+
+  const handleShelfExportZip = useCallback(async () => {
+    const list = resolveShelfToFiles();
+    if (list.length === 0) return;
+    const entries: Array<{ path: string; content: string }> = [];
+    for (const { name, file } of list) {
+      const isText =
+        file.type.startsWith('text/') ||
+        /\.(?:c|cpp|cc|cxx|h|hpp|py|java|cs|sql|js|mjs|jsx|ts|tsx|json|md|txt|csv|html|css|xml|svg)$/i.test(
+          name
+        );
+      if (isText) {
+        entries.push({ path: name, content: await file.text() });
+      } else {
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(file);
+        });
+        if (dataUrl) entries.push({ path: name, content: dataUrl });
+      }
+    }
+    if (entries.length > 0) {
+      downloadZipArchive(`QuickDrop_${new Date().toISOString().slice(0, 10)}.zip`, entries);
+      hapticSuccess();
+      showToast(pick(`Đã đóng gói ${entries.length} tệp thành .ZIP`, `Exported ${entries.length} files as .ZIP`), 'success');
+    }
+  }, [pick, resolveShelfToFiles, showToast]);
+
+  const handleShelfSendToAi = useCallback(() => {
+    const list = resolveShelfToFiles();
+    if (list.length === 0) return;
+    void handleDropFilesToAi(list.map((it) => it.file));
+  }, [handleDropFilesToAi, resolveShelfToFiles]);
+
+  // Global window drag listener so Multi-Drop Dynamic Island works everywhere (Home, Editor, Zen)
+  useEffect(() => {
+    let globalDragDepth = 0;
+    let leaveDebounceTimer: number | null = null;
+
+    const cancelLeaveDebounce = () => {
+      if (leaveDebounceTimer !== null) {
+        window.clearTimeout(leaveDebounceTimer);
+        leaveDebounceTimer = null;
+      }
+    };
+
+    const resetAllDragState = () => {
+      cancelLeaveDebounce();
+      globalDragDepth = 0;
+      dragDepthRef.current = 0;
+      internalDragPathRef.current = null;
+      islandDragActions.reset();
+    };
+
+    const onInternalDrag = (e: Event) => {
+      cancelLeaveDebounce();
+      const detail = (e as CustomEvent<{ active?: boolean; filePath?: string; fileName?: string }>).detail;
+      if (detail?.active) {
+        internalDragPathRef.current = detail.filePath || null;
+        dragDepthRef.current = 0;
+        islandDragActions.startInternalDrag(detail.fileName || null);
+      } else {
+        resetAllDragState();
+      }
+    };
+
+    const isExternalFileDrag = (e: DragEvent) => {
+      const types = e.dataTransfer?.types;
+      if (!types) return false;
+      return Array.from(types).includes('Files');
+    };
+
+    const onWinDragEnter = (e: DragEvent) => {
+      if (!isExternalFileDrag(e)) return;
+      e.preventDefault();
+      cancelLeaveDebounce();
+      globalDragDepth += 1;
+      islandDragActions.startExternalDrag();
+    };
+
+    const onWinDragOver = (e: DragEvent) => {
+      if (!isExternalFileDrag(e)) return;
+      e.preventDefault();
+      cancelLeaveDebounce();
+    };
+
+    const onWinDragLeave = (e: DragEvent) => {
+      if (!isExternalFileDrag(e)) return;
+      globalDragDepth = Math.max(0, globalDragDepth - 1);
+      const trulyLeftViewport = e.relatedTarget === null || globalDragDepth === 0;
+      if (trulyLeftViewport) {
+        cancelLeaveDebounce();
+        leaveDebounceTimer = window.setTimeout(() => {
+          leaveDebounceTimer = null;
+          globalDragDepth = 0;
+          dragDepthRef.current = 0;
+          islandDragActions.reset();
+        }, 130);
+      }
+    };
+
+    window.addEventListener('lci:internal-file-drag', onInternalDrag);
+    window.addEventListener('dragenter', onWinDragEnter, true);
+    window.addEventListener('dragover', onWinDragOver, true);
+    window.addEventListener('dragleave', onWinDragLeave, true);
+    window.addEventListener('drop', resetAllDragState);
+    window.addEventListener('dragend', resetAllDragState, true);
+    window.addEventListener('blur', resetAllDragState);
+    return () => {
+      cancelLeaveDebounce();
+      window.removeEventListener('lci:internal-file-drag', onInternalDrag);
+      window.removeEventListener('dragenter', onWinDragEnter, true);
+      window.removeEventListener('dragover', onWinDragOver, true);
+      window.removeEventListener('dragleave', onWinDragLeave, true);
+      window.removeEventListener('drop', resetAllDragState);
+      window.removeEventListener('dragend', resetAllDragState, true);
+      window.removeEventListener('blur', resetAllDragState);
+      if (islandDriveDismissTimerRef.current) {
+        window.clearTimeout(islandDriveDismissTimerRef.current);
+      }
+      islandDriveAbortRef.current?.abort();
+    };
+  }, []);
+
   const handleWorkspaceDragEnter = (e: React.DragEvent) => {
-    if (e.dataTransfer?.types?.includes('Files') || e.dataTransfer?.types?.includes('text/plain')) {
+    if (internalDragPathRef.current) return;
+    const types = Array.from(e.dataTransfer?.types || []);
+    if (types.includes(INTERNAL_WORKSPACE_DRAG_MIME)) return;
+    if (types.includes('Files')) {
+      e.preventDefault();
+      // External file drag is atomically managed by capture-phase window listeners (avoids duplicate state updates)
+      return;
+    }
+    if (types.includes('text/plain')) {
       e.preventDefault();
       dragDepthRef.current += 1;
-      setIsDragOverWorkspace(true);
+      islandDragActions.setWorkspaceDragOver(true);
     }
   };
 
   const handleWorkspaceDragOver = (e: React.DragEvent) => {
-    if (e.dataTransfer?.types?.includes('Files') || e.dataTransfer?.types?.includes('text/plain')) {
+    const types = Array.from(e.dataTransfer?.types || []);
+    if (internalDragPathRef.current || types.includes(INTERNAL_WORKSPACE_DRAG_MIME)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      return;
+    }
+    if (types.includes('Files') || types.includes('text/plain')) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
     }
   };
 
   const handleWorkspaceDragLeave = () => {
+    if (internalDragPathRef.current) return;
+    // Do NOT tear down DropZoneOverlay when cursor moves from workspace div onto the Dynamic Island Portal!
+    if (islandDragActions.getState().dragActive) return;
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
     if (dragDepthRef.current === 0) {
-      setIsDragOverWorkspace(false);
+      islandDragActions.setWorkspaceDragOver(false);
     }
   };
 
   const handleWorkspaceDrop = async (e: React.DragEvent) => {
+    const wasInternal = Boolean(internalDragPathRef.current);
+    const types = Array.from(e.dataTransfer?.types || []);
     e.preventDefault();
     dragDepthRef.current = 0;
-    setIsDragOverWorkspace(false);
+    internalDragPathRef.current = null;
+    islandDragActions.reset();
+
+    if (wasInternal || types.includes(INTERNAL_WORKSPACE_DRAG_MIME)) {
+      return;
+    }
 
     const droppedFiles = e.dataTransfer?.files;
     if (droppedFiles && droppedFiles.length > 0) {
@@ -5656,10 +6472,248 @@ export default function App() {
       }
     });
 
+    const decodeDroppedBase64ToFile = (item: NativeDroppedFile, mime: string): File | null => {
+      if (!item.base64) return null;
+      try {
+        const binary = atob(item.base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return new File([bytes], item.fileName, { type: mime, lastModified: Date.now() });
+      } catch {
+        return null;
+      }
+    };
+
+    const unsubscribeDropHover = subscribeNativeDropHover((ev) => {
+      islandDragActions.setNativeDropHover(ev.active, ev.active ? ev.slot ?? null : null);
+    });
+
+    const unsubscribeDrop = subscribeNativeDroppedFiles((droppedList, meta) => {
+      islandDragActions.reset();
+      void (async () => {
+        const dropZone = meta?.dropZone || 'workspace';
+        if (dropZone === 'drive' || dropZone === 'ai' || dropZone === 'shelf') {
+          const converted: File[] = [];
+          for (const item of droppedList) {
+            const mime = guessMimeFromName(item.fileName);
+            if (item.isBinary && item.base64) {
+              const f = decodeDroppedBase64ToFile(item, mime);
+              if (f) converted.push(f);
+            } else if (typeof item.content === 'string') {
+              converted.push(new File([item.content], item.fileName, { type: mime }));
+            }
+          }
+          if (converted.length > 0) {
+            await handleIslandDropToSlotRef.current(dropZone, {
+              files: converted,
+              workspacePaths: []
+            });
+          }
+          return;
+        }
+
+        for (const item of droppedList) {
+          const ext = (item.ext || '').toLowerCase();
+          if (ext === 'pdf' && item.isBinary) {
+            const pdfFile = decodeDroppedBase64ToFile(item, 'application/pdf');
+            if (pdfFile) {
+              handleOpenLocalPdf(pdfFile);
+              showToast(pick(`Đã mở PDF: ${item.fileName}`, `Opened PDF: ${item.fileName}`), 'success');
+            }
+            continue;
+          }
+          if ((ext === 'sqlite' || ext === 'db' || ext === 'sqlite3') && item.isBinary) {
+            const dbFile = decodeDroppedBase64ToFile(item, 'application/x-sqlite3');
+            if (dbFile) {
+              await handleImportSqliteFile(dbFile);
+            }
+            continue;
+          }
+          if (item.isBinary && item.base64) {
+            const mime =
+              ext === 'png'
+                ? 'image/png'
+                : ext === 'gif'
+                  ? 'image/gif'
+                  : ext === 'webp'
+                    ? 'image/webp'
+                    : 'image/jpeg';
+            await nativeLaunchRef.current.onIncomingFile({
+              fileName: item.fileName,
+              content: `data:${mime};base64,${item.base64}`,
+              isAsset: true
+            });
+            continue;
+          }
+          if (typeof item.content === 'string') {
+            await nativeLaunchRef.current.onIncomingFile({
+              fileName: item.fileName,
+              content: item.content,
+              isAsset: false
+            });
+          }
+        }
+      })();
+    });
+
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
       unsubscribe();
+      unsubscribeDrop();
+      unsubscribeDropHover();
+    };
+  }, []);
+
+  // Group 6 Hardware & System Monitors:
+  // 1. GCKeyboard Auto-Detect (Magic Keyboard / Bluetooth) -> auto-toggle hardwareKeyboardMode
+  // 2. NWPathMonitor Real Network State -> instant C/C++ Offline Clang WASM switch
+  // 3. External Display / Stage Manager Monitor
+  // 4. Apple Pencil Hover -> drives Liquid Glass Specular Rim & 3D Tilt before nib touches screen
+  const hardwareToastRef = useRef({ showToast, pick });
+  hardwareToastRef.current = { showToast, pick };
+
+  useEffect(() => {
+    if (!isNativeIpadBridgeAvailable()) return;
+    let cancelled = false;
+    let lastKnownConnected: boolean | null = null;
+    let lastHoveredTiltEl: HTMLElement | null = null;
+
+    void getNativeHardwareKeyboardStatus().then((st) => {
+      if (cancelled || !st.supported) return;
+      setEditorSettings((prev) =>
+        prev.hardwareKeyboardMode === st.connected
+          ? prev
+          : { ...prev, hardwareKeyboardMode: st.connected }
+      );
+    });
+
+    void getNativeNetworkStatus().then((st) => {
+      if (cancelled) return;
+      lastKnownConnected = st.connected;
+    });
+
+    void getNativeDisplayEnvironment().then((env) => {
+      if (cancelled) return;
+      document.documentElement.dataset.externalDisplay = env.externalDisplayConnected ? 'true' : 'false';
+    });
+
+    const resetLastTilt = () => {
+      if (!lastHoveredTiltEl) return;
+      lastHoveredTiltEl.style.setProperty('--tilt-rx', '0deg');
+      lastHoveredTiltEl.style.setProperty('--tilt-ry', '0deg');
+      lastHoveredTiltEl = null;
+    };
+
+    const unsubscribeHw = subscribeNativeHardwareAndSystemEvents({
+      onHardwareKeyboardChanged: (st) => {
+        if (!st.supported) return;
+        setEditorSettings((prev) => {
+          if (prev.hardwareKeyboardMode === st.connected) return prev;
+          return { ...prev, hardwareKeyboardMode: st.connected };
+        });
+        hapticSelection();
+        hardwareToastRef.current.showToast(
+          st.connected
+            ? hardwareToastRef.current.pick(
+                'Đã kết nối bàn phím rời — Ẩn bàn phím ảo iPad',
+                'External keyboard connected — Virtual keyboard hidden'
+              )
+            : hardwareToastRef.current.pick(
+                'Đã ngắt bàn phím rời — Hiện lại bàn phím ảo',
+                'External keyboard disconnected — Virtual keyboard restored'
+              ),
+          'info'
+        );
+      },
+      onNetworkStatusChanged: (st) => {
+        if (lastKnownConnected === null) {
+          lastKnownConnected = st.connected;
+          return;
+        }
+        if (lastKnownConnected === st.connected) return;
+        lastKnownConnected = st.connected;
+        if (!st.connected) {
+          hardwareToastRef.current.showToast(
+            hardwareToastRef.current.pick(
+              'Ngoại tuyến — C/C++ sẽ chạy ngay bằng Offline Clang WASM',
+              'Offline — C/C++ will run immediately via Offline Clang WASM'
+            ),
+            'info'
+          );
+        } else {
+          const ifaceLabel =
+            st.interfaceType === 'wifi'
+              ? 'Wi-Fi'
+              : st.interfaceType === 'cellular'
+                ? '4G/5G'
+                : st.interfaceType === 'wired'
+                  ? 'Ethernet'
+                  : 'Online';
+          hardwareToastRef.current.showToast(
+            hardwareToastRef.current.pick(
+              `Đã kết nối mạng trở lại (${ifaceLabel})`,
+              `Back online (${ifaceLabel})`
+            ),
+            'success'
+          );
+        }
+      },
+      onExternalDisplayChanged: (ev) => {
+        document.documentElement.dataset.externalDisplay = ev.connected ? 'true' : 'false';
+        hapticSelection();
+        hardwareToastRef.current.showToast(
+          ev.connected
+            ? hardwareToastRef.current.pick(
+                `Đã phát hiện màn hình rời (${ev.screenCount} màn hình · Stage Manager)`,
+                `External display connected (${ev.screenCount} displays · Stage Manager)`
+              )
+            : hardwareToastRef.current.pick(
+                'Đã ngắt kết nối màn hình rời',
+                'External display disconnected'
+              ),
+          'info'
+        );
+      },
+      onPencilHover: (ev) => {
+        if (ev.phase === 'ended') {
+          resetLastTilt();
+          return;
+        }
+        const hit = document.elementFromPoint(ev.x, ev.y);
+        if (!(hit instanceof HTMLElement)) {
+          resetLastTilt();
+          return;
+        }
+        const glassEl = hit.closest('.liquid-glass-surface') as HTMLElement | null;
+        if (glassEl) {
+          const rect = glassEl.getBoundingClientRect();
+          glassEl.style.setProperty('--lg-x', `${Math.round(ev.x - rect.left)}px`);
+          glassEl.style.setProperty('--lg-y', `${Math.round(ev.y - rect.top)}px`);
+        }
+        const tiltEl = hit.closest('.vision-tilt-card') as HTMLElement | null;
+        if (tiltEl) {
+          if (lastHoveredTiltEl && lastHoveredTiltEl !== tiltEl) {
+            resetLastTilt();
+          }
+          const rect = tiltEl.getBoundingClientRect();
+          const nx = Math.max(-1, Math.min(1, ((ev.x - rect.left) / Math.max(1, rect.width)) * 2 - 1));
+          const ny = Math.max(-1, Math.min(1, ((ev.y - rect.top) / Math.max(1, rect.height)) * 2 - 1));
+          const proximity = Math.max(0.35, 1 - Math.min(1, Math.max(0, ev.zOffset)));
+          const maxTilt = 5.5 * proximity;
+          tiltEl.style.setProperty('--tilt-rx', `${(-ny * maxTilt).toFixed(2)}deg`);
+          tiltEl.style.setProperty('--tilt-ry', `${(nx * maxTilt).toFixed(2)}deg`);
+          lastHoveredTiltEl = tiltEl;
+        } else {
+          resetLastTilt();
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      resetLastTilt();
+      unsubscribeHw();
     };
   }, []);
 
@@ -5811,16 +6865,11 @@ export default function App() {
     };
   }, []);
 
-  const activeBreadcrumbSymbol = useMemo(() => {
-    if (!activeFile || activeFile.language === 'asset') return null;
-    const live = liveContentMapRef.current[activeFile.path] ?? activeFile.content;
-    const syms = extractOutlineSymbols(live, activeFile.language);
-    let best: { name: string; line: number } | null = null;
-    for (const s of syms) {
-      if (s.line <= cursor.line) best = { name: s.name, line: s.line };
-    }
-    return best;
-  }, [activeFile?.path, activeFile?.content, activeFile?.language, cursor.line]);
+  const getLiveFileContentForPath = useCallback(
+    (path: string, fallback: string) => liveContentMapRef.current[path] ?? fallback,
+    []
+  );
+  const handleOpenOutlineSidebar = useCallback(() => setSidebarView('outline'), []);
 
   // Cử chỉ vuốt cạnh trái để mở Sidebar & vuốt xuống để đóng Terminal Sheet
   const handleEdgeTouchStart = (e: React.TouchEvent) => {
@@ -5883,6 +6932,36 @@ export default function App() {
   const livingEdgeEnabled =
     !visualPrefs.performanceMode && visualPrefs.livingEdgeFeedback !== false;
 
+  const isAiPanelVisible =
+    !showHomeScreen && (breakpoint === 'mobile' ? mobileAiOpen : !zenMode && ipadRightTool === 'ai');
+
+  useEffect(() => {
+    if (isAiPanelVisible && liveAiActivity && liveAiActivity.status !== 'thinking') {
+      islandLiveActions.clearAi();
+    }
+  }, [isAiPanelVisible, liveAiActivity]);
+
+  const visibleIslandAiActivity = !isAiPanelVisible ? liveAiActivity : null;
+  const isAiRunningBg = liveAiActivity?.status === 'thinking';
+  const isGitHubSyncingBg =
+    liveSyncActivity?.provider === 'github' && liveSyncActivity.status === 'syncing';
+  const isDriveSyncingBg =
+    liveSyncActivity?.provider === 'drive' && liveSyncActivity.status === 'syncing';
+  const hasAnyBgRightTask = isAiRunningBg || isGitHubSyncingBg || isDriveSyncingBg;
+
+  const isDynamicIslandOccupied =
+    Boolean(islandDriveUpload) ||
+    Boolean(liveSyncActivity) ||
+    shelfItems.length > 0 ||
+    (dynamicIslandEnabled &&
+      (Boolean(toast) ||
+        isRunning ||
+        isRunningTests ||
+        Boolean(visibleIslandAiActivity) ||
+        (offlineCppState === 'loading' && offlineCppPercent < 100) ||
+        (zenMode && !showHomeScreen) ||
+        hasActiveFocusTimer));
+
   const langAura = getLanguageAmbientColors(activeFile?.language);
 
   const renderWallpaperBackdrop = (
@@ -5909,25 +6988,74 @@ export default function App() {
 
   const renderFeedbackIsland = (isMobileView = false) => (
     <>
-      {dynamicIslandEnabled ? (
-        <DynamicIslandLive
-          enabled={dynamicIslandEnabled}
-          toast={toast ? { message: toast.message, tone: toast.tone, seq: toast.id } : null}
-          isRunning={isRunning}
-          isRunningTests={isRunningTests}
-          activeFileName={activeFile?.name}
-          activeLanguage={activeFile?.language}
-          activeContest={dsaModeEnabled ? activeContest : null}
-          contestRemainingSec={contestRemainingSec}
-          zenMode={zenMode && !showHomeScreen}
-          celebrateKey={celebrateKey}
-          onKill={handleKill}
-          onRun={handleRun}
-          onExitZen={() => setZenMode(false)}
-          onSelectContestProblem={(idx) => void handleSelectContestProblem(idx)}
-          onFinishContest={() => handleFinishContest(false)}
-        />
-      ) : (
+      <DynamicIslandLive
+        enabled={dynamicIslandEnabled}
+        toast={toast ? { message: toast.message, tone: toast.tone, seq: toast.id } : null}
+        isRunning={isRunning}
+        isRunningTests={isRunningTests}
+        activeFileName={activeFile?.name}
+        activeLanguage={activeFile?.language}
+        activeContest={dsaModeEnabled ? activeContest : null}
+        contestRemainingSec={contestRemainingSec}
+        zenMode={zenMode && !showHomeScreen}
+        celebrateKey={celebrateKey}
+        onKill={handleKill}
+        onRun={handleRun}
+        onExitZen={() => setZenMode(false)}
+        onSelectContestProblem={(idx) => void handleSelectContestProblem(idx)}
+        onFinishContest={() => handleFinishContest(false)}
+        onDropToSlot={(slot, payload) => void handleIslandDropToSlot(slot, payload)}
+        driveUpload={islandDriveUpload}
+        onCancelDriveUpload={() => islandDriveAbortRef.current?.abort()}
+        onDismissDriveUpload={() => {
+          if (islandDriveDismissTimerRef.current) {
+            window.clearTimeout(islandDriveDismissTimerRef.current);
+            islandDriveDismissTimerRef.current = null;
+          }
+          setIslandDriveUpload(null);
+        }}
+        onOpenDrivePanel={() => handleOpenGoogleDrive('files')}
+        onCopyDriveLink={(url) => {
+          void navigator.clipboard?.writeText(url).then(() => {
+            showToast(pick('Đã sao chép liên kết Google Drive', 'Copied Google Drive link'), 'success');
+          });
+        }}
+        shelfItems={shelfItems}
+        onRemoveShelfItem={(id) => setShelfItems((prev) => prev.filter((item) => item.id !== id))}
+        onClearShelf={() => setShelfItems([])}
+        onShelfUploadToDrive={handleShelfUploadToDrive}
+        onShelfImportToWorkspace={() => void handleShelfImportToWorkspace()}
+        onShelfExportZip={() => void handleShelfExportZip()}
+        onShelfSendToAi={handleShelfSendToAi}
+        wasmPreloadPercent={offlineCppState === 'loading' ? offlineCppPercent : null}
+        aiActivity={visibleIslandAiActivity}
+        onOpenAiPanel={() => {
+          setShowHomeScreen(false);
+          setZenMode(false);
+          if (breakpoint === 'mobile') {
+            setMobileGitHubOpen(false);
+            setMobileGdriveOpen(false);
+            setMobileAiOpen(true);
+          } else {
+            setIpadRightTool('ai');
+          }
+        }}
+        onDismissAiActivity={() => islandLiveActions.clearAi()}
+        syncActivity={liveSyncActivity}
+        onOpenGitHubPanel={() => {
+          setShowHomeScreen(false);
+          setZenMode(false);
+          if (breakpoint === 'mobile') {
+            setMobileAiOpen(false);
+            setMobileGdriveOpen(false);
+            setMobileGitHubOpen(true);
+          } else {
+            setIpadRightTool('github');
+          }
+        }}
+        onDismissSyncActivity={() => islandLiveActions.clearSync()}
+      />
+      {!dynamicIslandEnabled && (
         <FloatingToast
           toast={toast}
           isMobile={isMobileView}
@@ -6005,7 +7133,9 @@ export default function App() {
     [compilerSettings]
   );
 
-  const paletteCommands: PaletteCommand[] = [
+  const paletteCommands: PaletteCommand[] = !commandPaletteOpen
+    ? []
+    : [
     ...(dsaModeEnabled
       ? [
           {
@@ -6058,7 +7188,7 @@ export default function App() {
       id: 'go-home',
       title: pick('Về Trang chủ (Home)', 'Go to Home'),
       subtitle: pick('Mở màn hình chào mừng & danh sách dự án', 'Open welcome screen & project library'),
-      icon: <PaletteIcons.Home size={15} className="text-sky-400" />,
+      icon: <Home size={15} className="text-sky-400" />,
       action: () => setShowHomeScreen(true)
     },
     {
@@ -6068,7 +7198,7 @@ export default function App() {
         : pick('Chạy mã nguồn (Run)', 'Run Code'),
       subtitle: pick('Biên dịch & thực thi tệp hiện tại', 'Compile & execute active file'),
       shortcut: '⌘Enter',
-      icon: <PaletteIcons.Play size={15} className="text-emerald-400" />,
+      icon: <Play size={15} className="text-emerald-400" />,
       action: () => {
         setShowHomeScreen(false);
         handleRun();
@@ -6078,7 +7208,7 @@ export default function App() {
       id: 'new-file',
       title: pick('Tạo tệp mới nhanh', 'New File'),
       subtitle: pick('Thêm tệp mới vào Workspace', 'Add a new file to workspace'),
-      icon: <PaletteIcons.FilePlus size={15} className="text-violet-400" />,
+      icon: <FilePlus size={15} className="text-violet-400" />,
       action: () => {
         setShowHomeScreen(false);
         handleQuickNewFile();
@@ -6169,7 +7299,7 @@ export default function App() {
       id: 'format-code',
       title: pick('Định dạng mã nguồn (Format)', 'Format Document'),
       subtitle: pick('Căn chỉnh code gọn đẹp', 'Auto-format indentation & spacing'),
-      icon: <PaletteIcons.Wand2 size={15} className="text-amber-400" />,
+      icon: <Wand2 size={15} className="text-amber-400" />,
       action: () => {
         setShowHomeScreen(false);
         handleFormat();
@@ -6182,7 +7312,7 @@ export default function App() {
         : pick('Bật chế độ Split View (2 khung)', 'Open Split View'),
       subtitle: pick('Chia đôi màn hình so sánh 2 tệp', 'Edit two files side-by-side'),
       shortcut: '⌘\\',
-      icon: <PaletteIcons.Columns size={15} className="text-sky-400" />,
+      icon: <Columns size={15} className="text-sky-400" />,
       action: () => {
         setShowHomeScreen(false);
         handleToggleSplit();
@@ -6192,7 +7322,7 @@ export default function App() {
       id: 'toggle-sidebar',
       title: pick('Ẩn / Hiện thanh thư mục (Explorer)', 'Toggle File Explorer'),
       shortcut: '⌘B',
-      icon: <PaletteIcons.PanelLeft size={15} className="text-sky-400" />,
+      icon: <PanelLeft size={15} className="text-sky-400" />,
       action: () => {
         setShowHomeScreen(false);
         setSidebarView((prev) => (prev ? null : 'explorer'));
@@ -6202,7 +7332,7 @@ export default function App() {
       id: 'search-workspace',
       title: pick('Tìm kiếm toàn dự án (Search)', 'Search Across Project'),
       shortcut: '⌘⇧F',
-      icon: <PaletteIcons.Search size={15} className="text-emerald-400" />,
+      icon: <Search size={15} className="text-emerald-400" />,
       action: () => {
         setShowHomeScreen(false);
         setSidebarView('search');
@@ -6212,7 +7342,7 @@ export default function App() {
       id: 'toggle-terminal',
       title: pick('Ẩn / Hiện Terminal & Test Cases', 'Toggle Console & Test Cases'),
       shortcut: '⌘J',
-      icon: <PaletteIcons.PanelBottom size={15} className="text-emerald-400" />,
+      icon: <PanelBottom size={15} className="text-emerald-400" />,
       action: () => {
         setShowHomeScreen(false);
         setBottomOpen((v) => !v);
@@ -6223,7 +7353,7 @@ export default function App() {
       title: isFocusMode
         ? pick('Thoát chế độ Tập trung (Zen Mode)', 'Exit Zen Mode')
         : pick('Bật chế độ Tập trung (Zen Mode)', 'Enter Zen Mode'),
-      icon: <PaletteIcons.Maximize2 size={15} className="text-violet-400" />,
+      icon: <Maximize2 size={15} className="text-violet-400" />,
       action: () => {
         setShowHomeScreen(false);
         toggleFocusMode();
@@ -6233,14 +7363,14 @@ export default function App() {
       id: 'cycle-theme',
       title: pick('Đổi chủ đề màu sắc (Theme)', 'Cycle Color Theme'),
       subtitle: `${pick('Đang dùng', 'Current')}: ${currentThemeObj.name}`,
-      icon: <PaletteIcons.Palette size={15} className="text-pink-400" />,
+      icon: <Palette size={15} className="text-pink-400" />,
       action: cycleNextTheme
     },
     {
       id: 'clear-console',
       title: pick('Xóa lịch sử Console', 'Clear Console'),
       shortcut: '⌘K',
-      icon: <PaletteIcons.Trash2 size={15} className="text-rose-400" />,
+      icon: <Trash2 size={15} className="text-rose-400" />,
       action: () => {
         setLogs([]);
         setLastElapsedMs(null);
@@ -6251,7 +7381,7 @@ export default function App() {
       id: 'sync-device-files',
       title: pick('Đồng bộ 2 chiều với app Tệp (Files)', 'Two-Way Sync with Files App'),
       subtitle: pick('Kéo & đẩy tệp với Trên iPad/iPhone của tôi → Code With You', 'Sync workspace with On My iPad/iPhone → Code With You'),
-      icon: <PaletteIcons.PanelLeft size={15} className="text-sky-400" />,
+      icon: <PanelLeft size={15} className="text-sky-400" />,
       action: () => {
         void handleSyncDeviceFiles();
       }
@@ -6263,7 +7393,7 @@ export default function App() {
           ? pick('Chuyển C/C++ về chế độ Tự động (Cloud + Offline)', 'Switch C/C++ to Auto (Cloud + Offline)')
           : pick('Bật biên dịch C/C++ 100% Offline (LLVM Clang WASM)', 'Enable 100% Offline C/C++ (LLVM Clang WASM)'),
       subtitle: pick('Biên dịch C/C++ ngay trên máy không cần Wi-Fi', 'Compile C/C++ locally without internet'),
-      icon: <PaletteIcons.Play size={15} className="text-emerald-400" />,
+      icon: <Play size={15} className="text-emerald-400" />,
       action: () => {
         const next = compilerSettings.cppEngine === 'offline-wasm' ? 'auto' : 'offline-wasm';
         void handleUpdateCompiler({ ...compilerSettings, cppEngine: next });
@@ -6278,7 +7408,7 @@ export default function App() {
     {
       id: 'open-settings',
       title: pick('Mở Cài đặt Code With You', 'Open Settings'),
-      icon: <PaletteIcons.Settings size={15} className="text-zinc-400" />,
+      icon: <Settings size={15} className="text-zinc-400" />,
       action: () => {
         if (breakpoint === 'mobile' && !showHomeScreen) {
           setMobileTab('settings');
@@ -6455,18 +7585,22 @@ export default function App() {
 
   const renderCommandPalette = (
     <>
-      <CommandPalette
-        open={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
-        files={files}
-        onSelectFile={(file) => {
-          flushLiveContent();
-          openFileInActivePane(file);
-          setShowHomeScreen(false);
-          setMobileTab('editor');
-        }}
-        commands={paletteCommands}
-      />
+      {commandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+            files={files}
+            onSelectFile={(file) => {
+              flushLiveContent();
+              openFileInActivePane(file);
+              setShowHomeScreen(false);
+              setMobileTab('editor');
+            }}
+            commands={paletteCommands}
+          />
+        </Suspense>
+      )}
       {stlCheatSheetOpen && (
         <Suspense fallback={null}>
           <CppStlCheatSheet
@@ -6663,13 +7797,17 @@ export default function App() {
         {renderGoogleDrivePip}
         {renderPdfPip}
 
-        {mobileGdriveOpen && (
+        {(mobileGdriveOpen || isDriveSyncingBg) && (
           <div
             onClick={() => setMobileGdriveOpen(false)}
             style={{
               paddingTop: 'max(28px, env(safe-area-inset-top))'
             }}
-            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end ios-backdrop-enter"
+            className={
+              mobileGdriveOpen
+                ? 'fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end ios-backdrop-enter'
+                : 'hidden'
+            }
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -7033,24 +8171,35 @@ export default function App() {
               </Suspense>
             ) : (
               <>
-                <CodeEditor
-                  file={primaryFile}
-                  settings={editorSettings}
-                  breakpoint="mobile"
-                  editorRef={primaryEditorRef}
-                  initialCursor={primaryFile ? cursorByPathRef.current[primaryFile.path] || null : null}
-                  typingSound={typingSound}
-                  onChange={(val) => handleCodeChange(primaryFile, val)}
-                  onSave={() => saveFile(primaryFile || undefined, undefined, true)}
-                  onRun={handleRun}
-                  onCursorChange={(line, column) => {
-                    setCursor({ line, column });
-                    if (primaryFile) cursorByPathRef.current[primaryFile.path] = { line, column };
-                  }}
-                  onSelectionChange={setEditorSelection}
-                  onQuickCreateTemplate={handleCreateTemplateFile}
-                  onQuickCreateWebProject={handleCreateWebStarterProject}
-                />
+                <Suspense
+                  fallback={
+                    <div
+                      className="flex-1 min-h-0 flex items-center justify-center text-xs opacity-55"
+                      style={{ backgroundColor: 'var(--bg-editor)', color: 'var(--text-secondary)' }}
+                    >
+                      {pick('Đang nạp trình soạn thảo...', 'Loading editor...')}
+                    </div>
+                  }
+                >
+                  <CodeEditor
+                    file={primaryFile}
+                    settings={editorSettings}
+                    breakpoint="mobile"
+                    editorRef={primaryEditorRef}
+                    initialCursor={primaryFile ? cursorByPathRef.current[primaryFile.path] || null : null}
+                    typingSound={typingSound}
+                    onChange={(val) => handleCodeChange(primaryFile, val)}
+                    onSave={() => saveFile(primaryFile || undefined, undefined, true)}
+                    onRun={handleRun}
+                    onCursorChange={(line, column) => {
+                      cursorPosActions.set(line, column);
+                      if (primaryFile) cursorByPathRef.current[primaryFile.path] = { line, column };
+                    }}
+                    onSelectionChange={setEditorSelection}
+                    onQuickCreateTemplate={handleCreateTemplateFile}
+                    onQuickCreateWebProject={handleCreateWebStarterProject}
+                  />
+                </Suspense>
                 {!isNativeIpadBridgeAvailable() && (
                   <MobileCodingToolbar
                     language={mobileToolbarLang}
@@ -7111,11 +8260,13 @@ export default function App() {
                   <span className="w-10 h-1 rounded-full opacity-40" style={{ backgroundColor: 'var(--text-secondary)' }} />
                 </div>
                 {isActiveFileSql ? (
-                  <SqlStudioPane
-                    {...sqlStudioBaseProps}
-                    onClose={() => setMobileTab('editor')}
-                    isSheet
-                  />
+                  <Suspense fallback={null}>
+                    <SqlStudioPane
+                      {...sqlStudioBaseProps}
+                      onClose={() => setMobileTab('editor')}
+                      isSheet
+                    />
+                  </Suspense>
                 ) : (
                   <BottomPanel
                     mode={mode}
@@ -7176,14 +8327,18 @@ export default function App() {
           )}
         </div>
 
-        {/* MOBILE iOS SHEET CHO TRỢ LÝ AI GEMINI 4 */}
-        {mobileAiOpen && (
+        {/* MOBILE iOS SHEET CHO TRỢ LÝ AI GEMINI 4 (Giữ sống nền khi AI đang suy nghĩ) */}
+        {(mobileAiOpen || isAiRunningBg) && (
           <div
             onClick={() => setMobileAiOpen(false)}
             style={{
               paddingTop: 'max(28px, env(safe-area-inset-top))'
             }}
-            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end ios-backdrop-enter"
+            className={
+              mobileAiOpen
+                ? 'fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end ios-backdrop-enter'
+                : 'hidden'
+            }
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -7232,13 +8387,17 @@ export default function App() {
           </div>
         )}
 
-        {mobileGitHubOpen && (
+        {(mobileGitHubOpen || isGitHubSyncingBg) && (
           <div
             onClick={() => setMobileGitHubOpen(false)}
             style={{
               paddingTop: 'max(28px, env(safe-area-inset-top))'
             }}
-            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end ios-backdrop-enter"
+            className={
+              mobileGitHubOpen
+                ? 'fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end ios-backdrop-enter'
+                : 'hidden'
+            }
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -7266,13 +8425,17 @@ export default function App() {
           </div>
         )}
 
-        {mobileGdriveOpen && (
+        {(mobileGdriveOpen || isDriveSyncingBg) && (
           <div
             onClick={() => setMobileGdriveOpen(false)}
             style={{
               paddingTop: 'max(28px, env(safe-area-inset-top))'
             }}
-            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end ios-backdrop-enter"
+            className={
+              mobileGdriveOpen
+                ? 'fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end ios-backdrop-enter'
+                : 'hidden'
+            }
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -7574,51 +8737,20 @@ export default function App() {
           </button>
         </div>
 
-        {/* Center: Sleek Borderless Tonal Search Pill */}
-        <button
-          type="button"
-          onClick={() => setCommandPaletteOpen(true)}
-          style={{
-            backgroundColor: 'var(--bg-panel)',
-            boxShadow:
-              activeSeason === 'christmas'
-                ? 'var(--shadow-card), inset 0 1px 0 rgba(186, 230, 253, 0.24)'
-                : activeSeason === 'tet'
-                  ? 'var(--shadow-card), inset 0 1px 0 rgba(251, 191, 36, 0.28)'
-                  : 'var(--shadow-card)',
-            color: 'var(--text-secondary)'
-          }}
-          className="liquid-glass-surface vscode-chrome-pill relative z-10 hidden sm:flex flex-1 max-w-md h-9 px-3.5 rounded-full items-center justify-between gap-2 text-xs hover:bg-[var(--bg-panel-alt)] transition-colors min-w-0"
+        {/* Center: Sleek Borderless Tonal Search Pill (Smoothly yields center stage when Dynamic Island appears) */}
+        <HeaderSpotlightPill
+          occupiedBase={isDynamicIslandOccupied}
+          activeSeason={activeSeason}
+          activeFilePath={activeFile?.path}
+          placeholder={pick('Tìm tệp hoặc lệnh nhanh...', 'Search files or commands...')}
           title={pick('Mở Command Palette & tìm tệp nhanh (⌘P)', 'Open Command Palette & Quick Open (⌘P)')}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <Search size={13} className="shrink-0 opacity-70" />
-            <span className="truncate font-normal opacity-85" style={{ color: 'var(--text-primary)' }}>
-              {activeFile?.path || pick('Tìm tệp hoặc lệnh nhanh...', 'Search files or commands...')}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {activeSeason !== 'none' && (
-              <span
-                aria-hidden="true"
-                className="text-[11px] leading-none opacity-85"
-                title={
-                  activeSeason === 'christmas'
-                    ? pick('Chế độ Noel đang bật', 'Christmas mode active')
-                    : pick('Chế độ Tết đang bật', 'Lunar New Year mode active')
-                }
-              >
-                {activeSeason === 'christmas' ? '❄️' : '🌸'}
-              </span>
-            )}
-            <kbd
-              style={{ backgroundColor: 'var(--bg-panel-alt)', color: 'var(--text-secondary)' }}
-              className="px-2 py-0.5 rounded-full font-mono text-[10px] shrink-0"
-            >
-              {/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent) ? '⌘P' : 'Ctrl+P'}
-            </kbd>
-          </div>
-        </button>
+          seasonTitle={
+            activeSeason === 'christmas'
+              ? pick('Chế độ Noel đang bật', 'Christmas mode active')
+              : pick('Chế độ Tết đang bật', 'Lunar New Year mode active')
+          }
+          onOpen={() => setCommandPaletteOpen(true)}
+        />
 
         {/* Right Controls — Harmonized h-9 Apple Sequoia Action Cluster */}
         <div className="flex items-center gap-2 shrink-0 relative z-10">
@@ -7924,7 +9056,6 @@ export default function App() {
                   ) : (
                     <OutlinePanel
                       file={activeFile}
-                      currentLine={cursor.line}
                       onJumpToLine={(line) => {
                         activeEditorRef.current?.revealLineInCenter(line);
                         activeEditorRef.current?.setPosition({ lineNumber: line, column: 1 });
@@ -8034,10 +9165,27 @@ export default function App() {
                   return (
                     <div
                       key={tab.path}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(INTERNAL_WORKSPACE_DRAG_MIME, tab.path);
+                        e.dataTransfer.setData('text/plain', tab.name);
+                        e.dataTransfer.effectAllowed = 'copy';
+                        window.dispatchEvent(
+                          new CustomEvent('lci:internal-file-drag', {
+                            detail: { active: true, filePath: tab.path, fileName: tab.name }
+                          })
+                        );
+                      }}
+                      onDragEnd={() => {
+                        window.dispatchEvent(
+                          new CustomEvent('lci:internal-file-drag', { detail: { active: false } })
+                        );
+                      }}
                       ref={(el) => {
                         tabElMapRef.current.set(tab.path, el);
                       }}
                       onClick={() => openFileInActivePane(tab)}
+                      title={pick(`${tab.path} — Kéo lên Đảo nổi để đẩy Drive / Hỏi AI / Ghim Kệ tạm`, `${tab.path} — Drag to Dynamic Island for Drive / AI / Shelf`)}
                       style={{
                         backgroundColor: 'transparent',
                         color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)'
@@ -8079,20 +9227,12 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
-                {activeBreadcrumbSymbol && (
-                  <button
-                    type="button"
-                    onClick={() => setSidebarView('outline')}
-                    style={{
-                      backgroundColor: 'var(--bg-panel-alt)',
-                      color: 'var(--text-secondary)'
-                    }}
-                    className="hidden lg:inline-flex h-7 px-2.5 rounded-lg text-[11px] font-mono items-center gap-1 hover:text-[var(--text-primary)] transition-colors mr-0.5"
-                    title="Vị trí hàm hiện tại (bấm mở Outline)"
-                  >
-                    <span>{activeBreadcrumbSymbol.name}</span>
-                  </button>
-                )}
+                <ActiveBreadcrumbSymbolPill
+                  file={activeFile}
+                  liveRevision={liveRevision}
+                  getLiveContent={getLiveFileContentForPath}
+                  onOpenOutline={handleOpenOutlineSidebar}
+                />
 
                 {primaryFile?.language === 'markdown' && (
                   <button
@@ -8258,28 +9398,39 @@ export default function App() {
                   </div>
                 )}
 
-                <CodeEditor
-                  file={primaryFile}
-                  settings={editorSettings}
-                  breakpoint={breakpoint}
-                  editorRef={primaryEditorRef}
-                  initialCursor={primaryFile ? cursorByPathRef.current[primaryFile.path] || null : null}
-                  typingSound={typingSound}
-                  onChange={(val) => handleCodeChange(primaryFile, val)}
-                  onSave={() => saveFile(primaryFile || undefined, undefined, true)}
-                  onRun={handleRun}
-                  onFocusEditor={() => setActivePane('primary')}
-                  onCursorChange={(line, column) => {
-                    if (primaryFile) cursorByPathRef.current[primaryFile.path] = { line, column };
-                    if (activePane === 'primary') setCursor({ line, column });
-                  }}
-                  onSelectionChange={(sel) => {
-                    if (activePane === 'primary') setEditorSelection(sel);
-                  }}
-                  onChangeFontSize={(sz) => setEditorSettings((prev) => ({ ...prev, fontSize: sz }))}
-                  onQuickCreateTemplate={handleCreateTemplateFile}
-                  onQuickCreateWebProject={handleCreateWebStarterProject}
-                />
+                <Suspense
+                  fallback={
+                    <div
+                      className="flex-1 min-h-0 flex items-center justify-center text-xs opacity-55"
+                      style={{ backgroundColor: 'var(--bg-editor)', color: 'var(--text-secondary)' }}
+                    >
+                      {pick('Đang nạp trình soạn thảo...', 'Loading editor...')}
+                    </div>
+                  }
+                >
+                  <CodeEditor
+                    file={primaryFile}
+                    settings={editorSettings}
+                    breakpoint={breakpoint}
+                    editorRef={primaryEditorRef}
+                    initialCursor={primaryFile ? cursorByPathRef.current[primaryFile.path] || null : null}
+                    typingSound={typingSound}
+                    onChange={(val) => handleCodeChange(primaryFile, val)}
+                    onSave={() => saveFile(primaryFile || undefined, undefined, true)}
+                    onRun={handleRun}
+                    onFocusEditor={() => setActivePane('primary')}
+                    onCursorChange={(line, column) => {
+                      if (primaryFile) cursorByPathRef.current[primaryFile.path] = { line, column };
+                      if (activePane === 'primary') cursorPosActions.set(line, column);
+                    }}
+                    onSelectionChange={(sel) => {
+                      if (activePane === 'primary') setEditorSelection(sel);
+                    }}
+                    onChangeFontSize={(sz) => setEditorSettings((prev) => ({ ...prev, fontSize: sz }))}
+                    onQuickCreateTemplate={handleCreateTemplateFile}
+                    onQuickCreateWebProject={handleCreateWebStarterProject}
+                  />
+                </Suspense>
               </div>
 
               {markdownPreviewOpen && !mdPreviewPipOpen && primaryFile?.language === 'markdown' && !splitOpen && !livePreviewOpen && (
@@ -8471,28 +9622,39 @@ export default function App() {
                       </div>
                     </div>
 
-                    <CodeEditor
-                      file={secondaryFile}
-                      settings={editorSettings}
-                      breakpoint={breakpoint}
-                      editorRef={secondaryEditorRef}
-                      initialCursor={secondaryFile ? cursorByPathRef.current[secondaryFile.path] || null : null}
-                      typingSound={typingSound}
-                      onChange={(val) => handleCodeChange(secondaryFile, val)}
-                      onSave={() => saveFile(secondaryFile || undefined, undefined, true)}
-                      onRun={handleRun}
-                      onFocusEditor={() => setActivePane('secondary')}
-                      onCursorChange={(line, column) => {
-                        if (secondaryFile) cursorByPathRef.current[secondaryFile.path] = { line, column };
-                        if (activePane === 'secondary') setCursor({ line, column });
-                      }}
-                      onSelectionChange={(sel) => {
-                        if (activePane === 'secondary') setEditorSelection(sel);
-                      }}
-                      onChangeFontSize={(sz) => setEditorSettings((prev) => ({ ...prev, fontSize: sz }))}
-                      onQuickCreateTemplate={handleCreateTemplateFile}
-                      onQuickCreateWebProject={handleCreateWebStarterProject}
-                    />
+                    <Suspense
+                      fallback={
+                        <div
+                          className="flex-1 min-h-0 flex items-center justify-center text-xs opacity-55"
+                          style={{ backgroundColor: 'var(--bg-editor)', color: 'var(--text-secondary)' }}
+                        >
+                          {pick('Đang nạp trình soạn thảo...', 'Loading editor...')}
+                        </div>
+                      }
+                    >
+                      <CodeEditor
+                        file={secondaryFile}
+                        settings={editorSettings}
+                        breakpoint={breakpoint}
+                        editorRef={secondaryEditorRef}
+                        initialCursor={secondaryFile ? cursorByPathRef.current[secondaryFile.path] || null : null}
+                        typingSound={typingSound}
+                        onChange={(val) => handleCodeChange(secondaryFile, val)}
+                        onSave={() => saveFile(secondaryFile || undefined, undefined, true)}
+                        onRun={handleRun}
+                        onFocusEditor={() => setActivePane('secondary')}
+                        onCursorChange={(line, column) => {
+                          if (secondaryFile) cursorByPathRef.current[secondaryFile.path] = { line, column };
+                          if (activePane === 'secondary') cursorPosActions.set(line, column);
+                        }}
+                        onSelectionChange={(sel) => {
+                          if (activePane === 'secondary') setEditorSelection(sel);
+                        }}
+                        onChangeFontSize={(sz) => setEditorSettings((prev) => ({ ...prev, fontSize: sz }))}
+                        onQuickCreateTemplate={handleCreateTemplateFile}
+                        onQuickCreateWebProject={handleCreateWebStarterProject}
+                      />
+                    </Suspense>
                   </div>
                 </>
               )}
@@ -8562,20 +9724,22 @@ export default function App() {
               >
                 <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                   {isActiveFileSql ? (
-                    <SqlStudioPane
-                      {...sqlStudioBaseProps}
-                      onClose={() => setBottomOpen(false)}
-                      dockPosition={consoleDock}
-                      onToggleDockPosition={handleToggleConsoleDock}
-                      onPopOutPip={
-                        floatingPipEnabled
-                          ? () => {
-                              hapticSelection();
-                              setConsolePipOpen(true);
-                            }
-                          : undefined
-                      }
-                    />
+                    <Suspense fallback={null}>
+                      <SqlStudioPane
+                        {...sqlStudioBaseProps}
+                        onClose={() => setBottomOpen(false)}
+                        dockPosition={consoleDock}
+                        onToggleDockPosition={handleToggleConsoleDock}
+                        onPopOutPip={
+                          floatingPipEnabled
+                            ? () => {
+                                hapticSelection();
+                                setConsolePipOpen(true);
+                              }
+                            : undefined
+                        }
+                      />
+                    </Suspense>
                   ) : (
                     <BottomPanel
                       mode={mode}
@@ -8657,7 +9821,7 @@ export default function App() {
           </div>
         )}
 
-        {!zenMode && (
+        {(!zenMode || hasAnyBgRightTask) && (
           <div
             style={{
               width: showRightPanel
@@ -8672,7 +9836,7 @@ export default function App() {
                 ? 'none'
                 : 'width 0.38s cubic-bezier(0.22, 1, 0.36, 1), margin-left 0.38s cubic-bezier(0.22, 1, 0.36, 1)'
             }}
-            className={`shrink-0 h-full flex justify-end overflow-hidden ${
+            className={`${zenMode ? 'hidden' : 'flex'} shrink-0 h-full justify-end overflow-hidden ${
               showRightPanel ? '' : 'pointer-events-none'
             }`}
           >
@@ -8691,107 +9855,135 @@ export default function App() {
               }}
               className="liquid-glass-surface vscode-right-pane shrink-0 h-full ide-card flex flex-col overflow-hidden relative"
             >
-              <div
-                key={renderedRightKind}
-                className="flex-1 min-h-0 flex flex-col overflow-hidden right-panel-swap"
-              >
-                {renderedRightKind === 'scratchpad' ? (
-                  scratchpadMounted ? (
-                    <Suspense fallback={null}>
-                      <PencilScratchpad
-                        projectKey={projectKey}
-                        onClose={() => setIpadRightTool(null)}
-                        onExportToast={(msg) => showToast(msg, 'success')}
-                        onAskAiWithSketch={
-                          aiSettings.showDockButton ? handleSendScratchpadToAi : undefined
-                        }
-                      />
-                    </Suspense>
-                  ) : null
-                ) : renderedRightKind === 'notes' ? (
-                  notesMounted ? (
-                    <Suspense fallback={null}>
-                      <ProblemNotesPane
-                        projectKey={projectKey}
-                        onSendSampleToTests={handleSendSampleToTests}
-                        onClose={() => setIpadRightTool(null)}
-                        autoScanTrigger={ocrAutoScanTrigger}
-                      />
-                    </Suspense>
-                  ) : null
-                ) : renderedRightKind === 'ai' ? (
-                  aiMounted ? (
-                    <Suspense fallback={null}>
-                      <AiAssistantPane
-                        activeFile={activeFile}
-                        activeCode={
-                          activeFile
-                            ? (liveContentMapRef.current[activeFile.path] ?? activeFile.content)
-                            : ''
-                        }
-                        codeSelection={editorSelection}
-                        projectKey={projectKey}
-                        logs={logs}
-                        diagnostics={allDiagnostics}
-                        testCases={activeTestCases}
-                        testResults={activeTestResults}
-                        workspaceFiles={liveFiles}
-                        activeSeason={resolveActiveSeason(visualPrefs.seasonalTheme)}
-                        settings={aiSettings}
-                        onUpdateSettings={handleUpdateAiSettings}
-                        onApplyCodeToFile={handleApplyAiCode}
-                        onPreviewAiDiff={handlePreviewAiDiff}
-                        onInsertCodeAtCursor={handleInsertAiCode}
-                        onOpenDiffViewer={() => {
-                          setDiffModalMode('snapshots');
-                          setDiffOpen(true);
-                        }}
-                        onClose={() => setIpadRightTool(null)}
-                        autoPrompt={aiAutoPrompt}
-                        onConsumeAutoPrompt={(id) =>
-                          setAiAutoPrompt((cur) => (cur?.id === id ? null : cur))
-                        }
-                        onImportAiTests={handleImportAiTests}
-                        onEvaluateCandidateCode={isActiveFileCppOrC ? handleEvaluateCandidateCode : undefined}
-                        onApplyVerifiedFix={handleApplyVerifiedFix}
-                      />
-                    </Suspense>
-                  ) : null
-                ) : renderedRightKind === 'github' ? (
-                  githubMounted ? (
-                    <Suspense fallback={null}>
-                      <GitHubPanel
-                        files={liveFiles}
-                        tree={tree}
-                        settings={githubSettings}
-                        aiSettings={aiSettings}
-                        onUpdateSettings={handleUpdateGitHubSettings}
-                        onPullApply={handlePullFromGitHub}
-                        onPreviewGitDiff={handlePreviewGitDiff}
-                        onNotify={showToast}
-                        onClose={() => setIpadRightTool(null)}
-                      />
-                    </Suspense>
-                  ) : null
-                ) : renderedRightKind === 'gdrive' ? (
-                  gdriveMounted && !gdrivePipOpen ? (
-                    <Suspense fallback={null}>
-                      <GoogleDrivePanel
-                        {...googleDriveBaseProps}
-                        onPopOutPip={
-                          floatingPipEnabled
-                            ? () => {
-                                hapticSelection();
-                                setIpadRightTool(null);
-                                setGdrivePipOpen(true);
-                              }
-                            : undefined
-                        }
-                        onClose={() => setIpadRightTool(null)}
-                      />
-                    </Suspense>
-                  ) : null
-                ) : renderedRightKind === 'pdf' ? (
+              {/* Persistent Background-Safe Slots: AI / GitHub / Google Drive stay alive while streaming or syncing */}
+              {aiMounted && (renderedRightKind === 'ai' || isAiRunningBg) && (
+                <div
+                  className={
+                    renderedRightKind === 'ai'
+                      ? 'flex-1 min-h-0 flex flex-col overflow-hidden right-panel-swap'
+                      : 'hidden'
+                  }
+                >
+                  <Suspense fallback={null}>
+                    <AiAssistantPane
+                      activeFile={activeFile}
+                      activeCode={
+                        activeFile
+                          ? (liveContentMapRef.current[activeFile.path] ?? activeFile.content)
+                          : ''
+                      }
+                      codeSelection={editorSelection}
+                      projectKey={projectKey}
+                      logs={logs}
+                      diagnostics={allDiagnostics}
+                      testCases={activeTestCases}
+                      testResults={activeTestResults}
+                      workspaceFiles={liveFiles}
+                      activeSeason={resolveActiveSeason(visualPrefs.seasonalTheme)}
+                      settings={aiSettings}
+                      onUpdateSettings={handleUpdateAiSettings}
+                      onApplyCodeToFile={handleApplyAiCode}
+                      onPreviewAiDiff={handlePreviewAiDiff}
+                      onInsertCodeAtCursor={handleInsertAiCode}
+                      onOpenDiffViewer={() => {
+                        setDiffModalMode('snapshots');
+                        setDiffOpen(true);
+                      }}
+                      onClose={() => setIpadRightTool(null)}
+                      autoPrompt={aiAutoPrompt}
+                      onConsumeAutoPrompt={(id) =>
+                        setAiAutoPrompt((cur) => (cur?.id === id ? null : cur))
+                      }
+                      onImportAiTests={handleImportAiTests}
+                      onEvaluateCandidateCode={isActiveFileCppOrC ? handleEvaluateCandidateCode : undefined}
+                      onApplyVerifiedFix={handleApplyVerifiedFix}
+                    />
+                  </Suspense>
+                </div>
+              )}
+
+              {githubMounted && (renderedRightKind === 'github' || isGitHubSyncingBg) && (
+                <div
+                  className={
+                    renderedRightKind === 'github'
+                      ? 'flex-1 min-h-0 flex flex-col overflow-hidden right-panel-swap'
+                      : 'hidden'
+                  }
+                >
+                  <Suspense fallback={null}>
+                    <GitHubPanel
+                      files={liveFiles}
+                      tree={tree}
+                      settings={githubSettings}
+                      aiSettings={aiSettings}
+                      onUpdateSettings={handleUpdateGitHubSettings}
+                      onPullApply={handlePullFromGitHub}
+                      onPreviewGitDiff={handlePreviewGitDiff}
+                      onNotify={showToast}
+                      onClose={() => setIpadRightTool(null)}
+                    />
+                  </Suspense>
+                </div>
+              )}
+
+              {gdriveMounted && !gdrivePipOpen && (renderedRightKind === 'gdrive' || isDriveSyncingBg) && (
+                <div
+                  className={
+                    renderedRightKind === 'gdrive'
+                      ? 'flex-1 min-h-0 flex flex-col overflow-hidden right-panel-swap'
+                      : 'hidden'
+                  }
+                >
+                  <Suspense fallback={null}>
+                    <GoogleDrivePanel
+                      {...googleDriveBaseProps}
+                      onPopOutPip={
+                        floatingPipEnabled
+                          ? () => {
+                              hapticSelection();
+                              setIpadRightTool(null);
+                              setGdrivePipOpen(true);
+                            }
+                          : undefined
+                      }
+                      onClose={() => setIpadRightTool(null)}
+                    />
+                  </Suspense>
+                </div>
+              )}
+
+              {renderedRightKind !== 'ai' &&
+                renderedRightKind !== 'github' &&
+                renderedRightKind !== 'gdrive' && (
+                  <div
+                    key={renderedRightKind}
+                    className="flex-1 min-h-0 flex flex-col overflow-hidden right-panel-swap"
+                  >
+                    {renderedRightKind === 'scratchpad' ? (
+                      scratchpadMounted ? (
+                        <Suspense fallback={null}>
+                          <PencilScratchpad
+                            projectKey={projectKey}
+                            onClose={() => setIpadRightTool(null)}
+                            onExportToast={(msg) => showToast(msg, 'success')}
+                            onAskAiWithSketch={
+                              aiSettings.showDockButton ? handleSendScratchpadToAi : undefined
+                            }
+                          />
+                        </Suspense>
+                      ) : null
+                    ) : renderedRightKind === 'notes' ? (
+                      notesMounted ? (
+                        <Suspense fallback={null}>
+                          <ProblemNotesPane
+                            projectKey={projectKey}
+                            onSendSampleToTests={handleSendSampleToTests}
+                            onClose={() => setIpadRightTool(null)}
+                            autoScanTrigger={ocrAutoScanTrigger}
+                          />
+                        </Suspense>
+                      ) : null
+                    ) : renderedRightKind === 'pdf' ? (
                   pdfMounted && !pdfPipOpen ? (
                     <Suspense fallback={null}>
                       <PdfSlideViewerPane
@@ -8812,20 +10004,22 @@ export default function App() {
                     </Suspense>
                   ) : null
                 ) : isActiveFileSql ? (
-                  <SqlStudioPane
-                    {...sqlStudioBaseProps}
-                    onClose={() => setBottomOpen(false)}
-                    dockPosition={consoleDock}
-                    onToggleDockPosition={handleToggleConsoleDock}
-                    onPopOutPip={
-                      floatingPipEnabled
-                        ? () => {
-                            hapticSelection();
-                            setConsolePipOpen(true);
-                          }
-                        : undefined
-                    }
-                  />
+                  <Suspense fallback={null}>
+                    <SqlStudioPane
+                      {...sqlStudioBaseProps}
+                      onClose={() => setBottomOpen(false)}
+                      dockPosition={consoleDock}
+                      onToggleDockPosition={handleToggleConsoleDock}
+                      onPopOutPip={
+                        floatingPipEnabled
+                          ? () => {
+                              hapticSelection();
+                              setConsolePipOpen(true);
+                            }
+                          : undefined
+                      }
+                    />
+                  </Suspense>
                 ) : (
                   <BottomPanel
                     mode={mode}
@@ -8891,6 +10085,7 @@ export default function App() {
                   />
                 )}
               </div>
+              )}
             </aside>
           </div>
         )}
@@ -8903,7 +10098,6 @@ export default function App() {
             mode={mode}
             onToggleMode={() => handleSwitchMode(mode === 'local' ? 'standalone' : 'local')}
             activeFile={activeFile}
-            cursor={cursor}
             editorSettings={editorSettings}
             compilerSettings={compilerSettings}
             lspStatus={lspStatus}
@@ -9012,7 +10206,6 @@ export default function App() {
                 ) : (
                   <OutlinePanel
                     file={activeFile}
-                    currentLine={cursor.line}
                     onJumpToLine={(line) => {
                       setSidebarView(null);
                       setTimeout(() => {
@@ -9061,11 +10254,13 @@ export default function App() {
               <span className="w-10 h-1 rounded-full opacity-40" style={{ backgroundColor: 'var(--text-secondary)' }} />
             </div>
             {isActiveFileSql ? (
-              <SqlStudioPane
-                {...sqlStudioBaseProps}
-                onClose={() => setBottomOpen(false)}
-                isSheet
-              />
+              <Suspense fallback={null}>
+                <SqlStudioPane
+                  {...sqlStudioBaseProps}
+                  onClose={() => setBottomOpen(false)}
+                  isSheet
+                />
+              </Suspense>
             ) : (
               <BottomPanel
                 mode={mode}
@@ -9234,7 +10429,7 @@ export default function App() {
       )}
 
       {/* IPADOS SPLIT VIEW DRAG & DROP OVERLAY */}
-      <DropZoneOverlay visible={isDragOverWorkspace} />
+      <DropZoneOverlay />
 
       {settingsOpen && (
         <Suspense fallback={null}>
@@ -9301,7 +10496,9 @@ export default function App() {
           }}
         >
           {isActiveFileSql ? (
-            <SqlStudioPane {...sqlStudioBaseProps} />
+            <Suspense fallback={null}>
+              <SqlStudioPane {...sqlStudioBaseProps} />
+            </Suspense>
           ) : (
             <BottomPanel
               mode={mode}

@@ -39,7 +39,8 @@ import {
   MoreHorizontal,
   Pencil,
   Download,
-  Tag
+  Tag,
+  Eye
 } from 'lucide-react';
 import { GoogleDriveLogo } from '../GoogleDriveLogo';
 import {
@@ -94,7 +95,12 @@ import {
 import { buildZipBlob } from '../../utils/zipExporter';
 import { WorkspaceFile } from '../../types/ide';
 import { useI18n } from '../../utils/i18n';
+import { islandLiveActions } from '../../utils/islandLiveStore';
 import { hapticLight } from '../../utils/iosNative';
+import {
+  isNativeIpadBridgeAvailable,
+  openBlobInNativeQuickLook
+} from '../../utils/nativeIpadBridge';
 
 export type DrivePanelTab = 'backup' | 'files' | 'pdfs' | 'wallpapers';
 
@@ -707,22 +713,24 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
   const handleApiError = useCallback(
     (err: unknown, fallback: string) => {
       if (isAbortError(err)) {
+        islandLiveActions.clearSyncIfSyncing('drive');
         onNotify(pick('Đã hủy thao tác Google Drive', 'Cancelled Drive transfer'), 'info');
         return;
       }
       if (isDriveAuthError(err)) {
         setAuthExpiredBanner(true);
         setSession(null);
-        setErrorMsg(
-          pick(
-            'Phiên đăng nhập Google Drive đã hết hạn (sau 1 giờ). Bấm "Kết nối lại" để tiếp tục.',
-            'Google Drive session expired. Click "Reconnect" to continue.'
-          )
+        const expiredMsg = pick(
+          'Phiên đăng nhập Google Drive đã hết hạn (sau 1 giờ). Bấm "Kết nối lại" để tiếp tục.',
+          'Google Drive session expired. Click "Reconnect" to continue.'
         );
+        setErrorMsg(expiredMsg);
+        islandLiveActions.failSync('drive', pick('Phiên Google Drive đã hết hạn', 'Drive session expired'));
         return;
       }
       const msg = err instanceof Error && err.message ? err.message : fallback;
       setErrorMsg(msg);
+      islandLiveActions.failSync('drive', msg);
     },
     [onNotify, pick]
   );
@@ -734,17 +742,32 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
       activeAbortRef.current = ac;
       setErrorMsg(null);
       setTransfer({ label, cancellable });
+      islandLiveActions.startSync({
+        provider: 'drive',
+        label,
+        percent: null,
+        onCancel: cancellable ? () => ac.abort() : undefined
+      });
       const onProgress: DriveProgressCallback = (loaded, total, percent) => {
         setTransfer({ label, loaded, total, percent, cancellable });
+        islandLiveActions.updateSync({
+          label,
+          percent: typeof percent === 'number' ? percent : null
+        });
       };
       return { signal: ac.signal, onProgress };
     },
     []
   );
 
-  const endTransfer = useCallback(() => {
+  const endTransfer = useCallback((doneLabel?: string) => {
     activeAbortRef.current = null;
     setTransfer(null);
+    if (doneLabel) {
+      islandLiveActions.finishSync({ provider: 'drive', label: doneLabel });
+    } else {
+      islandLiveActions.clearSyncIfSyncing('drive');
+    }
   }, []);
 
   const cancelActiveTransfer = useCallback(() => {
@@ -1040,6 +1063,10 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
         ? `${formatDriveBytes(packed.blob.size)} gzip (gốc ${formatDriveBytes(packed.rawBytes)})`
         : formatDriveBytes(packed.blob.size);
       const pruneNote = prunedCount > 0 ? pick(` · Đã dọn ${prunedCount} bản cũ`, ` · Pruned ${prunedCount} old`) : '';
+      const backupDoneLabel = pick(
+        `Đã sao lưu ${bundle.profiles.length} Workspace lên Drive`,
+        `Backed up ${bundle.profiles.length} workspace(s) to Drive`
+      );
       onNotify(
         pick(
           `Đã sao lưu ${bundle.profiles.length} Workspace · ${sizeNote}${pruneNote}`,
@@ -1047,7 +1074,7 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
         ),
         'success'
       );
-      endTransfer();
+      endTransfer(backupDoneLabel);
       await refreshBackupsTab(session.accessToken);
     } catch (err) {
       endTransfer();
@@ -1075,10 +1102,12 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
         });
       }
 
+      const extractLbl = pick(`Đang tải & giải nén ${item.name}...`, `Downloading & extracting ${item.name}...`);
       setTransfer({
-        label: pick(`Đang tải & giải nén ${item.name}...`, `Downloading & extracting ${item.name}...`),
+        label: extractLbl,
         cancellable: true
       });
+      islandLiveActions.updateSync({ label: extractLbl, percent: null });
       const blob = await downloadDriveFileBlob(session.accessToken, item.id, {
         expectedSize: item.size,
         onProgress,
@@ -1088,14 +1117,12 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
       const summary = await importAllWorkspacesBundle(jsonText);
       setConfirmRestoreId(null);
       await onBackupRestored();
-      onNotify(
-        pick(
-          `Đã khôi phục ${summary.workspaceCount} Workspace (${summary.fileCount} tệp)`,
-          `Restored ${summary.workspaceCount} workspaces (${summary.fileCount} files)`
-        ),
-        'success'
+      const restoreDoneLbl = pick(
+        `Đã khôi phục ${summary.workspaceCount} Workspace (${summary.fileCount} tệp)`,
+        `Restored ${summary.workspaceCount} workspaces (${summary.fileCount} files)`
       );
-      endTransfer();
+      onNotify(restoreDoneLbl, 'success');
+      endTransfer(restoreDoneLbl);
       if (config.autoSafetyBackup) {
         await refreshBackupsTab(session.accessToken);
       }
@@ -1123,11 +1150,12 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
         onProgress,
         signal
       });
-      onNotify(
-        pick(`Đã lưu snapshot ${activeFile.name} lên Drive`, `Saved ${activeFile.name} snapshot to Drive`),
-        'success'
+      const snapDoneLbl = pick(
+        `Đã lưu snapshot ${activeFile.name} lên Drive`,
+        `Saved ${activeFile.name} snapshot to Drive`
       );
-      endTransfer();
+      onNotify(snapDoneLbl, 'success');
+      endTransfer(snapDoneLbl);
       await refreshBackupsTab(session.accessToken);
     } catch (err) {
       endTransfer();
@@ -1154,6 +1182,7 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
         onProgress,
         signal
       });
+      const zipDoneLbl = pick(`Đã lưu ${zipName} lên Drive`, `Saved ${zipName} to Drive`);
       onNotify(
         pick(
           `Đã lưu ${zipName} (${formatDriveBytes(zipBlob.size)}) vào Projects/`,
@@ -1161,6 +1190,7 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
         ),
         'success'
       );
+      islandLiveActions.finishSync({ provider: 'drive', label: zipDoneLbl });
     } catch (err) {
       handleApiError(err, 'Không thể tải ZIP dự án lên Drive');
     } finally {
@@ -1271,6 +1301,37 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
     }
   };
 
+  const handleOpenDriveItemQuickLook = async (item: DriveFileItem) => {
+    if (!session || !isNativeIpadBridgeAvailable()) return;
+    setItemMenuState(null);
+    setItemMenuConfirmTrash(false);
+    const exportInfo = getGoogleWorkspaceExportInfo(item.mimeType);
+    const outName = exportInfo ? appendExtIfMissing(item.name, exportInfo.ext) : item.name;
+    const { signal, onProgress } = startTransfer(
+      `${pick('Đang mở QuickLook', 'Opening QuickLook')} ${outName}...`
+    );
+    try {
+      const blob = exportInfo
+        ? await exportDriveFileBlob(session.accessToken, item.id, exportInfo.exportMime, {
+            onProgress,
+            signal
+          })
+        : await downloadDriveFileBlob(session.accessToken, item.id, {
+            expectedSize: item.size,
+            onProgress,
+            signal
+          });
+      endTransfer();
+      const opened = await openBlobInNativeQuickLook(outName, blob);
+      if (!opened) {
+        onNotify(pick('Không thể mở tệp bằng Apple QuickLook', 'Could not open in QuickLook'), 'error');
+      }
+    } catch (err) {
+      endTransfer();
+      if (!isAbortError(err)) handleApiError(err, `Không thể mở ${outName}`);
+    }
+  };
+
   const handleDownloadDriveItemToDevice = async (item: DriveFileItem) => {
     if (!session) return;
     setItemMenuState(null);
@@ -1310,7 +1371,8 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
     }
     const rect = e.currentTarget.getBoundingClientRect();
     const menuW = 210;
-    const estH = item.mimeType === FOLDER_MIME ? 196 : 234;
+    const hasNativeQl = item.mimeType !== FOLDER_MIME && isNativeIpadBridgeAvailable();
+    const estH = item.mimeType === FOLDER_MIME ? 196 : hasNativeQl ? 276 : 234;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const openUp = rect.bottom + estH + 16 > vh && rect.top - estH - 12 > 8;
@@ -3688,16 +3750,20 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
                               const isImage =
                                 !exportInfo &&
                                 (item.mimeType.startsWith('image/') || /\.(?:png|jpe?g|webp|gif|svg)$/.test(lower));
+                              const isOfficeDoc =
+                                !exportInfo &&
+                                /\.(?:pptx?|docx?|xlsx?|key|pages|numbers|rtf)$/i.test(lower);
+                              const canDirectQuickLook = isOfficeDoc && isNativeIpadBridgeAvailable();
                               const metaText = `${exportInfo ? exportInfo.label : formatDriveBytes(item.size)}${
                                 item.modifiedTime ? ` · ${formatShortDate(item.modifiedTime)}` : ''
                               }`;
                               const primaryMode = isSqlite ? 'sqlite' : isPdf ? 'pdf' : 'workspace';
                               const badgeStyle =
-                                item.mimeType === GOOGLE_SLIDES_MIME
+                                item.mimeType === GOOGLE_SLIDES_MIME || /\.(?:pptx?|key)$/.test(lower)
                                   ? { bg: 'rgba(245, 158, 11, 0.14)', color: '#FBBF24', icon: <Presentation size={15} /> }
-                                  : isSheetFile
+                                  : isSheetFile || /\.(?:xlsx?|numbers)$/.test(lower)
                                     ? { bg: 'rgba(16, 185, 129, 0.14)', color: '#34D399', icon: <FileSpreadsheet size={15} /> }
-                                    : item.mimeType === GOOGLE_DOC_MIME
+                                    : item.mimeType === GOOGLE_DOC_MIME || /\.(?:docx?|pages|rtf)$/.test(lower)
                                       ? { bg: 'rgba(56, 189, 248, 0.14)', color: '#38BDF8', icon: <FileText size={15} /> }
                                       : isSqlite
                                         ? { bg: 'rgba(6, 182, 212, 0.14)', color: '#22D3EE', icon: <Database size={15} /> }
@@ -3715,7 +3781,11 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
                                   <button
                                     type="button"
                                     disabled={isBusy}
-                                    onClick={() => void handlePullDriveFile(item, primaryMode)}
+                                    onClick={() =>
+                                      canDirectQuickLook
+                                        ? void handleOpenDriveItemQuickLook(item)
+                                        : void handlePullDriveFile(item, primaryMode)
+                                    }
                                     className="flex items-center gap-3 min-w-0 flex-1 text-left"
                                   >
                                     <span
@@ -3798,6 +3868,19 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
                                           Asset
                                         </button>
                                       </>
+                                    ) : canDirectQuickLook ? (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => void handleOpenDriveItemQuickLook(item)}
+                                        style={{
+                                          backgroundColor: 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-panel))',
+                                          color: 'var(--accent-primary)'
+                                        }}
+                                        className="h-7 px-3 rounded-full text-[10.5px] font-bold hover:brightness-110 active:scale-95 transition-all"
+                                      >
+                                        QuickLook
+                                      </button>
                                     ) : (
                                       <button
                                         type="button"
@@ -4510,6 +4593,22 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
                     </span>
                     <span className="truncate">{pick('Đổi tên', 'Rename')}</span>
                   </button>
+
+                  {!isFolder && isNativeIpadBridgeAvailable() && (
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenDriveItemQuickLook(target)}
+                      className="w-full px-2 py-1.5 rounded-[12px] text-[12px] font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-panel-alt)] active:scale-[0.98] transition-all text-left"
+                    >
+                      <span
+                        style={{ backgroundColor: 'rgba(139, 92, 246, 0.16)', color: '#A78BFA' }}
+                        className="w-6 h-6 rounded-[8px] flex items-center justify-center shrink-0"
+                      >
+                        <Eye size={12.5} />
+                      </span>
+                      <span className="truncate">{pick('Xem nhanh (QuickLook)', 'QuickLook')}</span>
+                    </button>
+                  )}
 
                   {!isFolder && (
                     <button

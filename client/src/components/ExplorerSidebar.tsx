@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { FileNode, WorkspaceFile } from '../types/ide';
 import { FileTypeIcon } from './FileTypeIcon';
+import { INTERNAL_WORKSPACE_DRAG_MIME } from './DynamicIslandLive';
 import { useI18n } from '../utils/i18n';
 
 interface ExplorerSidebarProps {
@@ -38,7 +39,7 @@ interface ExplorerSidebarProps {
   isOverlay?: boolean;
 }
 
-export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
+export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   tree,
   files,
   activeFile,
@@ -435,6 +436,23 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
     return (
       <div
         key={node.path}
+        draggable={!isBeingRenamed && Boolean(fileObj)}
+        onDragStart={(e) => {
+          if (isBeingRenamed || !fileObj) return;
+          e.dataTransfer.setData(INTERNAL_WORKSPACE_DRAG_MIME, node.path);
+          e.dataTransfer.setData('text/plain', node.name);
+          e.dataTransfer.effectAllowed = 'copy';
+          window.dispatchEvent(
+            new CustomEvent('lci:internal-file-drag', {
+              detail: { active: true, filePath: node.path, fileName: node.name }
+            })
+          );
+        }}
+        onDragEnd={() => {
+          window.dispatchEvent(
+            new CustomEvent('lci:internal-file-drag', { detail: { active: false } })
+          );
+        }}
         aria-selected={isSelected}
         onClick={() => {
           if (!isBeingRenamed && fileObj) onSelectFile(fileObj);
@@ -442,6 +460,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
         onContextMenu={(e) => {
           if (!isBeingRenamed) openContextMenu(e, node);
         }}
+        title={pick('Bấm để mở · Kéo lên Đảo nổi để đẩy Google Drive / Hỏi AI / Ghim Kệ tạm', 'Click to open · Drag to Dynamic Island for Drive / AI / Shelf')}
         style={{
           paddingLeft: `${depth * 14 + 20}px`,
           backgroundColor: isSelected ? 'var(--bg-panel-alt)' : undefined,
@@ -864,4 +883,4 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = ({
         )}
     </div>
   );
-};
+});

@@ -3,12 +3,25 @@ import { Check, CheckCircle2, AlertTriangle, Cloud, HardDrive, Command, WifiOff,
 import { CompilerSettings, EditorSettings, ExecutionMode, WorkspaceFile } from '../types/ide';
 import { CustomSelect } from './CustomSelect';
 import { useI18n } from '../utils/i18n';
+import { useCursorPos } from '../utils/cursorPosStore';
+
+const StatusBarCursorReadout: React.FC<{ fallbackCursor?: { line: number; column: number } }> = React.memo(
+  ({ fallbackCursor }) => {
+    const liveCursor = useCursorPos();
+    const pos = fallbackCursor ?? liveCursor;
+    return (
+      <span className="font-mono text-[11px] tabular-nums" style={{ color: 'var(--text-primary)' }}>
+        Ln {pos.line}, Col {pos.column}
+      </span>
+    );
+  }
+);
 
 interface StatusBarProps {
   mode: ExecutionMode;
   onToggleMode: () => void;
   activeFile: WorkspaceFile | null;
-  cursor: { line: number; column: number };
+  cursor?: { line: number; column: number };
   editorSettings: EditorSettings;
   compilerSettings: CompilerSettings;
   lspStatus: { cpp: string; python: string };
@@ -140,9 +153,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
       </div>
 
       <div className="flex items-center gap-3 shrink-0">
-        <span className="font-mono text-[11px]" style={{ color: 'var(--text-primary)' }}>
-          Ln {cursor.line}, Col {cursor.column}
-        </span>
+        <StatusBarCursorReadout fallbackCursor={cursor} />
         <span className="hidden md:inline opacity-75">Spaces: {editorSettings.tabSize}</span>
         <span className="hidden md:inline opacity-75">UTF-8</span>
 

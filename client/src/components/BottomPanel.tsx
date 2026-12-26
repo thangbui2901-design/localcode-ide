@@ -82,7 +82,7 @@ interface BottomPanelProps {
   onExplainFailedTest?: (testCase: TestCaseItem, result: TestCaseResult) => void;
 }
 
-export const BottomPanel: React.FC<BottomPanelProps> = ({
+export const BottomPanel: React.FC<BottomPanelProps> = React.memo(({
   mode,
   logs,
   diagnostics,
@@ -1712,4 +1712,4 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
       )}
     </div>
   );
-};
+});

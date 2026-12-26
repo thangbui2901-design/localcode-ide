@@ -1,5 +1,24 @@
 import { WorkspaceFile } from '../types/ide';
 import { ensureTsJsxTranspilerLoaded } from '../utils/tsJsxTranspiler';
+import { isNativeIpadBridgeAvailable, runNativeSqliteEngine } from '../utils/nativeIpadBridge';
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
 
 const SQLJS_CDN_BASE = 'https://cdn.jsdelivr.net/npm/sql.js@1.14.0/dist';
 
@@ -442,6 +461,161 @@ export async function runSqlInSqliteWasm(
   options?: SqlRunOptions
 ): Promise<{ exitCode: number; elapsedMs: number; execMs: number; rawStderr?: string }> {
   const startAll = performance.now();
+  const hasImportedDb = Boolean(options?.importedDbBytes && options.importedDbBytes.byteLength > 0);
+  const selectedSql = options?.selectedSql?.trim() || '';
+  const isRunningSelection = selectedSql.length > 0;
+  const sqlSource = isRunningSelection ? selectedSql : activeFile.content.trim();
+
+  // Compute companion setup SQL scripts (schema.sql / init.sql / seed.sql or prefix DDL/DML)
+  const activeDir = getDir(activeFile.path);
+  const executedHasCreate = /\bcreate\s+table\b/i.test(sqlSource);
+  const companionEntries: Array<{ name: string; sql: string; isSelfPrefix?: boolean }> = [];
+  if (sqlSource && !executedHasCreate && !hasImportedDb) {
+    const companions = (latestFiles || [])
+      .filter(
+        (f) =>
+          f.language === 'sql' &&
+          f.path !== activeFile.path &&
+          getDir(f.path) === activeDir &&
+          /^(?:schema|init|seed|tables?|setup)\.sql$/i.test(f.name)
+      )
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const comp of companions) {
+      if (comp.content.trim()) {
+        companionEntries.push({ name: comp.name, sql: comp.content });
+      }
+    }
+
+    if (
+      isRunningSelection &&
+      companionEntries.length === 0 &&
+      /\bcreate\s+table\b/i.test(activeFile.content)
+    ) {
+      const prefixSql =
+        options?.selectionRange && options.selectionRange.startLine > 1
+          ? activeFile.content
+              .replace(/\r/g, '')
+              .split('\n')
+              .slice(0, options.selectionRange.startLine - 1)
+              .join('\n')
+          : '';
+      const setupSql = prefixSql ? extractSetupStatementsFromScript(prefixSql) : '';
+      if (setupSql) {
+        companionEntries.push({ name: activeFile.name, sql: setupSql, isSelfPrefix: true });
+      }
+    }
+  }
+
+  // Fast Path on iPadOS / iOS Native App: use system C libsqlite3 (0 KB download, 0 WASM RAM)
+  if (isNativeIpadBridgeAvailable()) {
+    if (!sqlSource && !hasImportedDb) {
+      callbacks.onChunk('status', '> Tệp SQL đang trống.\n');
+      return { exitCode: 0, elapsedMs: Math.round(performance.now() - startAll), execMs: 0 };
+    }
+
+    callbacks.onChunk('status', '> [SQLite 3 Native iOS] Thực thi trực tiếp bằng libsqlite3...\n');
+    const loadedCompanions: string[] = [];
+    for (const c of companionEntries) {
+      loadedCompanions.push(c.name);
+      callbacks.onChunk(
+        'status',
+        c.isSelfPrefix
+          ? `> Đã nạp cấu trúc bảng từ ${c.name}\n`
+          : `> Đã nạp sẵn bảng dữ liệu từ ${c.name}\n`
+      );
+    }
+    if (isRunningSelection) {
+      const rangeTag = options?.selectionRange
+        ? ` (dòng ${options.selectionRange.startLine}–${options.selectionRange.endLine})`
+        : '';
+      callbacks.onChunk('status', `> Chạy đoạn SQL đã bôi đen${rangeTag}\n`);
+    }
+
+    const nativeRes = await runNativeSqliteEngine({
+      sql: sqlSource,
+      setupSqls: companionEntries.map((c) => c.sql),
+      dbBase64: hasImportedDb ? uint8ToBase64(options!.importedDbBytes!) : undefined,
+      exportDb: true
+    });
+
+    if (nativeRes) {
+      const exportedBytes = nativeRes.dbBase64 ? base64ToUint8(nativeRes.dbBase64) : undefined;
+      if (!nativeRes.ok && nativeRes.errorMessage) {
+        callbacks.onChunk('stderr', `[SQLite Error] ${nativeRes.errorMessage}\n`);
+        callbacks.onSqlResult?.({
+          tables: [],
+          schema: nativeRes.schema || [],
+          tablePreviews: nativeRes.tablePreviews || {},
+          dbBytes: exportedBytes,
+          importedDbName: hasImportedDb ? options?.importedDbName || 'database.sqlite' : undefined,
+          rowsModified: 0,
+          execMs: nativeRes.execMs,
+          errorMessage: nativeRes.errorMessage
+        });
+        return {
+          exitCode: 1,
+          elapsedMs: Math.round(performance.now() - startAll),
+          execMs: nativeRes.execMs,
+          rawStderr: nativeRes.errorMessage
+        };
+      }
+
+      const structuredTables: SqlTableResult[] = (nativeRes.tables || []).map((t, idx, arr) => ({
+        title: t.title || (arr.length > 1 ? `Kết quả #${idx + 1}` : 'Kết quả truy vấn'),
+        columns: t.columns,
+        rows: t.rows
+      }));
+
+      if (structuredTables.length > 0) {
+        structuredTables.forEach((res) => {
+          if (structuredTables.length > 1) {
+            callbacks.onChunk('status', `\n-- ${res.title} --\n`);
+          }
+          callbacks.onChunk(
+            'stdout',
+            `${formatSqlResultTable({ columns: res.columns, values: res.rows })}\n`
+          );
+        });
+      } else if (sqlSource) {
+        callbacks.onChunk(
+          'stdout',
+          `Thực thi thành công${nativeRes.rowsModified > 0 ? ` (${nativeRes.rowsModified} dòng ảnh hưởng)` : ''}.\n`
+        );
+        if ((nativeRes.schema || []).length > 0) {
+          const summaryRows = nativeRes.schema.map((t) => [t.name, t.rowCount]);
+          structuredTables.push({
+            title: 'Tổng quan bảng dữ liệu',
+            columns: ['Bảng (Table)', 'Số dòng'],
+            rows: summaryRows
+          });
+          callbacks.onChunk(
+            'stdout',
+            `${formatSqlResultTable({ columns: ['Bảng (Table)', 'Số dòng'], values: summaryRows })}\n`
+          );
+        }
+      }
+
+      callbacks.onSqlResult?.({
+        tables: structuredTables,
+        schema: nativeRes.schema || [],
+        tablePreviews: nativeRes.tablePreviews || {},
+        dbBytes: exportedBytes,
+        importedDbName: hasImportedDb ? options?.importedDbName || 'database.sqlite' : undefined,
+        rowsModified: nativeRes.rowsModified || 0,
+        execMs: nativeRes.execMs,
+        ranSelection: isRunningSelection,
+        selectionRange: options?.selectionRange,
+        loadedCompanions
+      });
+
+      return {
+        exitCode: 0,
+        elapsedMs: Math.round(performance.now() - startAll),
+        execMs: nativeRes.execMs
+      };
+    }
+  }
 
   if (!sqlJsPromise) {
     callbacks.onChunk(
@@ -452,7 +626,6 @@ export async function runSqlInSqliteWasm(
 
   const SQL = await loadSqlJsRuntime();
   const execStart = performance.now();
-  const hasImportedDb = Boolean(options?.importedDbBytes && options.importedDbBytes.byteLength > 0);
   const db = hasImportedDb
     ? new SQL.Database(options!.importedDbBytes!)
     : new SQL.Database();
@@ -460,10 +633,6 @@ export async function runSqlInSqliteWasm(
   try {
     // Enable foreign keys by default for university database exercises
     db.exec('PRAGMA foreign_keys = ON;');
-
-    const selectedSql = options?.selectedSql?.trim() || '';
-    const isRunningSelection = selectedSql.length > 0;
-    const sqlSource = isRunningSelection ? selectedSql : activeFile.content.trim();
 
     if (!sqlSource) {
       if (hasImportedDb) {
@@ -485,48 +654,16 @@ export async function runSqlInSqliteWasm(
       return { exitCode: 0, elapsedMs, execMs: 0 };
     }
 
-    // Auto-preload companion schema.sql / init.sql / seed.sql in same folder if executed SQL doesn't define tables and no .sqlite file is mounted
-    const activeDir = getDir(activeFile.path);
-    const executedHasCreate = /\bcreate\s+table\b/i.test(sqlSource);
     const loadedCompanions: string[] = [];
-
-    if (!executedHasCreate && !hasImportedDb) {
-      const companions = (latestFiles || [])
-        .filter(
-          (f) =>
-            f.language === 'sql' &&
-            f.path !== activeFile.path &&
-            getDir(f.path) === activeDir &&
-            /^(?:schema|init|seed|tables?|setup)\.sql$/i.test(f.name)
-        )
-        .sort((a, b) => a.name.localeCompare(b.name));
-
-      for (const comp of companions) {
-        if (comp.content.trim()) {
-          db.exec(comp.content);
-          loadedCompanions.push(comp.name);
-          callbacks.onChunk('status', `> Đã nạp sẵn bảng dữ liệu từ ${comp.name}\n`);
-        }
-      }
-
-      // If running a highlighted statement inside a single file that defines its own CREATE TABLE/INSERT above,
-      // preload ONLY the DDL/DML statements strictly BEFORE the highlighted selection so the selected statement never runs twice!
-      if (isRunningSelection && loadedCompanions.length === 0 && /\bcreate\s+table\b/i.test(activeFile.content)) {
-        const prefixSql =
-          options?.selectionRange && options.selectionRange.startLine > 1
-            ? activeFile.content
-                .replace(/\r/g, '')
-                .split('\n')
-                .slice(0, options.selectionRange.startLine - 1)
-                .join('\n')
-            : '';
-        const setupSql = prefixSql ? extractSetupStatementsFromScript(prefixSql) : '';
-        if (setupSql) {
-          db.exec(setupSql);
-          loadedCompanions.push(activeFile.name);
-          callbacks.onChunk('status', `> Đã nạp cấu trúc bảng từ ${activeFile.name}\n`);
-        }
-      }
+    for (const comp of companionEntries) {
+      db.exec(comp.sql);
+      loadedCompanions.push(comp.name);
+      callbacks.onChunk(
+        'status',
+        comp.isSelfPrefix
+          ? `> Đã nạp cấu trúc bảng từ ${comp.name}\n`
+          : `> Đã nạp sẵn bảng dữ liệu từ ${comp.name}\n`
+      );
     }
 
     if (isRunningSelection) {
@@ -638,6 +775,26 @@ export async function inspectImportedSqliteFile(
   fileName: string
 ): Promise<SqlExecutionPayload> {
   const execStart = performance.now();
+
+  if (isNativeIpadBridgeAvailable()) {
+    const nativeRes = await runNativeSqliteEngine({
+      sql: '',
+      dbBase64: uint8ToBase64(bytes),
+      exportDb: false
+    });
+    if (nativeRes) {
+      return {
+        tables: [],
+        schema: nativeRes.schema || [],
+        tablePreviews: nativeRes.tablePreviews || {},
+        dbBytes: bytes,
+        importedDbName: fileName,
+        rowsModified: 0,
+        execMs: nativeRes.execMs || Math.max(1, Math.round(performance.now() - execStart))
+      };
+    }
+  }
+
   const SQL = await loadSqlJsRuntime();
   const db = new SQL.Database(bytes);
   try {

@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as monaco from 'monaco-editor';
 import { emmetHTML, emmetCSS } from 'emmet-monaco-es';
+import { registerLoadedMonaco } from '../utils/monacoRuntime';
+
+registerLoadedMonaco(monaco);
 import {
   FileCode2,
   Blocks,

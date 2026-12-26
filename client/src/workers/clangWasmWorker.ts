@@ -70,8 +70,6 @@ const BITS_STDCPP_HEADER = `#pragma once
 #include <climits>
 #include <clocale>
 #include <cmath>
-#include <csetjmp>
-#include <csignal>
 #include <cstdarg>
 #include <cstddef>
 #include <cstdint>

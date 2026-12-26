@@ -77,6 +77,9 @@ jobs:
           plutil -replace UIViewControllerBasedStatusBarAppearance -bool true "$PLIST"
           plutil -replace NSCameraUsageDescription -string "Code With You cần quyền Camera để quét đề bài từ giấy/bảng bằng Apple VisionKit (Live Text OCR offline)." "$PLIST"
           plutil -replace NSFaceIDUsageDescription -string "Code With You sử dụng Face ID / Touch ID để bảo vệ API Key, GitHub Token và mở khóa ứng dụng." "$PLIST"
+          plutil -replace NSSpeechRecognitionUsageDescription -string "Code With You sử dụng Apple Speech để chuyển giọng nói tiếng Việt / tiếng Anh thành câu hỏi cho Trợ lý AI." "$PLIST"
+          plutil -replace NSMicrophoneUsageDescription -string "Code With You cần quyền Micro để nghe giọng nói khi bạn hỏi Trợ lý AI bằng giọng nói." "$PLIST"
+          plutil -replace NSPhotoLibraryUsageDescription -string "Code With You cần quyền Thư viện ảnh để chọn ảnh đề bài và trích xuất chữ offline bằng Apple Vision OCR." "$PLIST"
           # Khai báo Open-In (CFBundleDocumentTypes) + Home Screen Quick Actions + Patch AppDelegate cho Quick Actions
           python3 - << 'PYEOF'
           import os, glob, struct, zlib, plistlib
@@ -102,8 +105,18 @@ jobs:
                 "public.json",
                 "public.xml",
                 "com.netscape.javascript-source",
-                "net.daringfireball.markdown"
+                "net.daringfireball.markdown",
+                "com.adobe.pdf",
+                "public.database"
               ]
+            }
+          ]
+
+          plist_data["CFBundleURLTypes"] = [
+            {
+              "CFBundleTypeRole": "Editor",
+              "CFBundleURLName": "com.localcode.ide.oauth",
+              "CFBundleURLSchemes": ["com.localcode.ide"]
             }
           ]
 

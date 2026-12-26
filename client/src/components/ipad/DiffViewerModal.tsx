@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as monaco from 'monaco-editor';
+import { registerLoadedMonaco } from '../../utils/monacoRuntime';
+
+registerLoadedMonaco(monaco);
 import {
   GitCompare,
   ArrowLeftRight,

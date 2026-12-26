@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ListTree, Box, Braces, Hash, Code2, Search } from 'lucide-react';
 import { SupportedLanguage, WorkspaceFile } from '../../types/ide';
 import { useI18n } from '../../utils/i18n';
+import { useCursorLine } from '../../utils/cursorPosStore';
 
 export interface OutlineSymbol {
   name: string;
@@ -12,7 +13,7 @@ export interface OutlineSymbol {
 
 interface OutlinePanelProps {
   file: WorkspaceFile | null;
-  currentLine: number;
+  currentLine?: number;
   onJumpToLine: (line: number) => void;
 }
 
@@ -277,9 +278,11 @@ export function extractOutlineSymbols(content: string, lang?: SupportedLanguage)
   return symbols;
 }
 
-export const OutlinePanel: React.FC<OutlinePanelProps> = ({ file, currentLine, onJumpToLine }) => {
+export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(({ file, currentLine, onJumpToLine }) => {
   const { pick } = useI18n();
   const [query, setQuery] = useState('');
+  const storeLine = useCursorLine();
+  const activeLine = currentLine ?? storeLine;
 
   const symbols = useMemo(
     () => extractOutlineSymbols(file?.content || '', file?.language),
@@ -292,14 +295,14 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ file, currentLine, o
     return symbols.filter((s) => s.name.toLowerCase().includes(q));
   }, [symbols, query]);
 
-  // Active symbol = last symbol with line <= currentLine
+  // Active symbol = last symbol with line <= activeLine
   const activeSymbolLine = useMemo(() => {
     let best = -1;
     for (const s of symbols) {
-      if (s.line <= currentLine) best = s.line;
+      if (s.line <= activeLine) best = s.line;
     }
     return best;
-  }, [symbols, currentLine]);
+  }, [symbols, activeLine]);
 
   const renderIcon = (kind: OutlineSymbol['kind']) => {
     switch (kind) {
@@ -385,4 +388,52 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({ file, currentLine, o
       </div>
     </div>
   );
-};
+});
+
+interface ActiveBreadcrumbSymbolPillProps {
+  file: WorkspaceFile | null;
+  liveRevision: number;
+  getLiveContent: (path: string, fallback: string) => string;
+  onOpenOutline: () => void;
+}
+
+/**
+ * Self-contained breadcrumb symbol pill that subscribes directly to cursor line updates
+ * and caches parsed outline symbols separately from cursor movement.
+ */
+export const ActiveBreadcrumbSymbolPill: React.FC<ActiveBreadcrumbSymbolPillProps> = React.memo(
+  ({ file, liveRevision, getLiveContent, onOpenOutline }) => {
+    const cursorLine = useCursorLine();
+
+    const symbols = useMemo(() => {
+      if (!file || file.language === 'asset') return [];
+      const live = getLiveContent(file.path, file.content);
+      return extractOutlineSymbols(live, file.language);
+    }, [file?.path, file?.content, file?.language, liveRevision, getLiveContent]);
+
+    const activeSymbol = useMemo(() => {
+      let best: { name: string; line: number } | null = null;
+      for (const s of symbols) {
+        if (s.line <= cursorLine) best = { name: s.name, line: s.line };
+      }
+      return best;
+    }, [symbols, cursorLine]);
+
+    if (!activeSymbol) return null;
+
+    return (
+      <button
+        type="button"
+        onClick={onOpenOutline}
+        style={{
+          backgroundColor: 'var(--bg-panel-alt)',
+          color: 'var(--text-secondary)'
+        }}
+        className="hidden lg:inline-flex h-7 px-2.5 rounded-lg text-[11px] font-mono items-center gap-1 hover:text-[var(--text-primary)] transition-colors mr-0.5"
+        title="Vị trí hàm hiện tại (bấm mở Outline)"
+      >
+        <span>{activeSymbol.name}</span>
+      </button>
+    );
+  }
+);

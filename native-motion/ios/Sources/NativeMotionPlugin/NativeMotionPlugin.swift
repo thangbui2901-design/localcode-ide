@@ -47,7 +47,23 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "clearSpotlightIndex", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "consumePendingSpotlightItem", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getBiometricStatus", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "authenticateBiometric", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "authenticateBiometric", returnType: CAPPluginReturnPromise),
+        // Group 5 Native iPadOS Pro Suite: PDFKit Reader, libsqlite3 Engine, ASWebAuthenticationSession, UserNotifications & Native Action Sheet / UIDropInteraction
+        CAPPluginMethod(name: "openNativePdfViewer", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "runNativeSqlite", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startWebAuthSession", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "requestNotificationPermission", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "scheduleLocalNotification", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cancelLocalNotifications", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "presentNativeActionSheet", returnType: CAPPluginReturnPromise),
+        // Group 6 Native iPadOS Power Suite: QuickLook, Album OCR, Speech-to-Text, GCKeyboard, NWPathMonitor, Pencil Hover & External Display
+        CAPPluginMethod(name: "openNativeQuickLook", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pickImageAndRecognizeText", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startSpeechRecognition", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopSpeechRecognition", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getHardwareKeyboardStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getNetworkStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getDisplayEnvironment", returnType: CAPPluginReturnPromise)
     ]
 
     private var activeSnapshotView: UIView?
@@ -74,6 +90,15 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
     internal var pendingQuickAction: String?
     internal var spotlightObservers: [NSObjectProtocol] = []
     internal var pendingSpotlightIdentifier: String?
+    internal var activeWebAuthSession: AnyObject?
+    internal var activeDropCoordinator: AnyObject?
+    internal var activeNotificationDelegate: AnyObject?
+    internal var activeQuickLookCoordinator: AnyObject?
+    internal var activePhotoOcrCoordinator: AnyObject?
+    internal var activeSpeechController: AnyObject?
+    internal var networkMonitorHolder: AnyObject?
+    internal var hardwareAndDisplayObservers: [NSObjectProtocol] = []
+    internal var activePencilHoverTarget: AnyObject?
 
     // MARK: - Helpers
 
@@ -676,6 +701,9 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
         setupNativeKeyboardObservers()
         setupIncomingAndQuickActionObservers()
         setupSpotlightObservers()
+        setupNativeNotifications()
+        setupNativeWebViewDropInteraction()
+        setupHardwareAndNetworkMonitors()
     }
 
     deinit {
@@ -689,5 +717,8 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
         teardownVisionAndHaptics()
         teardownIncomingAndQuickActionObservers()
         teardownSpotlightObservers()
+        teardownNativeWebViewDropInteraction()
+        teardownSpeechRecognition()
+        teardownHardwareAndNetworkMonitors()
     }
 }

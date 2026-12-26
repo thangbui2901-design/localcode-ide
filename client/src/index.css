@@ -129,6 +129,258 @@
   will-change: transform, opacity;
 }
 
+@keyframes islandLiquidBloom {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scaleX(0.56) scaleY(0.32);
+    filter: blur(6px);
+  }
+  56% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleX(1.024) scaleY(1.045);
+    filter: blur(0px);
+  }
+  80% {
+    transform: translate3d(0, 0, 0) scaleX(0.994) scaleY(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleX(1) scaleY(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes islandSlotPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.68);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, 2px, 0) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes islandAuraOrbit {
+  from {
+    transform: rotate(0deg) scale(1.05);
+  }
+  to {
+    transform: rotate(360deg) scale(1.05);
+  }
+}
+
+@keyframes islandSonarRipple {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.75);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+@keyframes islandHaloBreathe {
+  0%,
+  100% {
+    opacity: 0.52;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.92;
+    transform: scale(1.1);
+  }
+}
+
+.island-liquid-bloom {
+  transform-origin: top center;
+  animation: islandLiquidBloom 0.54s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity, filter;
+}
+
+.island-slot-pop {
+  animation: islandSlotPop 0.46s cubic-bezier(0.34, 1.48, 0.64, 1) both;
+  will-change: transform, opacity;
+}
+
+.island-aura-orbit {
+  animation: islandAuraOrbit 7s linear infinite;
+  will-change: transform;
+}
+
+.island-sonar-ripple {
+  animation: islandSonarRipple 1.25s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.island-halo-breathe {
+  animation: islandHaloBreathe 2.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Zero-hitch GPU compositor animations for Dynamic Island Drop Notch & DropZoneOverlay */
+@keyframes islandNotchSlideIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -104%, 0) scale(0.93);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes islandNotchSlideOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -104%, 0) scale(0.93);
+  }
+}
+
+@keyframes islandNotchPadIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.88);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes islandNotchGlowIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.island-notch-enter {
+  transform-origin: top center;
+  animation: islandNotchSlideIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.island-notch-exit {
+  transform-origin: top center;
+  animation: islandNotchSlideOut 0.24s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.island-notch-pad-in {
+  animation: islandNotchPadIn 0.34s cubic-bezier(0.22, 1.04, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.island-notch-glow-in {
+  animation: islandNotchGlowIn 0.34s ease-out both;
+}
+
+@keyframes islandPillPopIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes islandPillPopOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.86);
+  }
+}
+
+.island-pill-enter {
+  transform-origin: top center;
+  animation: islandPillPopIn 0.42s cubic-bezier(0.22, 1.06, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.island-pill-exit {
+  transform-origin: top center;
+  animation: islandPillPopOut 0.24s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes dropZoneScrimIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes dropZoneScrimOut {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes dropZoneCardIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes dropZoneCardOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.96);
+  }
+}
+
+.dropzone-scrim-enter {
+  animation: dropZoneScrimIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity;
+}
+
+.dropzone-scrim-exit {
+  animation: dropZoneScrimOut 0.2s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+  will-change: opacity;
+}
+
+.dropzone-card-enter {
+  animation: dropZoneCardIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.dropzone-card-exit {
+  animation: dropZoneCardOut 0.18s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+  will-change: transform, opacity;
+}
+
 .ios-nav-icon-active {
   animation: iosNavPop 0.34s var(--ease-ios-bounce) both;
 }
@@ -665,4 +917,12 @@
   transition-duration: 0.01ms !important;
   transition-delay: 0ms !important;
   will-change: auto !important;
+}
+
+/* Only when Performance Mode is explicitly enabled: hide large-radius offscreen GPU blur layers */
+[data-perf-mode='true'] .perf-hide-blur,
+[data-perf-mode='true'] .ambient-lang-aura,
+[data-perf-mode='true'] .zen-orb-a,
+[data-perf-mode='true'] .zen-orb-b {
+  display: none !important;
 }

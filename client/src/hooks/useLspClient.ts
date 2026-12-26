@@ -1,19 +1,15 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import * as monaco from 'monaco-editor';
+import type * as monaco from 'monaco-editor';
 import { ExecutionMode, IdeDiagnostic, SupportedLanguage, WorkspaceFile } from '../types/ide';
-import {
-  getStandaloneCompletions,
-  getStandaloneHover,
-  getStandaloneSignatureHelp
-} from '../services/standaloneIntelliSense';
+import { getLoadedMonaco, onMonacoReady, type MonacoNamespace } from '../utils/monacoRuntime';
 
 interface PendingRequest {
   resolve: (val: any) => void;
   reject: (err: any) => void;
 }
 
-function mapCompletionKind(lspKind?: number): monaco.languages.CompletionItemKind {
-  const K = monaco.languages.CompletionItemKind;
+function mapCompletionKind(m: MonacoNamespace, lspKind?: number): monaco.languages.CompletionItemKind {
+  const K = m.languages.CompletionItemKind;
   switch (lspKind) {
     case 2: return K.Method;
     case 3: return K.Function;
@@ -119,166 +115,175 @@ export function useLspClient(
   );
 
   useEffect(() => {
+    let disposed = false;
     const disposables: monaco.IDisposable[] = [];
     const langs: SupportedLanguage[] = ['cpp', 'c', 'python', 'javascript', 'html', 'css'];
 
-    langs.forEach((langId) => {
-      const isWebLang = langId === 'javascript' || langId === 'html' || langId === 'css';
-      const channel: 'cpp' | 'python' = langId === 'python' ? 'python' : 'cpp';
+    const unsubMonaco = onMonacoReady((m) => {
+      void import('../services/standaloneIntelliSense').then((intel) => {
+        if (disposed) return;
 
-      disposables.push(
-        monaco.languages.registerCompletionItemProvider(langId, {
-          triggerCharacters: ['.', ':', '>', '<', '/', '"', "'", '#', '-'],
-          provideCompletionItems: async (model, position, context) => {
-            if (isWebLang || modeRef.current === 'standalone' || !readyRef.current[channel]) {
-              return getStandaloneCompletions(model, position, langId, allFilesRef.current);
-            }
+        langs.forEach((langId) => {
+          const isWebLang = langId === 'javascript' || langId === 'html' || langId === 'css';
+          const channel: 'cpp' | 'python' = langId === 'python' ? 'python' : 'cpp';
 
-            const result = await sendRequest(channel, 'textDocument/completion', {
-              textDocument: { uri: model.uri.toString() },
-              position: { line: position.lineNumber - 1, character: position.column - 1 },
-              context: {
-                triggerKind: context.triggerCharacter ? 2 : 1,
-                triggerCharacter: context.triggerCharacter
-              }
-            });
+          disposables.push(
+            m.languages.registerCompletionItemProvider(langId, {
+              triggerCharacters: ['.', ':', '>', '<', '/', '"', "'", '#', '-'],
+              provideCompletionItems: async (model, position, context) => {
+                if (isWebLang || modeRef.current === 'standalone' || !readyRef.current[channel]) {
+                  return intel.getStandaloneCompletions(model, position, langId, allFilesRef.current);
+                }
 
-            const items = Array.isArray(result) ? result : result?.items || [];
-            if (items.length === 0) {
-              return getStandaloneCompletions(model, position, langId, allFilesRef.current);
-            }
+                const result = await sendRequest(channel, 'textDocument/completion', {
+                  textDocument: { uri: model.uri.toString() },
+                  position: { line: position.lineNumber - 1, character: position.column - 1 },
+                  context: {
+                    triggerKind: context.triggerCharacter ? 2 : 1,
+                    triggerCharacter: context.triggerCharacter
+                  }
+                });
 
-            const word = model.getWordUntilPosition(position);
-            const defaultRange = new monaco.Range(
-              position.lineNumber,
-              word.startColumn,
-              position.lineNumber,
-              word.endColumn
-            );
+                const items = Array.isArray(result) ? result : result?.items || [];
+                if (items.length === 0) {
+                  return intel.getStandaloneCompletions(model, position, langId, allFilesRef.current);
+                }
 
-            return {
-              incomplete: true,
-              suggestions: items.map((item: any) => {
-                const cleanLabel = String(item.label || '').trim();
-                const editRange = item.textEdit?.range
-                  ? new monaco.Range(
-                      item.textEdit.range.start.line + 1,
-                      item.textEdit.range.start.character + 1,
-                      item.textEdit.range.end.line + 1,
-                      item.textEdit.range.end.character + 1
-                    )
-                  : defaultRange;
+                const word = model.getWordUntilPosition(position);
+                const defaultRange = new m.Range(
+                  position.lineNumber,
+                  word.startColumn,
+                  position.lineNumber,
+                  word.endColumn
+                );
 
                 return {
-                  label: {
-                    label: cleanLabel,
-                    detail: item.detail ? `  ${item.detail}` : undefined
-                  },
-                  kind: mapCompletionKind(item.kind),
-                  detail: item.detail,
-                  documentation:
-                    typeof item.documentation === 'string'
-                      ? item.documentation
-                      : item.documentation?.value
-                      ? { value: item.documentation.value }
-                      : undefined,
-                  insertText: item.textEdit?.newText || item.insertText || cleanLabel,
-                  insertTextRules:
-                    item.insertTextFormat === 2
-                      ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet
-                      : undefined,
-                  sortText: item.sortText,
-                  filterText: (item.filterText || cleanLabel).trim(),
-                  range: editRange
+                  incomplete: true,
+                  suggestions: items.map((item: any) => {
+                    const cleanLabel = String(item.label || '').trim();
+                    const editRange = item.textEdit?.range
+                      ? new m.Range(
+                          item.textEdit.range.start.line + 1,
+                          item.textEdit.range.start.character + 1,
+                          item.textEdit.range.end.line + 1,
+                          item.textEdit.range.end.character + 1
+                        )
+                      : defaultRange;
+
+                    return {
+                      label: {
+                        label: cleanLabel,
+                        detail: item.detail ? `  ${item.detail}` : undefined
+                      },
+                      kind: mapCompletionKind(m, item.kind),
+                      detail: item.detail,
+                      documentation:
+                        typeof item.documentation === 'string'
+                          ? item.documentation
+                          : item.documentation?.value
+                          ? { value: item.documentation.value }
+                          : undefined,
+                      insertText: item.textEdit?.newText || item.insertText || cleanLabel,
+                      insertTextRules:
+                        item.insertTextFormat === 2
+                          ? m.languages.CompletionItemInsertTextRule.InsertAsSnippet
+                          : undefined,
+                      sortText: item.sortText,
+                      filterText: (item.filterText || cleanLabel).trim(),
+                      range: editRange
+                    };
+                  })
                 };
-              })
-            };
-          }
-        })
-      );
-
-      disposables.push(
-        monaco.languages.registerHoverProvider(langId, {
-          provideHover: async (model, position) => {
-            if (isWebLang || modeRef.current === 'standalone' || !readyRef.current[channel]) {
-              return getStandaloneHover(model, position);
-            }
-            const res = await sendRequest(channel, 'textDocument/hover', {
-              textDocument: { uri: model.uri.toString() },
-              position: { line: position.lineNumber - 1, character: position.column - 1 }
-            });
-            if (!res?.contents) return getStandaloneHover(model, position);
-            const raw = Array.isArray(res.contents) ? res.contents[0] : res.contents;
-            const value = typeof raw === 'string' ? raw : raw.value || '';
-            return { contents: [{ value }] };
-          }
-        })
-      );
-
-      disposables.push(
-        monaco.languages.registerSignatureHelpProvider(langId, {
-          signatureHelpTriggerCharacters: ['(', ','],
-          provideSignatureHelp: async (model, position) => {
-            if (isWebLang || modeRef.current === 'standalone' || !readyRef.current[channel]) {
-              return getStandaloneSignatureHelp(model, position);
-            }
-            const res = await sendRequest(channel, 'textDocument/signatureHelp', {
-              textDocument: { uri: model.uri.toString() },
-              position: { line: position.lineNumber - 1, character: position.column - 1 }
-            });
-            if (!res?.signatures?.length) return getStandaloneSignatureHelp(model, position);
-            return {
-              dispose: () => {},
-              value: {
-                signatures: res.signatures.map((s: any) => ({
-                  label: s.label,
-                  documentation: typeof s.documentation === 'string' ? s.documentation : s.documentation?.value,
-                  parameters: (s.parameters || []).map((p: any) => ({
-                    label: p.label,
-                    documentation: typeof p.documentation === 'string' ? p.documentation : p.documentation?.value
-                  }))
-                })),
-                activeSignature: res.activeSignature || 0,
-                activeParameter: res.activeParameter || 0
               }
-            };
-          }
-        })
-      );
+            })
+          );
 
-      disposables.push(
-        monaco.languages.registerDefinitionProvider(langId, {
-          provideDefinition: async (model, position) => {
-            if (modeRef.current === 'standalone' || !readyRef.current[channel]) return null;
-            const res = await sendRequest(channel, 'textDocument/definition', {
-              textDocument: { uri: model.uri.toString() },
-              position: { line: position.lineNumber - 1, character: position.column - 1 }
-            });
-            const locs = Array.isArray(res) ? res : res ? [res] : [];
-            return locs.map((loc: any) => {
-              const targetUri = loc.targetUri || loc.uri;
-              const range = loc.targetSelectionRange || loc.range;
-              if (targetUri !== model.uri.toString()) {
-                onNavigateToLocation(targetUri, range.start.line + 1, range.start.character + 1);
+          disposables.push(
+            m.languages.registerHoverProvider(langId, {
+              provideHover: async (model, position) => {
+                if (isWebLang || modeRef.current === 'standalone' || !readyRef.current[channel]) {
+                  return intel.getStandaloneHover(model, position);
+                }
+                const res = await sendRequest(channel, 'textDocument/hover', {
+                  textDocument: { uri: model.uri.toString() },
+                  position: { line: position.lineNumber - 1, character: position.column - 1 }
+                });
+                if (!res?.contents) return intel.getStandaloneHover(model, position);
+                const raw = Array.isArray(res.contents) ? res.contents[0] : res.contents;
+                const value = typeof raw === 'string' ? raw : raw.value || '';
+                return { contents: [{ value }] };
               }
-              return {
-                uri: monaco.Uri.parse(targetUri),
-                range: new monaco.Range(
-                  range.start.line + 1,
-                  range.start.character + 1,
-                  range.end.line + 1,
-                  range.end.character + 1
-                )
-              };
-            });
-          }
-        })
-      );
+            })
+          );
+
+          disposables.push(
+            m.languages.registerSignatureHelpProvider(langId, {
+              signatureHelpTriggerCharacters: ['(', ','],
+              provideSignatureHelp: async (model, position) => {
+                if (isWebLang || modeRef.current === 'standalone' || !readyRef.current[channel]) {
+                  return intel.getStandaloneSignatureHelp(model, position);
+                }
+                const res = await sendRequest(channel, 'textDocument/signatureHelp', {
+                  textDocument: { uri: model.uri.toString() },
+                  position: { line: position.lineNumber - 1, character: position.column - 1 }
+                });
+                if (!res?.signatures?.length) return intel.getStandaloneSignatureHelp(model, position);
+                return {
+                  dispose: () => {},
+                  value: {
+                    signatures: res.signatures.map((s: any) => ({
+                      label: s.label,
+                      documentation: typeof s.documentation === 'string' ? s.documentation : s.documentation?.value,
+                      parameters: (s.parameters || []).map((p: any) => ({
+                        label: p.label,
+                        documentation: typeof p.documentation === 'string' ? p.documentation : p.documentation?.value
+                      }))
+                    })),
+                    activeSignature: res.activeSignature || 0,
+                    activeParameter: res.activeParameter || 0
+                  }
+                };
+              }
+            })
+          );
+
+          disposables.push(
+            m.languages.registerDefinitionProvider(langId, {
+              provideDefinition: async (model, position) => {
+                if (modeRef.current === 'standalone' || !readyRef.current[channel]) return null;
+                const res = await sendRequest(channel, 'textDocument/definition', {
+                  textDocument: { uri: model.uri.toString() },
+                  position: { line: position.lineNumber - 1, character: position.column - 1 }
+                });
+                const locs = Array.isArray(res) ? res : res ? [res] : [];
+                return locs.map((loc: any) => {
+                  const targetUri = loc.targetUri || loc.uri;
+                  const range = loc.targetSelectionRange || loc.range;
+                  if (targetUri !== model.uri.toString()) {
+                    onNavigateToLocation(targetUri, range.start.line + 1, range.start.character + 1);
+                  }
+                  return {
+                    uri: m.Uri.parse(targetUri),
+                    range: new m.Range(
+                      range.start.line + 1,
+                      range.start.character + 1,
+                      range.end.line + 1,
+                      range.end.character + 1
+                    )
+                  };
+                });
+              }
+            })
+          );
+        });
+      });
     });
 
     if (mode === 'standalone') {
       setLspStatus({ cpp: 'Cloud STL', python: 'Cloud Py3' });
       return () => {
+        disposed = true;
+        unsubMonaco();
         disposables.forEach((d) => d.dispose());
       };
     }
@@ -363,9 +368,10 @@ export function useLspClient(
             source: d.source || (channel === 'cpp' ? 'clangd' : 'Pyright')
           }));
 
-          const model = monaco.editor.getModels().find((m) => m.uri.toString() === uri);
-          if (model) {
-            monaco.editor.setModelMarkers(
+          const loadedMonaco = getLoadedMonaco();
+          const model = loadedMonaco?.editor.getModels().find((m) => m.uri.toString() === uri);
+          if (model && loadedMonaco) {
+            loadedMonaco.editor.setModelMarkers(
               model,
               channel,
               mapped.map((m) => ({
@@ -376,10 +382,10 @@ export function useLspClient(
                 message: m.message,
                 severity:
                   m.severity === 'error'
-                    ? monaco.MarkerSeverity.Error
+                    ? loadedMonaco.MarkerSeverity.Error
                     : m.severity === 'warning'
-                    ? monaco.MarkerSeverity.Warning
-                    : monaco.MarkerSeverity.Info
+                    ? loadedMonaco.MarkerSeverity.Warning
+                    : loadedMonaco.MarkerSeverity.Info
               }))
             );
           }
@@ -394,6 +400,8 @@ export function useLspClient(
     });
 
     return () => {
+      disposed = true;
+      unsubMonaco();
       disposables.forEach((d) => d.dispose());
       openedUrisRef.current.clear();
       Object.values(socketsRef.current).forEach((ws) => ws.close());

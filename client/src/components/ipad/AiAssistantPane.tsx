@@ -33,13 +33,20 @@ import {
   Sparkles,
   CheckCircle2,
   Play,
-  Globe
+  Globe,
+  Images,
+  Mic,
+  MicOff
 } from 'lucide-react';
 import {
   authenticateNativeBiometric,
   isBiometricSecretsLockEnabled,
   isNativeIpadBridgeAvailable,
-  scanNativeDocumentText
+  pickImageAndRecognizeTextNative,
+  scanNativeDocumentText,
+  startNativeSpeechRecognition,
+  stopNativeSpeechRecognition,
+  subscribeNativeSpeechEvents
 } from '../../utils/nativeIpadBridge';
 import { hapticLight, hapticSuccess } from '../../utils/iosNative';
 import {
@@ -78,6 +85,7 @@ import type { ActiveSeason } from '../../utils/visualPrefs';
 import { TerminalChunk } from '../BottomPanel';
 import type { EditorCodeSelection } from '../CodeEditor';
 import { useI18n } from '../../utils/i18n';
+import { islandLiveActions } from '../../utils/islandLiveStore';
 
 export interface AiAutoPromptRequest {
   id: number;
@@ -88,6 +96,7 @@ export interface AiAutoPromptRequest {
   includeNotes?: boolean;
   includeTests?: boolean;
   forceMode?: AiAssistantMode;
+  draftOnly?: boolean;
   attachedImage?: {
     mimeType: string;
     data: string;
@@ -95,6 +104,13 @@ export interface AiAutoPromptRequest {
     thumbUrl: string;
     resolution?: 'low' | 'medium' | 'high';
   };
+  attachedImages?: Array<{
+    mimeType: string;
+    data: string;
+    previewUrl: string;
+    thumbUrl: string;
+    resolution?: 'low' | 'medium' | 'high';
+  }>;
 }
 
 interface AiAssistantPaneProps {
@@ -1096,6 +1112,10 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
   const [input, setInput] = useState('');
   const [pendingImages, setPendingImages] = useState<PendingImageItem[]>([]);
   const [isScanningOcr, setIsScanningOcr] = useState(false);
+  const [isListeningVoice, setIsListeningVoice] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const voiceBaseInputRef = useRef('');
+  const webSpeechRecRef = useRef<{ stop: () => void } | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [coachBusy, setCoachBusy] = useState<'idle' | 'big-o' | 'edge-tests' | 'auto-fix'>('idle');
   const [coachError, setCoachError] = useState<string | null>(null);
@@ -1119,7 +1139,196 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     activeFile?.language === 'javascript' ||
     activeFile?.language === 'typescript';
   const nativeOcrAvailable = isNativeIpadBridgeAvailable();
+  const webSpeechAvailable =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
+        .SpeechRecognition ||
+        (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
+          .webkitSpeechRecognition
+    );
+  const voiceSupported = nativeOcrAvailable || webSpeechAvailable;
   const [waitSeconds, setWaitSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!nativeOcrAvailable) return;
+    const unsubscribe = subscribeNativeSpeechEvents({
+      onTranscript: (ev) => {
+        const spoken = (ev.text || '').trim();
+        if (!spoken) return;
+        const base = voiceBaseInputRef.current;
+        setInput(base ? `${base} ${spoken}` : spoken);
+      },
+      onStateChange: (ev) => {
+        setIsListeningVoice(ev.listening);
+        if (ev.error) {
+          setVoiceError(ev.error);
+        }
+      }
+    });
+    return () => {
+      unsubscribe();
+      void stopNativeSpeechRecognition();
+    };
+  }, [nativeOcrAvailable]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        webSpeechRecRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      webSpeechRecRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!voiceError) return;
+    const t = window.setTimeout(() => setVoiceError(null), 4200);
+    return () => window.clearTimeout(t);
+  }, [voiceError]);
+
+  const handleToggleVoiceInput = useCallback(async () => {
+    setVoiceError(null);
+    hapticLight();
+
+    if (isListeningVoice) {
+      if (nativeOcrAvailable) {
+        await stopNativeSpeechRecognition();
+      } else {
+        try {
+          webSpeechRecRef.current?.stop();
+        } catch {
+          // Ignore
+        }
+        webSpeechRecRef.current = null;
+      }
+      setIsListeningVoice(false);
+      return;
+    }
+
+    voiceBaseInputRef.current = input.trim();
+    const locale = lang === 'en' ? 'en-US' : 'vi-VN';
+
+    if (nativeOcrAvailable) {
+      const res = await startNativeSpeechRecognition(locale);
+      if (res.started) {
+        setIsListeningVoice(true);
+      } else {
+        setIsListeningVoice(false);
+        if (res.error) setVoiceError(res.error);
+      }
+      return;
+    }
+
+    // Graceful Web Speech API fallback on Desktop / Safari / Chrome
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        onresult: ((e: { results: ArrayLike<{ 0?: { transcript?: string } }> }) => void) | null;
+        onerror: ((e: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        onresult: ((e: { results: ArrayLike<{ 0?: { transcript?: string } }> }) => void) | null;
+        onerror: ((e: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      setVoiceError(pick('Trình duyệt không hỗ trợ nhận diện giọng nói.', 'Speech recognition is unavailable.'));
+      return;
+    }
+
+    try {
+      const rec = new SpeechCtor();
+      rec.lang = locale;
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.onresult = (event) => {
+        let joined = '';
+        for (let i = 0; i < event.results.length; i++) {
+          const piece = event.results[i]?.[0]?.transcript || '';
+          if (piece) joined += piece;
+        }
+        const clean = joined.trim();
+        if (clean) {
+          const base = voiceBaseInputRef.current;
+          setInput(base ? `${base} ${clean}` : clean);
+        }
+      };
+      rec.onerror = (event) => {
+        setIsListeningVoice(false);
+        if (event.error && event.error !== 'aborted' && event.error !== 'no-speech') {
+          setVoiceError(
+            pick(`Lỗi micro: ${event.error}`, `Microphone error: ${event.error}`)
+          );
+        }
+      };
+      rec.onend = () => {
+        setIsListeningVoice(false);
+        webSpeechRecRef.current = null;
+      };
+      webSpeechRecRef.current = rec;
+      setIsListeningVoice(true);
+      rec.start();
+    } catch {
+      setIsListeningVoice(false);
+      setVoiceError(pick('Không thể khởi động nhận diện giọng nói.', 'Could not start voice input.'));
+    }
+  }, [isListeningVoice, nativeOcrAvailable, input, lang, pick]);
+
+  const handleAlbumOcr = useCallback(async () => {
+    if (isScanningOcr) return;
+    setIsScanningOcr(true);
+    try {
+      const res = await pickImageAndRecognizeTextNative();
+      if (!res || !res.picked) return;
+      const scannedText = (res.text || '').trim();
+      if (res.imageBase64) {
+        const mime = res.mimeType || 'image/jpeg';
+        const previewUrl = `data:${mime};base64,${res.imageBase64}`;
+        setPendingImages((prev) => [
+          ...prev.slice(-2),
+          {
+            id: `album_ocr_${Date.now()}`,
+            mimeType: mime,
+            data: res.imageBase64!,
+            previewUrl,
+            thumbUrl: previewUrl,
+            resolution: 'high'
+          }
+        ]);
+      }
+      if (scannedText) {
+        setInput((prev) => {
+          const base = prev.trim();
+          if (!base) {
+            return pick(
+              `Hãy giải thích và gợi ý thuật toán cho đề bài sau:\n\n${scannedText}`,
+              `Explain and suggest an algorithm for this problem:\n\n${scannedText}`
+            );
+          }
+          return `${base}\n\n${scannedText}`;
+        });
+      }
+      hapticSuccess();
+      textareaRef.current?.focus();
+    } finally {
+      setIsScanningOcr(false);
+    }
+  }, [isScanningOcr, pick]);
 
   useEffect(() => {
     if (!isStreaming) {
@@ -1520,6 +1729,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     abortRef.current = null;
     setIsStreaming(false);
     setMessages((prev) => prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)));
+    islandLiveActions.clearAi();
   }, []);
 
   const handleResetChat = useCallback(() => {
@@ -1735,12 +1945,18 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       setInput('');
       setPendingImages([]);
       setIsStreaming(true);
+      islandLiveActions.startAi(
+        pick('AI đang suy nghĩ...', 'AI is thinking...'),
+        effectivePromptText.slice(0, 48),
+        handleStopStream
+      );
 
       const controller = new AbortController();
       abortRef.current = controller;
 
       try {
         let activeStreamModel = modelUsed;
+        let aiPhase: 'thinking' | 'reasoning' | 'writing' = 'thinking';
         const result = await streamAiWithSettings(settings, {
           modelId: modelUsed,
           input: fullPrompt,
@@ -1764,6 +1980,12 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             );
           },
           onThoughtDelta: (chunk) => {
+            if (aiPhase === 'thinking') {
+              aiPhase = 'reasoning';
+              islandLiveActions.updateAi({
+                label: pick('AI đang lập luận...', 'AI is reasoning...')
+              });
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === aiMsgId ? { ...m, thought: (m.thought || '') + chunk } : m
@@ -1780,6 +2002,12 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             );
           },
           onTextDelta: (chunk) => {
+            if (aiPhase !== 'writing') {
+              aiPhase = 'writing';
+              islandLiveActions.updateAi({
+                label: pick('AI đang viết câu trả lời...', 'AI is writing...')
+              });
+            }
             setMessages((prev) =>
               prev.map((m) => (m.id === aiMsgId ? { ...m, text: m.text + chunk } : m))
             );
@@ -1811,16 +2039,22 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
               : m
           )
         );
+        islandLiveActions.finishAi(
+          pick('AI đã trả lời xong', 'AI response ready'),
+          activeFile?.name
+        );
       } catch (err: unknown) {
         if ((err as { name?: string })?.name === 'AbortError') {
           setMessages((prev) =>
             prev.map((m) => (m.streaming ? { ...m, streaming: false } : m))
           );
+          islandLiveActions.clearAi();
         } else {
           const message = err instanceof Error ? err.message : 'Đã xảy ra lỗi khi gọi Gemini API.';
           setMessages((prev) =>
             prev.map((m) => (m.id === aiMsgId ? { ...m, error: message, streaming: false } : m))
           );
+          islandLiveActions.failAi(message);
         }
       } finally {
         abortRef.current = null;
@@ -1848,7 +2082,8 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       activeProvider,
       projectKey,
       lang,
-      pick
+      pick,
+      handleStopStream
     ]
   );
 
@@ -1862,6 +2097,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     setCoachError(null);
     setEdgeTestsResult(null);
     setAutoFixResult(null);
+    islandLiveActions.startAi(pick('AI đang phân tích Big-O...', 'Analyzing Big-O...'), activeFile.name);
     try {
       const notesText = readProblemNotesText(projectKey);
       const res = await analyzeCppComplexityAndRisks({
@@ -1873,12 +2109,15 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       });
       setBigOResult(res);
       hapticSuccess();
+      islandLiveActions.finishAi(pick('Đã xong phân tích Big-O', 'Big-O analysis ready'), activeFile.name);
     } catch (err: unknown) {
-      setCoachError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setCoachError(msg);
+      islandLiveActions.failAi(msg);
     } finally {
       setCoachBusy('idle');
     }
-  }, [activeFile, activeCode, settings, projectKey, lang]);
+  }, [activeFile, activeCode, settings, projectKey, lang, pick]);
 
   const handleRunEdgeTestsCoach = useCallback(async () => {
     if (!activeFile || !activeCode.trim()) return;
@@ -1891,6 +2130,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     setBigOResult(null);
     setAutoFixResult(null);
     setEdgeTestsImported(false);
+    islandLiveActions.startAi(pick('AI đang sinh Edge Tests...', 'Generating Edge Tests...'), activeFile.name);
     try {
       const notesText = readProblemNotesText(projectKey);
       const tests = await generateAiEdgeCaseTests({
@@ -1902,18 +2142,22 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
       });
       setEdgeTestsResult(tests);
       hapticSuccess();
+      islandLiveActions.finishAi(pick('Đã sinh xong Edge Tests', 'Edge Tests ready'), activeFile.name);
     } catch (err: unknown) {
-      setCoachError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setCoachError(msg);
+      islandLiveActions.failAi(msg);
     } finally {
       setCoachBusy('idle');
     }
-  }, [activeFile, activeCode, settings, projectKey, lang]);
+  }, [activeFile, activeCode, settings, projectKey, lang, pick]);
 
   const handleStopAutoFixLoop = useCallback(() => {
     autoFixAbortRef.current?.abort();
     autoFixAbortRef.current = null;
     setCoachBusy('idle');
     setAutoFixStatus('');
+    islandLiveActions.clearAi();
   }, []);
 
   const handleRunAutoFixLoop = useCallback(async () => {
@@ -1932,7 +2176,9 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
     setEdgeTestsResult(null);
     setAutoFixResult(null);
     setAutoFixRounds([]);
+    const startLabel = pick('AI đang tự sửa C++...', 'Auto-fixing C++...');
     setAutoFixStatus(pick('Khởi động vòng lặp tự sửa C++...', 'Starting C++ Auto-Fix loop...'));
+    islandLiveActions.startAi(startLabel, activeFile.name, handleStopAutoFixLoop);
 
     try {
       const notesText = readProblemNotesText(projectKey);
@@ -1949,20 +2195,31 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         onProgress: (rList, statusTxt) => {
           setAutoFixRounds(rList);
           setAutoFixStatus(statusTxt);
+          islandLiveActions.updateAi({ label: statusTxt });
         }
       });
       setAutoFixResult(res);
       if (res.achievedAc) hapticSuccess();
+      islandLiveActions.finishAi(
+        res.achievedAc
+          ? pick('Auto-Fix đạt AC 100%!', 'Auto-Fix reached AC!')
+          : pick('Auto-Fix đã hoàn tất', 'Auto-Fix finished'),
+        activeFile.name
+      );
     } catch (err: unknown) {
-      if ((err as { name?: string })?.name !== 'AbortError') {
-        setCoachError(err instanceof Error ? err.message : String(err));
+      if ((err as { name?: string })?.name === 'AbortError') {
+        islandLiveActions.clearAi();
+      } else {
+        const msg = err instanceof Error ? err.message : String(err);
+        setCoachError(msg);
+        islandLiveActions.failAi(msg);
       }
     } finally {
       autoFixAbortRef.current = null;
       setCoachBusy('idle');
       setAutoFixStatus('');
     }
-  }, [activeFile, activeCode, onEvaluateCandidateCode, settings, projectKey, testCases, lang, pick]);
+  }, [activeFile, activeCode, onEvaluateCandidateCode, settings, projectKey, testCases, lang, pick, handleStopAutoFixLoop]);
 
   const coachRef = useRef({
     runBigO: handleRunBigOCoach,
@@ -2002,23 +2259,40 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         return;
       }
 
-      const sketchItem: PendingImageItem | null = autoPrompt.attachedImage
-        ? {
-            id: `sketch_${autoPrompt.id}`,
-            mimeType: autoPrompt.attachedImage.mimeType,
-            data: autoPrompt.attachedImage.data,
-            previewUrl: autoPrompt.attachedImage.previewUrl,
-            thumbUrl: autoPrompt.attachedImage.thumbUrl,
-            resolution: autoPrompt.attachedImage.resolution
-          }
-        : null;
+      const incomingImages: PendingImageItem[] = [
+        ...(autoPrompt.attachedImages || []).map((img, idx) => ({
+          id: `drop_${autoPrompt.id}_${idx}`,
+          mimeType: img.mimeType,
+          data: img.data,
+          previewUrl: img.previewUrl,
+          thumbUrl: img.thumbUrl,
+          resolution: img.resolution
+        })),
+        ...(autoPrompt.attachedImage
+          ? [
+              {
+                id: `sketch_${autoPrompt.id}`,
+                mimeType: autoPrompt.attachedImage.mimeType,
+                data: autoPrompt.attachedImage.data,
+                previewUrl: autoPrompt.attachedImage.previewUrl,
+                thumbUrl: autoPrompt.attachedImage.thumbUrl,
+                resolution: autoPrompt.attachedImage.resolution
+              }
+            ]
+          : [])
+      ];
 
-      if (!hasConfiguredAiKey(settings)) {
-        setKeyEditorOpen(true);
-        setInput(autoPrompt.prompt);
-        if (sketchItem) {
-          setPendingImages((prev) => [sketchItem, ...prev].slice(0, 3));
+      if (autoPrompt.draftOnly || !hasConfiguredAiKey(settings)) {
+        if (!hasConfiguredAiKey(settings)) {
+          setKeyEditorOpen(true);
         }
+        if (autoPrompt.prompt) {
+          setInput(autoPrompt.prompt);
+        }
+        if (incomingImages.length > 0) {
+          setPendingImages((prev) => [...incomingImages, ...prev].slice(0, 3));
+        }
+        window.setTimeout(() => textareaRef.current?.focus(), 60);
         return;
       }
 
@@ -2028,7 +2302,7 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
         includeNotes: autoPrompt.includeNotes ?? readProblemNotesText(projectKey).length > 0,
         includeTests: autoPrompt.includeTests ?? true,
         overrideMode: autoPrompt.forceMode,
-        extraImages: sketchItem ? [sketchItem] : undefined
+        extraImages: incomingImages.length > 0 ? incomingImages : undefined
       });
     }, 0);
 
@@ -4115,6 +4389,12 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
             </div>
           )}
 
+          {voiceError && (
+            <div className="px-2 py-1 rounded-[10px] text-[10.5px] font-medium text-rose-400 bg-rose-500/10">
+              {voiceError}
+            </div>
+          )}
+
           <textarea
             ref={textareaRef}
             rows={1}
@@ -4235,6 +4515,45 @@ export const AiAssistantPane: React.FC<AiAssistantPaneProps> = ({
                   title={pick('Quét đề bài từ giấy/bảng (Apple VisionKit OCR)', 'Scan problem text (VisionKit OCR)')}
                 >
                   <ScanText size={14} />
+                </button>
+              )}
+
+              {nativeOcrAvailable && (
+                <button
+                  type="button"
+                  disabled={isScanningOcr}
+                  onClick={() => void handleAlbumOcr()}
+                  style={{
+                    backgroundColor: 'transparent',
+                    color: 'var(--text-secondary)'
+                  }}
+                  className="h-7 w-7 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] active:scale-95 transition-all disabled:opacity-50"
+                  title={pick('Chọn ảnh từ Thư viện & trích xuất chữ Offline (Apple Vision)', 'Pick photo from Album & extract text offline (Apple Vision)')}
+                >
+                  <Images size={14} />
+                </button>
+              )}
+
+              {voiceSupported && (
+                <button
+                  type="button"
+                  onClick={() => void handleToggleVoiceInput()}
+                  style={{
+                    backgroundColor: isListeningVoice
+                      ? 'rgba(244, 63, 94, 0.2)'
+                      : 'transparent',
+                    color: isListeningVoice ? '#FB7185' : 'var(--text-secondary)'
+                  }}
+                  className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] active:scale-95 transition-all ${
+                    isListeningVoice ? 'animate-pulse ring-1 ring-rose-400/60' : ''
+                  }`}
+                  title={
+                    isListeningVoice
+                      ? pick('Đang nghe giọng nói... Bấm để dừng', 'Listening... Tap to stop')
+                      : pick('Hỏi AI bằng giọng nói (Tiếng Việt / English)', 'Voice input for AI (Vietnamese / English)')
+                  }
+                >
+                  {isListeningVoice ? <MicOff size={13.5} /> : <Mic size={14} />}
                 </button>
               )}
 

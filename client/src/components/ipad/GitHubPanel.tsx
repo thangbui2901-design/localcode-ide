@@ -71,6 +71,7 @@ import {
   isNativeIpadBridgeAvailable
 } from '../../utils/nativeIpadBridge';
 import { useI18n } from '../../utils/i18n';
+import { islandLiveActions } from '../../utils/islandLiveStore';
 import { hapticError, hapticLight, hapticSelection, hapticSuccess } from '../../utils/iosNative';
 import { CustomSelect } from '../CustomSelect';
 import { FileTypeIcon } from '../FileTypeIcon';
@@ -652,7 +653,13 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
     setConfirmPullMode('none');
     setSyncingState('pulling');
     setErrorBanner(null);
-    setProgressLabel(pick('Đang kéo code mới nhất từ GitHub...', 'Pulling latest files from GitHub...'));
+    const initLabel = pick(`Đang kéo code từ ${settings.branch}...`, `Pulling from ${settings.branch}...`);
+    setProgressLabel(initLabel);
+    islandLiveActions.startSync({
+      provider: 'github',
+      label: initLabel,
+      metaTag: settings.branch
+    });
     try {
       const snap = await fetchRemoteTreeFiles(
         settings.token,
@@ -661,9 +668,12 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
         settings.branch,
         (done, total) => {
           if (total > 0) {
-            setProgressLabel(
-              pick(`Đang tải về (${done}/${total})...`, `Downloading (${done}/${total})...`)
-            );
+            const stepLbl = pick(`Đang tải về (${done}/${total})...`, `Downloading (${done}/${total})...`);
+            setProgressLabel(stepLbl);
+            islandLiveActions.updateSync({
+              label: stepLbl,
+              percent: Math.round((done / total) * 100)
+            });
           }
         },
         lang
@@ -694,11 +704,16 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
       onUpdateSettings({ lastSyncedAt: Date.now() });
       await loadBranchesAndCommits();
       hapticSuccess();
+      islandLiveActions.finishSync({
+        provider: 'github',
+        label: pick(`Đã đồng bộ ${settings.repo}`, `Synced ${settings.repo}`),
+        metaTag: settings.branch
+      });
     } catch (err) {
       hapticError();
-      setErrorBanner({
-        message: err instanceof Error ? err.message : String(err)
-      });
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner({ message: msg });
+      islandLiveActions.failSync('github', msg);
     } finally {
       setSyncingState('idle');
       setProgressLabel('');
@@ -720,9 +735,16 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
     setConfirmPullMode('none');
     setSyncingState('pulling');
     setErrorBanner(null);
-    setProgressLabel(
-      pick('Đang so sánh 3 chiều (Base · Máy · GitHub)...', 'Computing 3-way merge (Base · Local · GitHub)...')
+    const mergeStartLbl = pick(
+      'Đang so sánh 3 chiều (Base · Máy · GitHub)...',
+      'Computing 3-way merge (Base · Local · GitHub)...'
     );
+    setProgressLabel(mergeStartLbl);
+    islandLiveActions.startSync({
+      provider: 'github',
+      label: pick('Đang so sánh bản GitHub...', 'Comparing with GitHub...'),
+      metaTag: settings.branch
+    });
     try {
       const latestRemote = await fetchRemoteTreeFiles(
         settings.token,
@@ -731,9 +753,9 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
         settings.branch,
         (done, total) => {
           if (total > 0) {
-            setProgressLabel(
-              pick(`Đang tải bản GitHub (${done}/${total})...`, `Fetching GitHub files (${done}/${total})...`)
-            );
+            const lbl = pick(`Đang tải bản GitHub (${done}/${total})...`, `Fetching GitHub files (${done}/${total})...`);
+            setProgressLabel(lbl);
+            islandLiveActions.updateSync({ label: lbl, percent: Math.round((done / total) * 100) });
           }
         },
         lang,
@@ -760,6 +782,11 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
         onUpdateSettings({ lastSyncedAt: Date.now() });
         await loadBranchesAndCommits();
         hapticSuccess();
+        islandLiveActions.finishSync({
+          provider: 'github',
+          label: pick(`Đã đồng bộ ${settings.repo}`, `Synced ${settings.repo}`),
+          metaTag: settings.branch
+        });
         onNotify(
           pick(
             'Không có xung đột! Đã đồng bộ mốc GitHub mới nhất — bạn có thể Commit & Push ngay.',
@@ -770,13 +797,14 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
         return;
       }
 
+      islandLiveActions.clearSyncIfSyncing('github');
       setConflictSession({ plan, latestRemote });
       hapticSelection();
     } catch (err) {
       hapticError();
-      setErrorBanner({
-        message: err instanceof Error ? err.message : String(err)
-      });
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner({ message: msg });
+      islandLiveActions.failSync('github', msg);
     } finally {
       setSyncingState('idle');
       setProgressLabel('');
@@ -855,6 +883,14 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
     setSyncingState('pushing');
     setErrorBanner(null);
     setLastPushUrl(null);
+    islandLiveActions.startSync({
+      provider: 'github',
+      label: pick(
+        `Đang push ${stagedList.length} tệp lên ${settings.branch}...`,
+        `Pushing ${stagedList.length} file${stagedList.length > 1 ? 's' : ''} to ${settings.branch}...`
+      ),
+      metaTag: settings.branch
+    });
     try {
       const res = await pushWorkspaceToGitHub({
         token: settings.token,
@@ -869,7 +905,15 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
         remoteFiles: baseline?.files ?? {},
         forcePush,
         lang,
-        onStatus: (label) => setProgressLabel(label)
+        onStatus: (label) => {
+          setProgressLabel(label);
+          const fracMatch = label.match(/(\d+)\s*\/\s*(\d+)/);
+          const pct =
+            fracMatch && Number(fracMatch[2]) > 0
+              ? Math.min(96, Math.round((Number(fracMatch[1]) / Number(fracMatch[2])) * 100))
+              : null;
+          islandLiveActions.updateSync({ label, percent: pct });
+        }
       });
 
       setBaseline({
@@ -882,6 +926,15 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
       onUpdateSettings({ lastSyncedAt: Date.now() });
       await loadBranchesAndCommits();
       hapticSuccess();
+      islandLiveActions.finishSync({
+        provider: 'github',
+        label: pick(
+          `Đã push ${res.pushedCount} tệp lên ${settings.branch}`,
+          `Pushed ${res.pushedCount} file${res.pushedCount > 1 ? 's' : ''} to ${settings.branch}`
+        ),
+        metaTag: res.shortSha,
+        actionUrl: res.htmlUrl
+      });
       onNotify(
         pick(
           `Đã Push ${res.pushedCount} tệp lên ${settings.repo}@${settings.branch} (${res.shortSha})`,
@@ -892,10 +945,12 @@ export const GitHubPanel: React.FC<GitHubPanelProps> = ({
     } catch (err) {
       hapticError();
       const isConflict = err instanceof GitHubApiError && err.code === 'REMOTE_AHEAD';
+      const msg = err instanceof Error ? err.message : String(err);
       setErrorBanner({
-        message: err instanceof Error ? err.message : String(err),
+        message: msg,
         isConflict
       });
+      islandLiveActions.failSync('github', msg);
     } finally {
       setSyncingState('idle');
       setProgressLabel('');
