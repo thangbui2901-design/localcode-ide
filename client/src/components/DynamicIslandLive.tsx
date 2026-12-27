@@ -35,6 +35,12 @@ import { islandDragActions, useIslandDrag } from '../utils/islandDragStore';
 import type { IslandAiActivityState, IslandSyncActivityState } from '../utils/islandLiveStore';
 import { hapticLight, hapticSelection } from '../utils/iosNative';
 import { useI18n } from '../utils/i18n';
+import {
+  isNativeDynamicIslandAvailable,
+  subscribeNativeIslandActions,
+  syncNativeDynamicIsland,
+  type NativeDynamicIslandPayload
+} from '../utils/nativeIpadBridge';
 
 export const INTERNAL_WORKSPACE_DRAG_MIME = 'application/x-cwy-workspace-file';
 
@@ -321,7 +327,9 @@ export const DynamicIslandLive: React.FC<DynamicIslandLiveProps> = React.memo(({
   onOpenGitHubPanel,
   onDismissSyncActivity
 }) => {
-  const { pick } = useI18n();
+  const { isEn, pick } = useI18n();
+  const useNativeIsland = isNativeDynamicIslandAvailable();
+  const lastNativeSyncSigRef = useRef<string>('');
   const dragStore = useIslandDrag();
   const isDragging = isDraggingProp !== undefined ? isDraggingProp : dragStore.dragActive;
   const dragLabel = dragLabelProp !== undefined ? dragLabelProp : dragStore.dragLabel;
@@ -666,6 +674,259 @@ export const DynamicIslandLive: React.FC<DynamicIslandLiveProps> = React.memo(({
       window.removeEventListener('keydown', onEscape);
     };
   }, [expanded, collapseExpandedSmoothly]);
+
+  // Keep latest callbacks in ref so native iOS Dynamic Island action listener subscribes once
+  const nativeActionCallbacksRef = useRef({
+    onKill,
+    onRun,
+    onExitZen,
+    onToggleFocusTimer,
+    onResetFocusTimer,
+    onOpenAiPanel,
+    onOpenDrivePanel,
+    onOpenGitHubPanel,
+    onCancelDriveUpload,
+    onDismissDriveUpload,
+    onCopyDriveLink,
+    onDismissAiActivity,
+    onDismissSyncActivity,
+    onRemoveShelfItem,
+    onClearShelf,
+    onShelfUploadToDrive,
+    onShelfImportToWorkspace,
+    onShelfExportZip,
+    onShelfSendToAi
+  });
+  nativeActionCallbacksRef.current = {
+    onKill,
+    onRun,
+    onExitZen,
+    onToggleFocusTimer,
+    onResetFocusTimer,
+    onOpenAiPanel,
+    onOpenDrivePanel,
+    onOpenGitHubPanel,
+    onCancelDriveUpload,
+    onDismissDriveUpload,
+    onCopyDriveLink,
+    onDismissAiActivity,
+    onDismissSyncActivity,
+    onRemoveShelfItem,
+    onClearShelf,
+    onShelfUploadToDrive,
+    onShelfImportToWorkspace,
+    onShelfExportZip,
+    onShelfSendToAi
+  };
+
+  useEffect(() => {
+    if (!useNativeIsland) return;
+    return subscribeNativeIslandActions((ev) => {
+      const cb = nativeActionCallbacksRef.current;
+      switch (ev.action) {
+        case 'toggle-timer':
+          cb.onToggleFocusTimer?.();
+          break;
+        case 'reset-timer':
+          cb.onResetFocusTimer?.();
+          break;
+        case 'kill':
+          cb.onKill?.();
+          break;
+        case 'run':
+          cb.onRun?.();
+          break;
+        case 'exit-zen':
+          cb.onExitZen?.();
+          break;
+        case 'open-ai':
+          cb.onOpenAiPanel?.();
+          break;
+        case 'open-drive':
+          cb.onOpenDrivePanel?.();
+          break;
+        case 'open-github':
+          cb.onOpenGitHubPanel?.();
+          break;
+        case 'cancel-drive-upload':
+          cb.onCancelDriveUpload?.();
+          break;
+        case 'dismiss-drive-upload':
+          cb.onDismissDriveUpload?.();
+          break;
+        case 'copy-drive-link':
+          if (ev.url) cb.onCopyDriveLink?.(ev.url);
+          break;
+        case 'dismiss-ai':
+          cb.onDismissAiActivity?.();
+          break;
+        case 'dismiss-sync':
+          cb.onDismissSyncActivity?.();
+          break;
+        case 'shelf-drive':
+          cb.onShelfUploadToDrive?.();
+          break;
+        case 'shelf-workspace':
+          cb.onShelfImportToWorkspace?.();
+          break;
+        case 'shelf-ai':
+          cb.onShelfSendToAi?.();
+          break;
+        case 'shelf-zip':
+          cb.onShelfExportZip?.();
+          break;
+        case 'shelf-clear':
+          cb.onClearShelf?.();
+          break;
+        case 'shelf-remove':
+          if (ev.id) cb.onRemoveShelfItem?.(ev.id);
+          break;
+        default:
+          break;
+      }
+    });
+  }, [useNativeIsland]);
+
+  useEffect(() => {
+    if (!useNativeIsland) return;
+
+    let title = '';
+    let subtitle = '';
+    let badge = '';
+    let progress = 0;
+    let provider = '';
+    let status = '';
+    let linkUrl = '';
+    let canCancel = false;
+    let openPanelAction = '';
+    let canStop = false;
+
+    if (desiredPillMode === 'toast' && toast) {
+      title = toast.message;
+    } else if (desiredPillMode === 'running') {
+      title = isRunningTests
+        ? pick('Đang chấm Test Cases...', 'Running Tests...')
+        : `${activeFileName || 'code'} · ${runSec.toFixed(1)}s`;
+      canStop = Boolean(onKill);
+    } else if (desiredPillMode === 'ai-live' && aiActivity) {
+      provider = 'ai';
+      status = aiActivity.status;
+      title =
+        aiActivity.status === 'done'
+          ? pick('AI đã trả lời xong', 'AI Response Ready')
+          : aiActivity.status === 'error'
+            ? aiActivity.detail || aiActivity.label || pick('AI gặp lỗi', 'AI Error')
+            : aiActivity.label || pick('AI đang suy nghĩ...', 'AI is thinking...');
+      badge = aiActivity.status === 'thinking' ? `${aiSec}s` : '';
+      openPanelAction = 'open-ai';
+      canCancel = aiActivity.status !== 'thinking';
+    } else if (desiredPillMode === 'cloud-sync' && syncActivity) {
+      provider = syncActivity.provider;
+      status = syncActivity.status;
+      title =
+        syncActivity.status === 'done'
+          ? syncActivity.label || pick('Đồng bộ xong', 'Sync Complete')
+          : syncActivity.status === 'error'
+            ? syncActivity.label || pick('Lỗi đồng bộ', 'Sync Error')
+            : syncActivity.label || pick('Đang đồng bộ...', 'Syncing...');
+      progress = typeof syncActivity.percent === 'number' ? syncActivity.percent : 0;
+      badge =
+        syncActivity.status === 'syncing'
+          ? progress > 0
+            ? `${Math.round(progress)}%`
+            : `${syncSec}s`
+          : syncActivity.metaTag || '';
+      linkUrl = syncActivity.actionUrl || '';
+      openPanelAction = syncActivity.provider === 'github' ? 'open-github' : 'open-drive';
+      canCancel = syncActivity.status !== 'syncing';
+    } else if (desiredPillMode === 'drive-upload' && driveUpload) {
+      provider = 'drive';
+      status = driveUpload.status;
+      title =
+        driveUpload.status === 'done'
+          ? pick(`Đã tải ${driveUpload.fileName}`, `Uploaded ${driveUpload.fileName}`)
+          : driveUpload.status === 'error'
+            ? driveUpload.errorMessage || pick('Lỗi tải Drive', 'Drive Upload Error')
+            : driveUpload.status === 'auth-required'
+              ? pick('Cần đăng nhập Google Drive', 'Sign in to Google Drive')
+              : driveUpload.fileName;
+      progress = driveUpload.percent;
+      badge = driveUpload.status === 'uploading' ? `${Math.round(driveUpload.percent)}%` : '';
+      linkUrl = driveUpload.uploadedLinks?.[0]?.url || '';
+      openPanelAction = 'open-drive';
+      canCancel = true;
+    } else if (desiredPillMode === 'wasm-preload') {
+      title = pick('Đang nạp C++ Offline', 'Loading Offline C++');
+      progress = typeof wasmPreloadPercent === 'number' ? wasmPreloadPercent : 0;
+      badge = `${Math.round(progress)}%`;
+    } else if (desiredPillMode === 'contest-zen' && activeContest) {
+      title = `${formatContestClock(contestRemainingSec)} · Contest`;
+    } else if (desiredPillMode === 'zen') {
+      title = 'Zen Mode';
+    }
+
+    const payload: NativeDynamicIslandPayload = {
+      mode: desiredPillMode,
+      tone: toast?.tone || 'info',
+      title,
+      subtitle,
+      badge,
+      progress,
+      provider,
+      status,
+      linkUrl,
+      canCancel,
+      canOpenPanel: Boolean(openPanelAction),
+      openPanelAction,
+      canStop,
+      timerSeconds: focusTimer?.seconds ?? 0,
+      timerTargetMinutes: focusTimer?.targetMinutes ?? 25,
+      timerMode: focusTimer?.mode ?? 'countdown',
+      timerRunning: Boolean(focusTimer?.running),
+      timerFinished: Boolean(focusTimer?.finished),
+      dragActive: isDragging,
+      dragLabel: dragLabel || '',
+      hoveredSlot: activeHoverSlot || undefined,
+      isEnglish: isEn,
+      shelfItems: shelfItems.slice(0, 6).map((item) => ({
+        id: item.id,
+        name: item.name,
+        subtitle: item.workspacePath ? 'Workspace' : formatDriveBytes(item.size)
+      }))
+    };
+
+    const sig = JSON.stringify(payload);
+    if (sig === lastNativeSyncSigRef.current) return;
+    lastNativeSyncSigRef.current = sig;
+    void syncNativeDynamicIsland(payload);
+  }, [
+    useNativeIsland,
+    desiredPillMode,
+    toast,
+    isRunningTests,
+    activeFileName,
+    runSec,
+    aiActivity,
+    aiSec,
+    syncActivity,
+    syncSec,
+    driveUpload,
+    wasmPreloadPercent,
+    activeContest,
+    contestRemainingSec,
+    focusTimer,
+    isDragging,
+    dragLabel,
+    activeHoverSlot,
+    shelfItems,
+    isEn,
+    onKill,
+    pick
+  ]);
+
+  if (useNativeIsland) {
+    return null;
+  }
 
   const effectiveNotchPhase = wantNotch ? 'enter' : notchPhase;
   const notchMounted = effectiveNotchPhase !== 'hidden';
@@ -1679,30 +1940,32 @@ export const DynamicIslandLive: React.FC<DynamicIslandLiveProps> = React.memo(({
           <div
             className={`relative ${pillOpen ? 'island-pill-enter' : 'island-pill-exit'}`}
           >
-            {/* Layer 1: Wide Diffuse Apple Intelligence Ambient Underglow (3D floating lift, 0 borders!) */}
+            {/* Layer 1: Wide Diffuse Apple Intelligence Ambient Underglow (Pre-feathered soft gradient — zero 36px blur filter cost!) */}
             <div
               aria-hidden="true"
               style={{
                 background: underglowWideGradient,
-                opacity: pillOpen ? (isExpandedNow ? 0.92 : 0.72) : 0,
-                transform: isExpandedNow ? 'scale(1.04)' : 'scale(0.96)',
+                opacity: pillOpen ? (isExpandedNow ? 0.88 : 0.68) : 0,
+                transform: isExpandedNow ? 'scale(1.06)' : 'scale(0.98)',
+                contain: 'layout style',
                 transition:
-                  'opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1), transform 0.52s cubic-bezier(0.22, 1, 0.36, 1), background 0.45s ease'
+                  'opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1), transform 0.48s cubic-bezier(0.22, 1, 0.36, 1), background 0.42s ease'
               }}
-              className="perf-hide-blur pointer-events-none absolute -inset-x-7 -top-3.5 -bottom-5 rounded-[48px] blur-[36px] z-0"
+              className="perf-hide-blur pointer-events-none absolute -inset-x-11 -top-6 -bottom-8 rounded-[56px] z-0"
             />
 
-            {/* Layer 2: Soft Close Backlight Halo separating pitch-black OLED silhouette in 3D */}
+            {/* Layer 2: Soft Close Backlight Halo separating pitch-black OLED silhouette in 3D (Zero blur filter cost!) */}
             <div
               aria-hidden="true"
               style={{
                 background: underglowCloseGradient,
-                opacity: pillOpen ? (isExpandedNow ? 0.58 : 0.44) : 0,
-                transform: isExpandedNow ? 'scale(1.01)' : 'scale(0.98)',
+                opacity: pillOpen ? (isExpandedNow ? 0.54 : 0.4) : 0,
+                transform: isExpandedNow ? 'scale(1.02)' : 'scale(0.99)',
+                contain: 'layout style',
                 transition:
-                  'opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1), transform 0.46s cubic-bezier(0.22, 1, 0.36, 1), background 0.42s ease'
+                  'opacity 0.4s cubic-bezier(0.22, 1, 0.36, 1), transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), background 0.38s ease'
               }}
-              className="perf-hide-blur pointer-events-none absolute -inset-x-2 -top-1.5 -bottom-2.5 rounded-[40px] blur-[15px] z-0"
+              className="perf-hide-blur pointer-events-none absolute -inset-x-3.5 -top-2.5 -bottom-3.5 rounded-[44px] z-0"
             />
 
             <div

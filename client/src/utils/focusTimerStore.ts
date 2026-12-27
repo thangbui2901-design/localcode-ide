@@ -164,6 +164,9 @@ function updateState(patch: Partial<FocusTimerState>, resyncNotif = false): void
 }
 
 export const focusTimerActions = {
+  getState(): FocusTimerState {
+    return state;
+  },
   selectMode(nextMode: FocusTimerMode): void {
     hapticLight();
     updateState(

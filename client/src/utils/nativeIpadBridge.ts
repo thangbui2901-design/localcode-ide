@@ -181,6 +181,77 @@ export interface NativePencilHoverEvent {
   zOffset: number;
 }
 
+export interface NativeDynamicIslandPayload {
+  mode:
+    | 'hidden'
+    | 'toast'
+    | 'running'
+    | 'ai-live'
+    | 'cloud-sync'
+    | 'drive-upload'
+    | 'wasm-preload'
+    | 'pomodoro'
+    | 'shelf'
+    | 'zen'
+    | 'contest-zen';
+  tone?: 'info' | 'success' | 'error' | 'warning';
+  title?: string;
+  subtitle?: string;
+  badge?: string;
+  progress?: number;
+  accentHex?: string;
+  provider?: string;
+  status?: string;
+  linkUrl?: string;
+  canCancel?: boolean;
+  canOpenPanel?: boolean;
+  openPanelAction?: string;
+  canStop?: boolean;
+  timerSeconds?: number;
+  timerTargetMinutes?: number;
+  timerMode?: 'countdown' | 'stopwatch';
+  timerRunning?: boolean;
+  timerFinished?: boolean;
+  dragActive?: boolean;
+  dragLabel?: string;
+  hoveredSlot?: string;
+  isEnglish?: boolean;
+  shelfItems?: Array<{ id: string; name: string; subtitle?: string }>;
+}
+
+export interface NativeIslandActionEvent {
+  action: string;
+  id?: string;
+  url?: string;
+}
+
+export interface NativeThemeSheetOption {
+  id: string;
+  name: string;
+  mode: 'dark' | 'light';
+  bgSwatch: string;
+  panelSwatch: string;
+  accentSwatch: string;
+}
+
+export interface NativeThemeSheetResult {
+  action: 'theme' | 'density' | 'zen' | 'settings' | 'cancel';
+  themeId?: string;
+  density?: 'bento' | 'compact';
+}
+
+export interface NativeTimerActionEvent {
+  action: 'set-mode' | 'set-minutes' | 'toggle-run' | 'reset' | 'lap' | 'toggle-sound';
+  mode?: 'countdown' | 'stopwatch';
+  minutes?: number;
+}
+
+export interface NativeSpotlightResult {
+  kind: 'file' | 'command' | 'cancel';
+  path?: string;
+  id?: string;
+}
+
 interface NativeIpadPlugin {
   keychainSet?: (opts: { key: string; value: string }) => Promise<{ saved?: boolean }>;
   keychainGet?: (opts: { key: string }) => Promise<{ value?: string | null }>;
@@ -310,6 +381,48 @@ interface NativeIpadPlugin {
   getHardwareKeyboardStatus?: () => Promise<NativeHardwareKeyboardStatus>;
   getNetworkStatus?: () => Promise<NativeNetworkStatus>;
   getDisplayEnvironment?: () => Promise<NativeDisplayEnvironment>;
+
+  syncNativeDynamicIsland?: (opts: NativeDynamicIslandPayload) => Promise<{ synced?: boolean }>;
+  presentNativeThemeSheet?: (opts: {
+    activeThemeId: string;
+    uiDensity: 'bento' | 'compact';
+    isFocusMode: boolean;
+    isDark: boolean;
+    isEnglish: boolean;
+    themes: NativeThemeSheetOption[];
+  }) => Promise<NativeThemeSheetResult>;
+  presentNativeTimerSheet?: (opts: {
+    mode: 'countdown' | 'stopwatch';
+    targetMinutes: number;
+    seconds: number;
+    running: boolean;
+    finished: boolean;
+    soundEnabled: boolean;
+    isDark: boolean;
+    isEnglish: boolean;
+    accentHex: string;
+  }) => Promise<{ closed?: boolean }>;
+  presentNativeSpotlight?: (opts: {
+    isDark: boolean;
+    isEnglish: boolean;
+    accentHex: string;
+    files: Array<{
+      path: string;
+      title: string;
+      subtitle?: string;
+      badge?: string;
+      symbol?: string;
+      tintHex?: string;
+    }>;
+    commands: Array<{
+      id: string;
+      title: string;
+      subtitle?: string;
+      shortcut?: string;
+      symbol?: string;
+      tintHex?: string;
+    }>;
+  }) => Promise<NativeSpotlightResult>;
 
   addListener?: (
     eventName: string,
@@ -545,6 +658,7 @@ export function subscribeNativeKeyboardEvents(handlers: {
   };
 }
 
+
 /* ==================== 5. AMBIENT TYPING AUDIO (NEVER INTERRUPTS SPOTIFY / MUSIC) ==================== */
 
 export function playNativeAmbientKeyClick(
@@ -746,6 +860,7 @@ export function subscribeNativeAppLaunchEvents(handlers: {
   };
 }
 
+
 /* ==================== 12. CORESPOTLIGHT SEARCH & BIOMETRIC LOCK (TOUCH ID / FACE ID) ==================== */
 
 const BIOMETRIC_APP_LOCK_KEY = 'codeide_biometric_app_lock';
@@ -932,6 +1047,7 @@ export function subscribeNativeSpotlightAndLifecycle(handlers: {
     });
   };
 }
+
 
 // =========================================================================
 // Group 5 Native iPadOS Pro Suite Bridges:
@@ -1298,6 +1414,7 @@ export function subscribeNativeSpeechEvents(handlers: {
   };
 }
 
+
 export async function getNativeHardwareKeyboardStatus(): Promise<NativeHardwareKeyboardStatus> {
   const plugin = getNativeIpadPlugin();
   if (!plugin?.getHardwareKeyboardStatus) {
@@ -1473,3 +1590,189 @@ export function subscribeNativeHardwareAndSystemEvents(handlers: {
   };
 }
 
+
+
+// ============================================================================
+// Group 7 Hybrid Native UI Suite (Packages 1, 2 & 3):
+// Hardware Dynamic Island, Native Theme/Timer Sheets & Native Spotlight Palette
+// ============================================================================
+
+export function isNativeDynamicIslandAvailable(): boolean {
+  return Boolean(getNativeIpadPlugin()?.syncNativeDynamicIsland);
+}
+
+export async function syncNativeDynamicIsland(
+  payload: NativeDynamicIslandPayload
+): Promise<boolean> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.syncNativeDynamicIsland) return false;
+  try {
+    const res = await plugin.syncNativeDynamicIsland(payload);
+    return Boolean(res?.synced);
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeNativeIslandActions(
+  handler: (ev: NativeIslandActionEvent) => void
+): () => void {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.addListener) return () => {};
+  let handle: { remove: () => Promise<void> | void } | null = null;
+  let disposed = false;
+
+  try {
+    const maybePromise = plugin.addListener('nativeIslandAction', (data) => {
+      const action = typeof data?.action === 'string' ? data.action : '';
+      if (!action) return;
+      handler({
+        action,
+        id: typeof data?.id === 'string' ? data.id : undefined,
+        url: typeof data?.url === 'string' ? data.url : undefined
+      });
+    });
+    if (maybePromise && typeof (maybePromise as Promise<unknown>).then === 'function') {
+      void (maybePromise as Promise<{ remove: () => Promise<void> }>).then((h) => {
+        if (disposed) {
+          void h.remove();
+        } else {
+          handle = h;
+        }
+      });
+    } else if (maybePromise) {
+      handle = maybePromise as { remove: () => void };
+    }
+  } catch {
+    // Ignore on unsupported runtime
+  }
+
+  return () => {
+    disposed = true;
+    try {
+      void handle?.remove();
+    } catch {
+      // Ignore
+    }
+  };
+}
+
+export async function presentNativeThemeSheet(opts: {
+  activeThemeId: string;
+  uiDensity: 'bento' | 'compact';
+  isFocusMode: boolean;
+  isDark: boolean;
+  isEnglish: boolean;
+  themes: NativeThemeSheetOption[];
+}): Promise<NativeThemeSheetResult | null> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.presentNativeThemeSheet) return null;
+  try {
+    return await plugin.presentNativeThemeSheet(opts);
+  } catch {
+    return null;
+  }
+}
+
+export async function presentNativeTimerSheet(opts: {
+  mode: 'countdown' | 'stopwatch';
+  targetMinutes: number;
+  seconds: number;
+  running: boolean;
+  finished: boolean;
+  soundEnabled: boolean;
+  isDark: boolean;
+  isEnglish: boolean;
+  accentHex: string;
+}): Promise<boolean> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.presentNativeTimerSheet) return false;
+  try {
+    await plugin.presentNativeTimerSheet(opts);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeNativeTimerActions(
+  handler: (ev: NativeTimerActionEvent) => void
+): () => void {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.addListener) return () => {};
+  let handle: { remove: () => Promise<void> | void } | null = null;
+  let disposed = false;
+
+  try {
+    const maybePromise = plugin.addListener('nativeTimerAction', (data) => {
+      const rawAction = data?.action;
+      if (
+        rawAction !== 'set-mode' &&
+        rawAction !== 'set-minutes' &&
+        rawAction !== 'toggle-run' &&
+        rawAction !== 'reset' &&
+        rawAction !== 'lap' &&
+        rawAction !== 'toggle-sound'
+      ) {
+        return;
+      }
+      handler({
+        action: rawAction,
+        mode: data?.mode === 'stopwatch' ? 'stopwatch' : data?.mode === 'countdown' ? 'countdown' : undefined,
+        minutes: typeof data?.minutes === 'number' ? data.minutes : undefined
+      });
+    });
+    if (maybePromise && typeof (maybePromise as Promise<unknown>).then === 'function') {
+      void (maybePromise as Promise<{ remove: () => Promise<void> }>).then((h) => {
+        if (disposed) {
+          void h.remove();
+        } else {
+          handle = h;
+        }
+      });
+    } else if (maybePromise) {
+      handle = maybePromise as { remove: () => void };
+    }
+  } catch {
+    // Ignore
+  }
+
+  return () => {
+    disposed = true;
+    try {
+      void handle?.remove();
+    } catch {
+      // Ignore
+    }
+  };
+}
+
+export async function presentNativeSpotlight(opts: {
+  isDark: boolean;
+  isEnglish: boolean;
+  accentHex: string;
+  files: Array<{
+    path: string;
+    title: string;
+    subtitle?: string;
+    badge?: string;
+    symbol?: string;
+    tintHex?: string;
+  }>;
+  commands: Array<{
+    id: string;
+    title: string;
+    subtitle?: string;
+    shortcut?: string;
+    symbol?: string;
+    tintHex?: string;
+  }>;
+}): Promise<NativeSpotlightResult | null> {
+  const plugin = getNativeIpadPlugin();
+  if (!plugin?.presentNativeSpotlight) return null;
+  try {
+    return await plugin.presentNativeSpotlight(opts);
+  } catch {
+    return null;
+  }
+}

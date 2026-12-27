@@ -63,7 +63,12 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "stopSpeechRecognition", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getHardwareKeyboardStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getNetworkStatus", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "getDisplayEnvironment", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "getDisplayEnvironment", returnType: CAPPluginReturnPromise),
+        // Group 7 Native Hybrid UI Suite: Hardware OLED Dynamic Island, Theme & Timer Sheets, Native Spotlight
+        CAPPluginMethod(name: "syncNativeDynamicIsland", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "presentNativeThemeSheet", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "presentNativeTimerSheet", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "presentNativeSpotlight", returnType: CAPPluginReturnPromise)
     ]
 
     private var activeSnapshotView: UIView?
@@ -99,10 +104,11 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
     internal var networkMonitorHolder: AnyObject?
     internal var hardwareAndDisplayObservers: [NSObjectProtocol] = []
     internal var activePencilHoverTarget: AnyObject?
+    internal var nativeDynamicIslandController: AnyObject?
 
     // MARK: - Helpers
 
-    private func colorFromHex(_ hex: String?, fallback: UIColor) -> UIColor {
+    internal func colorFromHex(_ hex: String?, fallback: UIColor) -> UIColor {
         guard let raw = hex?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return fallback
         }
@@ -704,6 +710,7 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
         setupNativeNotifications()
         setupNativeWebViewDropInteraction()
         setupHardwareAndNetworkMonitors()
+        setupNativeDynamicIsland()
     }
 
     deinit {
@@ -720,5 +727,6 @@ public class NativeMotionPlugin: CAPPlugin, CAPBridgedPlugin {
         teardownNativeWebViewDropInteraction()
         teardownSpeechRecognition()
         teardownHardwareAndNetworkMonitors()
+        teardownNativeDynamicIsland()
     }
 }

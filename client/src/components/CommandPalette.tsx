@@ -525,7 +525,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       onClick={handleAnimatedClose}
       className={`${
         closing ? 'spotlight-backdrop-out' : 'spotlight-backdrop-in'
-      } fixed inset-0 z-50 bg-black/48 backdrop-blur-[10px] flex items-start justify-center pt-[8vh] sm:pt-[11vh] px-3 select-none`}
+      } fixed inset-0 z-50 bg-black/52 flex items-start justify-center pt-[8vh] sm:pt-[11vh] px-3 select-none`}
     >
       {/* DYNAMIC ISLAND LIQUID-GLASS SPOTLIGHT WRAPPER */}
       <div
@@ -548,9 +548,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         {/* LAYER 2: 100% BORDERLESS LIQUID GLASS SHELL UNFURLING FROM PILL */}
         <div
           style={{
-            backgroundColor: 'color-mix(in srgb, var(--bg-panel) 88%, transparent)',
-            backdropFilter: 'blur(40px) saturate(185%)',
-            WebkitBackdropFilter: 'blur(40px) saturate(185%)',
+            backgroundColor: 'color-mix(in srgb, var(--bg-panel) 90%, transparent)',
+            backdropFilter: 'blur(26px) saturate(185%)',
+            WebkitBackdropFilter: 'blur(26px) saturate(185%)',
+            contain: 'layout paint',
             color: 'var(--text-primary)'
           }}
           className={`${
@@ -567,13 +568,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             }}
           />
 
-          {/* LUMINOUS PRISM HALO BLOOM INSIDE TOP OF SPOTLIGHT */}
+          {/* LUMINOUS PRISM HALO BLOOM INSIDE TOP OF SPOTLIGHT (Pre-feathered radial gradient — zero blur-3xl cost!) */}
           <div
             aria-hidden="true"
-            className="spotlight-prism-bloom pointer-events-none absolute -top-24 left-1/2 w-[420px] h-[160px] rounded-full blur-3xl z-0"
+            className="spotlight-prism-bloom pointer-events-none absolute -top-24 left-1/2 w-[460px] h-[190px] rounded-full z-0"
             style={{
               background:
-                'radial-gradient(closest-side, color-mix(in srgb, var(--accent-primary) 22%, transparent), transparent 72%)'
+                'radial-gradient(closest-side, color-mix(in srgb, var(--accent-primary) 22%, transparent) 0%, color-mix(in srgb, var(--accent-primary) 9%, transparent) 48%, transparent 100%)'
             }}
           />
 

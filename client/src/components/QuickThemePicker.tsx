@@ -15,6 +15,7 @@ import { UI_THEMES, UiThemeId, getThemeById } from '../utils/themes';
 import { UiDensity } from './SettingsModal';
 import { hapticLight } from '../utils/iosNative';
 import { useI18n } from '../utils/i18n';
+import { isNativeIpadBridgeAvailable, presentNativeThemeSheet } from '../utils/nativeIpadBridge';
 
 interface QuickThemePickerProps {
   uiTheme: UiThemeId;
@@ -45,7 +46,7 @@ export const QuickThemePicker: React.FC<QuickThemePickerProps> = React.memo(({
   onOpenSettings,
   onNotify
 }) => {
-  const { pick } = useI18n();
+  const { isEn, pick } = useI18n();
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -164,6 +165,40 @@ export const QuickThemePicker: React.FC<QuickThemePickerProps> = React.memo(({
         type="button"
         onClick={() => {
           hapticLight();
+          if (isNativeIpadBridgeAvailable()) {
+            void presentNativeThemeSheet({
+              activeThemeId: uiTheme,
+              uiDensity,
+              isFocusMode,
+              isDark: currentTheme.mode === 'dark',
+              isEnglish: isEn,
+              themes: UI_THEMES.map((t) => ({
+                id: t.id,
+                name: t.name,
+                mode: t.mode,
+                bgSwatch: t.canvasBg,
+                panelSwatch: t.bgSwatch,
+                accentSwatch: t.accentSwatch
+              }))
+            }).then((res) => {
+              if (!res || res.action === 'cancel') return;
+              if (res.action === 'theme' && res.themeId) {
+                onChangeUiTheme(res.themeId as UiThemeId);
+              } else if (res.action === 'density' && res.density) {
+                onChangeUiDensity(res.density);
+                onNotify?.(
+                  res.density === 'compact'
+                    ? pick('Đã bật bố cục Gọn', 'Compact density enabled')
+                    : pick('Đã bật bố cục Bento', 'Bento density enabled')
+                );
+              } else if (res.action === 'zen') {
+                onToggleFocusMode();
+              } else if (res.action === 'settings') {
+                onOpenSettings?.();
+              }
+            });
+            return;
+          }
           setOpen((v) => !v);
         }}
         style={{
@@ -205,8 +240,9 @@ export const QuickThemePicker: React.FC<QuickThemePickerProps> = React.memo(({
             pointerEvents: expanded ? 'auto' : 'none',
             background:
               'radial-gradient(280px circle at 14% 0%, color-mix(in srgb, var(--accent-primary) 20%, transparent), transparent 70%), radial-gradient(220px circle at 92% 96%, color-mix(in srgb, var(--accent-secondary) 13%, transparent), transparent 70%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
-            backdropFilter: 'blur(38px) saturate(195%)',
-            WebkitBackdropFilter: 'blur(38px) saturate(195%)',
+            backdropFilter: 'blur(24px) saturate(185%)',
+            WebkitBackdropFilter: 'blur(24px) saturate(185%)',
+            contain: 'layout paint',
             border: morphPulse
               ? '1px solid color-mix(in srgb, var(--accent-primary) 42%, transparent)'
               : '1px solid color-mix(in srgb, var(--text-primary) 11%, transparent)',
@@ -248,11 +284,10 @@ export const QuickThemePicker: React.FC<QuickThemePickerProps> = React.memo(({
               transform: expanded
                 ? 'scale(1) translate3d(0, 0, 0)'
                 : 'scale(0.86) translate3d(0, -12px, 0)',
-              filter: expanded ? 'blur(0px)' : 'blur(6px)',
               transformOrigin: 'top right',
               transition: expanded
-                ? 'opacity 0.26s ease 0.08s, transform 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.04s, filter 0.26s ease 0.06s'
-                : 'opacity 0.14s ease, transform 0.26s cubic-bezier(0.32, 0.72, 0, 1), filter 0.16s ease'
+                ? 'opacity 0.24s ease 0.06s, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.03s'
+                : 'opacity 0.14s ease, transform 0.24s cubic-bezier(0.32, 0.72, 0, 1)'
             }}
             className="p-4 space-y-3.5"
           >

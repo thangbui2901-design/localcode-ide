@@ -18,6 +18,10 @@ import {
   useFocusTimer
 } from '../utils/focusTimerStore';
 import { useI18n } from '../utils/i18n';
+import {
+  isNativeIpadBridgeAvailable,
+  presentNativeTimerSheet
+} from '../utils/nativeIpadBridge';
 
 const FOCUS_PRESETS: Array<{ mins: number; labelVi: string; labelEn: string }> = [
   { mins: 15, labelVi: 'Nhanh', labelEn: 'Sprint' },
@@ -47,7 +51,7 @@ interface HeaderTimerProps {
 }
 
 export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'right' }) => {
-  const { pick } = useI18n();
+  const { isEn, pick } = useI18n();
   const timerState = useFocusTimer();
   const { mode, targetMinutes, seconds, soundEnabled, running, finished, laps } = timerState;
 
@@ -233,6 +237,25 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
         ref={pillRef}
         onClick={() => {
           hapticLight();
+          if (isNativeIpadBridgeAvailable()) {
+            const isDark = document.documentElement.classList.contains('dark');
+            const accentHex =
+              getComputedStyle(document.documentElement)
+                .getPropertyValue('--accent-primary')
+                .trim() || '#38BDF8';
+            void presentNativeTimerSheet({
+              mode,
+              targetMinutes,
+              seconds,
+              running,
+              finished,
+              soundEnabled,
+              isDark,
+              isEnglish: isEn,
+              accentHex
+            });
+            return;
+          }
           setPopoverOpen((v) => !v);
         }}
         style={{
@@ -359,8 +382,9 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
                 : running
                   ? 'radial-gradient(280px circle at 50% 6%, color-mix(in srgb, var(--accent-primary) 24%, transparent), transparent 70%), radial-gradient(200px circle at 10% 95%, color-mix(in srgb, var(--accent-secondary) 12%, transparent), transparent 68%), color-mix(in srgb, var(--bg-panel) 95%, transparent)'
                   : 'radial-gradient(260px circle at 50% 6%, color-mix(in srgb, var(--accent-primary) 15%, transparent), transparent 70%), color-mix(in srgb, var(--bg-panel) 95%, transparent)',
-              backdropFilter: 'blur(38px) saturate(195%)',
-              WebkitBackdropFilter: 'blur(38px) saturate(195%)',
+              backdropFilter: 'blur(24px) saturate(185%)',
+              WebkitBackdropFilter: 'blur(24px) saturate(185%)',
+              contain: 'layout paint',
               border: morphPulse
                 ? '1px solid color-mix(in srgb, var(--accent-primary) 42%, transparent)'
                 : '1px solid color-mix(in srgb, var(--text-primary) 11%, transparent)',
@@ -400,11 +424,10 @@ export const HeaderTimer: React.FC<HeaderTimerProps> = React.memo(({ align = 'ri
                 transform: popoverExpanded
                   ? 'scale(1) translate3d(0, 0, 0)'
                   : 'scale(0.88) translate3d(0, -12px, 0)',
-                filter: popoverExpanded ? 'blur(0px)' : 'blur(6px)',
                 transformOrigin: align === 'left' ? 'top left' : 'top right',
                 transition: popoverExpanded
-                  ? 'opacity 0.26s ease 0.08s, transform 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.04s, filter 0.26s ease 0.06s'
-                  : 'opacity 0.14s ease, transform 0.26s cubic-bezier(0.32, 0.72, 0, 1), filter 0.16s ease'
+                  ? 'opacity 0.24s ease 0.06s, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.03s'
+                  : 'opacity 0.14s ease, transform 0.24s cubic-bezier(0.32, 0.72, 0, 1)'
               }}
               className="p-4 space-y-3.5"
             >

@@ -132,7 +132,7 @@ import {
   loadGoogleDriveSession,
   uploadToGoogleDrive
 } from './services/googleDriveSync';
-import { useFocusTimerActive } from './utils/focusTimerStore';
+import { focusTimerActions, useFocusTimerActive } from './utils/focusTimerStore';
 import { cursorPosActions } from './utils/cursorPosStore';
 import { islandDragActions, useIslandDragActive } from './utils/islandDragStore';
 import { islandLiveActions, useIslandLive } from './utils/islandLiveStore';
@@ -289,6 +289,10 @@ import {
   nativeKeychainGet,
   nativeKeychainSet,
   pickNativeWorkspaceFolder,
+  presentNativeActionSheet,
+  presentNativeSpotlight,
+  presentNativeThemeSheet,
+  presentNativeTimerSheet,
   pullFilesFromNativeFolder,
   pushFilesToNativeFolder,
   registerNativeKeyCommands,
@@ -301,6 +305,7 @@ import {
   subscribeNativeHardwareAndSystemEvents,
   subscribeNativeKeyboardEvents,
   subscribeNativeSpotlightAndLifecycle,
+  subscribeNativeTimerActions,
   unlinkNativeWorkspaceFolder
 } from './utils/nativeIpadBridge';
 import { UI_THEMES, UiThemeId, getThemeById } from './utils/themes';
@@ -580,7 +585,7 @@ function useMountOnce(active: boolean): boolean {
 }
 
 export default function App() {
-  const { pick } = useI18n();
+  const { isEn, pick } = useI18n();
   const { breakpoint, width, height, isKeyboardOpen } = useViewport();
   const primaryEditorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const secondaryEditorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -7519,6 +7524,16 @@ export default function App() {
     </Suspense>
   ) : null;
 
+  const handleQuickSendFileToIsland = useCallback(
+    (file: WorkspaceFile, slot: IslandDropSlot) => {
+      void handleIslandDropToSlot(slot, {
+        files: [],
+        workspacePaths: [file.path]
+      });
+    },
+    [handleIslandDropToSlot]
+  );
+
   const renderBiometricLockOverlay = isBiometricLocked ? (
     <div
       style={{
@@ -7583,9 +7598,119 @@ export default function App() {
     </div>
   ) : null;
 
+  // Global native iOS Pomodoro Timer Sheet action listener (active on both iPhone & iPad)
+  useEffect(() => {
+    if (!isNativeIpadBridgeAvailable()) return;
+    return subscribeNativeTimerActions((ev) => {
+      if (ev.action === 'set-mode' && ev.mode) {
+        focusTimerActions.selectMode(ev.mode);
+      } else if (ev.action === 'set-minutes' && typeof ev.minutes === 'number') {
+        focusTimerActions.applyMinutes(ev.minutes);
+      } else if (ev.action === 'toggle-run') {
+        focusTimerActions.toggleRun();
+      } else if (ev.action === 'reset') {
+        focusTimerActions.reset();
+      } else if (ev.action === 'lap') {
+        focusTimerActions.recordLap();
+      } else if (ev.action === 'toggle-sound') {
+        focusTimerActions.toggleSound();
+      }
+    });
+  }, []);
+
+  const paletteCommandsRef = useRef<PaletteCommand[]>(paletteCommands);
+  paletteCommandsRef.current = paletteCommands;
+  const nativeSpotlightInFlightRef = useRef(false);
+
+  // Package 3: Native Hardware-Glass Spotlight Command Palette on iOS/iPadOS (React fallback on Web/PC)
+  useEffect(() => {
+    if (!commandPaletteOpen || !isNativeIpadBridgeAvailable() || nativeSpotlightInFlightRef.current) {
+      return;
+    }
+    nativeSpotlightInFlightRef.current = true;
+    const isDark = currentThemeObj.mode === 'dark';
+    const langSymbolFor = (lang?: SupportedLanguage): { symbol: string; tintHex: string; badge: string } => {
+      switch (lang) {
+        case 'cpp':
+        case 'c':
+          return { symbol: 'chevron.left.forwardslash.chevron.right', tintHex: '#38BDF8', badge: lang.toUpperCase() };
+        case 'python':
+          return { symbol: 'terminal.fill', tintHex: '#FACC15', badge: 'PY' };
+        case 'javascript':
+        case 'typescript':
+          return { symbol: 'bolt.fill', tintHex: '#F59E0B', badge: lang === 'typescript' ? 'TS' : 'JS' };
+        case 'sql':
+          return { symbol: 'cylinder.split.1x2.fill', tintHex: '#22D3EE', badge: 'SQL' };
+        case 'html':
+        case 'css':
+          return { symbol: 'globe', tintHex: '#FB7185', badge: lang.toUpperCase() };
+        case 'markdown':
+          return { symbol: 'doc.richtext.fill', tintHex: '#A78BFA', badge: 'MD' };
+        default:
+          return { symbol: 'doc.text.fill', tintHex: '#94A3B8', badge: (lang || 'TXT').toUpperCase().slice(0, 4) };
+      }
+    };
+
+    const cmds = paletteCommandsRef.current;
+    void presentNativeSpotlight({
+      isDark,
+      isEnglish: isEn,
+      accentHex: currentThemeObj.accentSwatch,
+      files: files.map((f) => {
+        const meta = langSymbolFor(f.language);
+        const dirIdx = f.path.lastIndexOf('/');
+        return {
+          path: f.path,
+          title: f.name,
+          subtitle: dirIdx > 0 ? f.path.slice(0, dirIdx) : 'Workspace',
+          badge: meta.badge,
+          symbol: meta.symbol,
+          tintHex: meta.tintHex
+        };
+      }),
+      commands: cmds.map((c) => ({
+        id: c.id,
+        title: c.title,
+        subtitle: c.subtitle || '',
+        shortcut: c.shortcut || '',
+        symbol:
+          c.id.includes('run')
+            ? 'play.fill'
+            : c.id.includes('ai')
+              ? 'sparkles'
+              : c.id.includes('theme')
+                ? 'paintpalette.fill'
+                : c.id.includes('settings')
+                  ? 'gearshape.fill'
+                  : c.id.includes('search')
+                    ? 'magnifyingglass'
+                    : c.id.includes('home')
+                      ? 'house.fill'
+                      : 'bolt.fill',
+        tintHex: currentThemeObj.accentSwatch
+      }))
+    }).then((res) => {
+      nativeSpotlightInFlightRef.current = false;
+      setCommandPaletteOpen(false);
+      if (!res || res.kind === 'cancel') return;
+      if (res.kind === 'file' && res.path) {
+        const found = files.find((f) => f.path === res.path);
+        if (found) {
+          flushLiveContent();
+          openFileInActivePane(found);
+          setShowHomeScreen(false);
+          setMobileTab('editor');
+        }
+      } else if (res.kind === 'command' && res.id) {
+        const target = paletteCommandsRef.current.find((c) => c.id === res.id);
+        target?.action();
+      }
+    });
+  }, [commandPaletteOpen, currentThemeObj, files, flushLiveContent, isEn, openFileInActivePane]);
+
   const renderCommandPalette = (
     <>
-      {commandPaletteOpen && (
+      {commandPaletteOpen && !isNativeIpadBridgeAvailable() && (
         <Suspense fallback={null}>
           <CommandPalette
             open={commandPaletteOpen}
@@ -8030,7 +8155,95 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setMobileMoreOpen((v) => !v)}
+              onClick={() => {
+                if (isNativeIpadBridgeAvailable()) {
+                  const actions = [
+                    { id: 'spotlight', title: pick('Tìm nhanh Spotlight (⌘P)', 'Spotlight Search (⌘P)') },
+                    { id: 'timer', title: pick('Đồng hồ Tập trung (Pomodoro)', 'Focus Timer (Pomodoro)') },
+                    { id: 'theme', title: pick(`Studio Giao diện · ${currentThemeObj.name}`, `Theme Studio · ${currentThemeObj.name}`) },
+                    { id: 'format', title: pick('Định dạng mã nguồn (Format)', 'Format Document') },
+                    ...(activeFile
+                      ? [
+                          { id: 'island-shelf', title: pick(`Ghim "${activeFile.name}" vào Kệ tạm`, `Pin "${activeFile.name}" to Shelf`) },
+                          { id: 'island-drive', title: pick(`Đẩy "${activeFile.name}" lên Google Drive`, `Upload "${activeFile.name}" to Drive`) },
+                          { id: 'island-ai', title: pick(`Hỏi Trợ lý AI về "${activeFile.name}"`, `Ask AI about "${activeFile.name}"`) }
+                        ]
+                      : []),
+                    {
+                      id: 'line-numbers',
+                      title:
+                        editorSettings.lineNumbers === 'on'
+                          ? pick('Ẩn số dòng (Line Numbers)', 'Hide Line Numbers')
+                          : pick('Hiện số dòng (Line Numbers)', 'Show Line Numbers')
+                    }
+                  ];
+                  void presentNativeActionSheet({
+                    title: pick('Tiện ích nhanh', 'Quick Tools'),
+                    cancelTitle: pick('Hủy', 'Cancel'),
+                    actions
+                  }).then((res) => {
+                    if (!res || res.cancelled || !res.actionId) return;
+                    if (res.actionId === 'spotlight') {
+                      setCommandPaletteOpen(true);
+                    } else if (res.actionId === 'timer') {
+                      const t = focusTimerActions.getState();
+                      void presentNativeTimerSheet({
+                        mode: t.mode,
+                        targetMinutes: t.targetMinutes,
+                        seconds: t.seconds,
+                        running: t.running,
+                        finished: t.finished,
+                        soundEnabled: t.soundEnabled,
+                        isDark: currentThemeObj.mode === 'dark',
+                        isEnglish: isEn,
+                        accentHex: currentThemeObj.accentSwatch
+                      });
+                    } else if (res.actionId === 'theme') {
+                      void presentNativeThemeSheet({
+                        activeThemeId: uiTheme,
+                        uiDensity,
+                        isFocusMode,
+                        isDark: currentThemeObj.mode === 'dark',
+                        isEnglish: isEn,
+                        themes: UI_THEMES.map((th) => ({
+                          id: th.id,
+                          name: th.name,
+                          mode: th.mode,
+                          bgSwatch: th.canvasBg,
+                          panelSwatch: th.bgSwatch,
+                          accentSwatch: th.accentSwatch
+                        }))
+                      }).then((pickRes) => {
+                        if (!pickRes || pickRes.action === 'cancel') return;
+                        if (pickRes.action === 'theme' && pickRes.themeId) {
+                          handleChangeUiTheme(pickRes.themeId as UiThemeId);
+                        } else if (pickRes.action === 'density' && pickRes.density) {
+                          setUiDensity(pickRes.density);
+                        } else if (pickRes.action === 'zen') {
+                          toggleFocusMode();
+                        } else if (pickRes.action === 'settings') {
+                          setMobileTab('settings');
+                        }
+                      });
+                    } else if (res.actionId === 'format') {
+                      handleFormat();
+                    } else if (res.actionId === 'island-shelf' && activeFile) {
+                      handleQuickSendFileToIsland(activeFile, 'shelf');
+                    } else if (res.actionId === 'island-drive' && activeFile) {
+                      handleQuickSendFileToIsland(activeFile, 'drive');
+                    } else if (res.actionId === 'island-ai' && activeFile) {
+                      handleQuickSendFileToIsland(activeFile, 'ai');
+                    } else if (res.actionId === 'line-numbers') {
+                      setEditorSettings((s) => ({
+                        ...s,
+                        lineNumbers: s.lineNumbers === 'on' ? 'off' : 'on'
+                      }));
+                    }
+                  });
+                  return;
+                }
+                setMobileMoreOpen((v) => !v);
+              }}
               style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
               className="w-9 h-9 flex items-center justify-center rounded-xl btn-lift"
               title={pick('Tùy chọn khác', 'More options')}
@@ -8231,6 +8444,7 @@ export default function App() {
                 onImportCodeFiles={handleImportCodeFiles}
                 onDeleteEntry={handleDeleteEntry}
                 onRefresh={() => loadWorkspaceForMode(mode)}
+                onQuickSendFileToIsland={handleQuickSendFileToIsland}
               />
             </div>
           )}
@@ -9040,6 +9254,7 @@ export default function App() {
                       onImportBackup={handleImportBackup}
                       onDeleteEntry={handleDeleteEntry}
                       onRefresh={() => loadWorkspaceForMode(mode)}
+                      onQuickSendFileToIsland={handleQuickSendFileToIsland}
                     />
                   ) : renderedSidebarView === 'search' ? (
                     <SearchSidebar
@@ -10188,6 +10403,7 @@ export default function App() {
                     onDeleteEntry={handleDeleteEntry}
                     onRefresh={() => loadWorkspaceForMode(mode)}
                     onCloseMobile={() => setSidebarView(null)}
+                    onQuickSendFileToIsland={handleQuickSendFileToIsland}
                     isOverlay
                   />
                 ) : renderedSidebarView === 'search' ? (

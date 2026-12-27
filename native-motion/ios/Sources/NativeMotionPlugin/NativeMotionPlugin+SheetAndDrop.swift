@@ -26,9 +26,11 @@ private final class NativeWebViewDropCoordinator: NSObject, UIDropInteractionDel
         super.init()
     }
 
-    private func resolveIslandSlot(location: CGPoint, viewBounds: CGRect) -> String? {
-        guard location.y <= 168 else { return nil }
-        let width = max(1, viewBounds.width)
+    private func resolveIslandSlot(location: CGPoint, view: UIView) -> String? {
+        let safeTop = view.safeAreaInsets.top
+        let maxDropY = max(168.0, safeTop + 132.0)
+        guard location.y <= maxDropY else { return nil }
+        let width = max(1, view.bounds.width)
         let islandHalfW = min(240, width * 0.48)
         let leftEdge = (width * 0.5) - islandHalfW
         let rightEdge = (width * 0.5) + islandHalfW
@@ -56,7 +58,8 @@ private final class NativeWebViewDropCoordinator: NSObject, UIDropInteractionDel
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: UIDropSession) {
         guard let view = interaction.view else { return }
         let loc = session.location(in: view)
-        let slot = resolveIslandSlot(location: loc, viewBounds: view.bounds)
+        let slot = resolveIslandSlot(location: loc, view: view)
+        plugin?.updateNativeDynamicIslandDrag(active: true, slot: slot)
         var data: [String: Any] = ["active": true, "x": Double(loc.x), "y": Double(loc.y)]
         if let s = slot { data["slot"] = s }
         plugin?.notifyListeners("nativeDropHover", data: data)
@@ -68,7 +71,8 @@ private final class NativeWebViewDropCoordinator: NSObject, UIDropInteractionDel
             if now - lastHoverEmitTs >= 0.032 {
                 lastHoverEmitTs = now
                 let loc = session.location(in: view)
-                let slot = resolveIslandSlot(location: loc, viewBounds: view.bounds)
+                let slot = resolveIslandSlot(location: loc, view: view)
+                plugin?.updateNativeDynamicIslandDrag(active: true, slot: slot)
                 var data: [String: Any] = ["active": true, "x": Double(loc.x), "y": Double(loc.y)]
                 if let s = slot { data["slot"] = s }
                 plugin?.notifyListeners("nativeDropHover", data: data)
@@ -78,19 +82,22 @@ private final class NativeWebViewDropCoordinator: NSObject, UIDropInteractionDel
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: UIDropSession) {
+        plugin?.updateNativeDynamicIslandDrag(active: false, slot: nil)
         plugin?.notifyListeners("nativeDropHover", data: ["active": false])
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: UIDropSession) {
+        plugin?.updateNativeDynamicIslandDrag(active: false, slot: nil)
         plugin?.notifyListeners("nativeDropHover", data: ["active": false])
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
         let dropView = interaction.view
         let dropLoc = dropView.map { session.location(in: $0) } ?? .zero
-        let resolvedSlot = dropView.flatMap { resolveIslandSlot(location: dropLoc, viewBounds: $0.bounds) }
+        let resolvedSlot = dropView.flatMap { resolveIslandSlot(location: dropLoc, view: $0) }
         let dropZone = resolvedSlot ?? "workspace"
         let acceptAnyBinary = (resolvedSlot != nil)
+        plugin?.updateNativeDynamicIslandDrag(active: false, slot: nil)
         plugin?.notifyListeners("nativeDropHover", data: ["active": false])
 
         let group = DispatchGroup()

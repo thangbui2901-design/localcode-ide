@@ -20,6 +20,12 @@ import { FileNode, WorkspaceFile } from '../types/ide';
 import { FileTypeIcon } from './FileTypeIcon';
 import { INTERNAL_WORKSPACE_DRAG_MIME } from './DynamicIslandLive';
 import { useI18n } from '../utils/i18n';
+import {
+  isNativeIpadBridgeAvailable,
+  presentNativeActionSheet,
+  type NativeActionSheetOption
+} from '../utils/nativeIpadBridge';
+import { hapticMedium } from '../utils/iosNative';
 
 interface ExplorerSidebarProps {
   tree: FileNode[];
@@ -36,6 +42,7 @@ interface ExplorerSidebarProps {
   onDeleteEntry: (relPath: string) => Promise<void> | void;
   onRefresh: () => void;
   onCloseMobile?: () => void;
+  onQuickSendFileToIsland?: (file: WorkspaceFile, slot: 'drive' | 'ai' | 'shelf') => void;
   isOverlay?: boolean;
 }
 
@@ -54,6 +61,7 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   onDeleteEntry,
   onRefresh,
   onCloseMobile,
+  onQuickSendFileToIsland,
   isOverlay
 }) => {
   const { pick } = useI18n();
@@ -92,6 +100,8 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
   const menuUnmountRef = useRef<number | null>(null);
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
   const ctxUnmountRef = useRef<number | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressFiredRef = useRef(false);
 
   // 2-way elastic spring morph for Workspace Options ("···") menu
   useEffect(() => {
@@ -186,17 +196,70 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
     };
   }, [menuOpen, ctxMenu]);
 
+  const openNativeNodeActionSheet = (node: FileNode, anchorX?: number, anchorY?: number) => {
+    const fObj = files.find((f) => f.path === node.path) || node.file;
+    const actions: NativeActionSheetOption[] = [];
+    if (node.type === 'folder') {
+      actions.push({ id: 'new-file', title: pick('Tạo tệp mới ở đây', 'New File Here') });
+      actions.push({ id: 'new-folder', title: pick('Tạo thư mục con', 'New Subfolder') });
+    } else {
+      actions.push({ id: 'open', title: pick('Mở tệp', 'Open File') });
+      if (fObj && onQuickSendFileToIsland) {
+        actions.push({ id: 'island-shelf', title: pick('Ghim vào Kệ tạm (Đảo nổi)', 'Pin to Shelf (Dynamic Island)') });
+        actions.push({ id: 'island-drive', title: pick('Đẩy nhanh lên Google Drive', 'Quick Upload to Google Drive') });
+        actions.push({ id: 'island-ai', title: pick('Hỏi Trợ lý AI về tệp này', 'Ask AI About This File') });
+      }
+    }
+    if (onRenameEntry) {
+      actions.push({ id: 'rename', title: pick('Đổi tên', 'Rename') });
+    }
+    actions.push({
+      id: 'delete',
+      title: node.type === 'folder' ? pick('Xóa thư mục', 'Delete Folder') : pick('Xóa tệp', 'Delete File'),
+      style: 'destructive'
+    });
+
+    void presentNativeActionSheet({
+      title: node.name,
+      cancelTitle: pick('Hủy', 'Cancel'),
+      actions,
+      anchorX,
+      anchorY
+    }).then((res) => {
+      if (!res || res.cancelled || !res.actionId) return;
+      if (res.actionId === 'new-file') startCreate('file', node.path);
+      else if (res.actionId === 'new-folder') startCreate('folder', node.path);
+      else if (res.actionId === 'open' && fObj) onSelectFile(fObj);
+      else if (res.actionId === 'island-shelf' && fObj) onQuickSendFileToIsland?.(fObj, 'shelf');
+      else if (res.actionId === 'island-drive' && fObj) onQuickSendFileToIsland?.(fObj, 'drive');
+      else if (res.actionId === 'island-ai' && fObj) onQuickSendFileToIsland?.(fObj, 'ai');
+      else if (res.actionId === 'rename') startRename(node);
+      else if (res.actionId === 'delete') onDeleteEntry(node.path);
+    });
+  };
+
   const openContextMenu = (e: React.MouseEvent, node: FileNode) => {
     e.preventDefault();
     e.stopPropagation();
+    if (isNativeIpadBridgeAvailable()) {
+      openNativeNodeActionSheet(node, e.clientX, e.clientY);
+      return;
+    }
     const menuW = 216;
-    const menuH = node.type === 'folder' ? 218 : 178;
+    const menuH = node.type === 'folder' ? 218 : 228;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
     const x = Math.max(12, Math.min(e.clientX, vw - menuW - 12));
     const y = Math.max(12, Math.min(e.clientY, vh - menuH - 12));
     setMenuOpen(false);
     setCtxMenu({ node, x, y });
+  };
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
   };
 
   // Mặc định mở sẵn các thư mục cấp 1
@@ -454,7 +517,40 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
           );
         }}
         aria-selected={isSelected}
+        onTouchStart={(e) => {
+          if (isBeingRenamed || !fileObj) return;
+          longPressFiredRef.current = false;
+          clearLongPressTimer();
+          const touch = e.touches[0];
+          const tx = touch?.clientX ?? 160;
+          const ty = touch?.clientY ?? 220;
+          longPressTimerRef.current = window.setTimeout(() => {
+            longPressTimerRef.current = null;
+            longPressFiredRef.current = true;
+            hapticMedium();
+            if (isNativeIpadBridgeAvailable()) {
+              openNativeNodeActionSheet(node, tx, ty);
+            } else {
+              const menuW = 216;
+              const menuH = 228;
+              const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
+              const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+              setCtxMenu({
+                node,
+                x: Math.max(12, Math.min(tx, vw - menuW - 12)),
+                y: Math.max(12, Math.min(ty, vh - menuH - 12))
+              });
+            }
+          }, 340);
+        }}
+        onTouchMove={clearLongPressTimer}
+        onTouchEnd={clearLongPressTimer}
+        onTouchCancel={clearLongPressTimer}
         onClick={() => {
+          if (longPressFiredRef.current) {
+            longPressFiredRef.current = false;
+            return;
+          }
           if (!isBeingRenamed && fileObj) onSelectFile(fileObj);
         }}
         onContextMenu={(e) => {
@@ -771,21 +867,21 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
               width: 216,
               background:
                 'radial-gradient(200px circle at 18% 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 72%), color-mix(in srgb, var(--bg-panel) 94%, transparent)',
-              backdropFilter: 'blur(34px) saturate(195%)',
-              WebkitBackdropFilter: 'blur(34px) saturate(195%)',
+              backdropFilter: 'blur(24px) saturate(185%)',
+              WebkitBackdropFilter: 'blur(24px) saturate(185%)',
+              contain: 'layout paint',
               boxShadow:
                 '0 24px 58px -14px rgba(0, 0, 0, 0.52), 0 0 0 1px color-mix(in srgb, var(--text-primary) 9%, transparent)',
               color: 'var(--text-primary)',
               transformOrigin: 'top left',
               opacity: ctxVisible ? 1 : 0,
-              filter: ctxVisible ? 'blur(0px)' : 'blur(6px)',
               transform: ctxVisible
                 ? 'translate3d(0, 0, 0) scale(1)'
                 : 'translate3d(-4px, -8px, 0) scale(0.86)',
               transition: ctxVisible
-                ? 'transform 0.36s cubic-bezier(0.32, 1.18, 0.38, 1), opacity 0.2s ease, filter 0.24s ease'
-                : 'transform 0.22s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.16s ease, filter 0.18s ease',
-              willChange: 'transform, opacity, filter'
+                ? 'transform 0.34s cubic-bezier(0.32, 1.18, 0.38, 1), opacity 0.18s ease'
+                : 'transform 0.2s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.14s ease',
+              willChange: 'transform, opacity'
             }}
             className="liquid-glass-surface fixed z-[160] rounded-[18px] p-1.5 space-y-0.5 select-none"
           >
@@ -830,19 +926,51 @@ export const ExplorerSidebar: React.FC<ExplorerSidebarProps> = React.memo(({
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  const targetNode = renderedCtx.node;
-                  setCtxMenu(null);
-                  const fObj = files.find((f) => f.path === targetNode.path) || targetNode.file;
-                  if (fObj) onSelectFile(fObj);
-                }}
-                className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
-              >
-                <ExternalLink size={13.5} style={{ color: 'var(--accent-primary)' }} />
-                <span>{pick('Mở tệp', 'Open File')}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetNode = renderedCtx.node;
+                    setCtxMenu(null);
+                    const fObj = files.find((f) => f.path === targetNode.path) || targetNode.file;
+                    if (fObj) onSelectFile(fObj);
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
+                >
+                  <ExternalLink size={13.5} style={{ color: 'var(--accent-primary)' }} />
+                  <span>{pick('Mở tệp', 'Open File')}</span>
+                </button>
+                {onQuickSendFileToIsland && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetNode = renderedCtx.node;
+                        setCtxMenu(null);
+                        const fObj = files.find((f) => f.path === targetNode.path) || targetNode.file;
+                        if (fObj) onQuickSendFileToIsland(fObj, 'shelf');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
+                    >
+                      <Upload size={13.5} style={{ color: '#FBBF24' }} />
+                      <span>{pick('Ghim vào Kệ tạm', 'Pin to Shelf')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetNode = renderedCtx.node;
+                        setCtxMenu(null);
+                        const fObj = files.find((f) => f.path === targetNode.path) || targetNode.file;
+                        if (fObj) onQuickSendFileToIsland(fObj, 'drive');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-elevated)] transition-colors"
+                    >
+                      <Upload size={13.5} style={{ color: '#38BDF8' }} />
+                      <span>{pick('Đẩy lên Google Drive', 'Upload to Drive')}</span>
+                    </button>
+                  </>
+                )}
+              </>
             )}
 
             {onRenameEntry && (
